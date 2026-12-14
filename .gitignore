@@ -1,0 +1,22 @@
+# Unreal build output and caches (regenerated on build)
+Binaries/
+Intermediate/
+DerivedDataCache/
+Saved/
+*.xcodeproj
+*.xcworkspace
+.vscode/
+.idea/
+
+# Python caches
+__pycache__/
+*.pyc
+
+# Character pipeline: downloaded third-party assets and Blender add-ons
+# (re-downloaded by the scripts), and intermediate exports already imported into Content/
+Tools/Character/downloads/
+Tools/Character/blender_user/
+Tools/Character/out/
+Tools/Character/out_toon/
+
+.DS_Store

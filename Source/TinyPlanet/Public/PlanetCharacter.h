@@ -1,0 +1,506 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Character.h"
+#include "PlanetCharacter.generated.h"
+
+class USpringArmComponent;
+class UCameraComponent;
+class UStaticMeshComponent;
+class UInputAction;
+class UInputMappingContext;
+class UPlanetMovementComponent;
+class APlanetVehicle;
+class APlanetInteractable;
+class APlanetProp;
+class APlanetBoard;
+class UPhysicsHandleComponent;
+class UPointLightComponent;
+struct FInputActionValue;
+
+/** Everyday things the explorer can do anywhere (keys 1-8). */
+enum class EPlanetActivity : uint8 { None, Phone, Photo, Coffee, Laptop, Sweep, Note, Watch, Stretch };
+
+/**
+ * A low-poly explorer (human, with a jetpack) you can walk, sprint, jump, fly and drive with on a tiny planet.
+ * Its body is sculpted in code (smooth lofted meshes) and animated procedurally.
+ */
+UCLASS()
+class TINYPLANET_API APlanetCharacter : public ACharacter
+{
+	GENERATED_BODY()
+
+public:
+	APlanetCharacter(const FObjectInitializer& ObjectInitializer);
+
+	virtual void BeginPlay() override;
+	virtual void Tick(float DeltaSeconds) override;
+	virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
+	virtual void NotifyControllerChanged() override;
+	virtual void Landed(const FHitResult& Hit) override;
+
+	/** A loose object flew into the explorer. The bounce itself is physics (BodyBlocker); this adds the flinch and the "ouch". */
+	void OnHitByProp(class APlanetProp* P, float ImpactSpeed, const FVector& Dir);
+
+	UPlanetMovementComponent* GetPlanetMovement() const;
+
+	bool IsFlyingMode() const;
+	bool IsSwimming() const { return bSwimming; }
+	bool IsSprinting() const { return bSprinting; }
+	float GetAltitudeMeters() const;
+	float GetSpeedMeters() const { return GetVelocity().Size() / 100.f; }
+
+	bool IsDriving() const { return DrivenCar != nullptr; }
+	APlanetVehicle* GetDrivenVehicle() const { return DrivenCar; }
+	/** The empty car or boat close enough to get in with E (null if none). */
+	APlanetVehicle* GetEnterableVehicle() const;
+
+	// ---------- Close-range interaction (see PlanetInteraction.cpp) ----------
+	/** Sit or lie down on a seat, bed, lounger or chair. */
+	void SitOn(APlanetInteractable* InSeat);
+	void StandUp();
+	/** Write on a board with the mouse (left = pen, right = eraser). */
+	void StartWriting(APlanetBoard* InBoard);
+	void StopWriting();
+	/** A short message shown in the middle of the screen. */
+	void Toast(const FString& Message);
+
+	APlanetInteractable* GetFocus() const { return Focus.Get(); }
+	APlanetProp* GetHeld() const { return Held.Get(); }
+	APlanetBoard* GetBoard() const { return Board.Get(); }
+	bool IsSeated() const { return Seat.IsValid(); }
+	uint8 GetSeatPose() const { return SeatPose; }
+	bool IsFirstPerson() const { return bFirstPerson; }
+	bool IsClockPanelOpen() const { return bClockPanel; }
+	bool IsMapOpen() const { return bMapOpen; }
+	/** A full-screen panel (world clock or star map) has the mouse and keyboard. */
+	bool IsPanelOpen() const { return bClockPanel || bMapOpen; }
+	/** 0..1 black overlay while teleporting. */
+	float GetTeleportFade() const { return TeleportFade; }
+	int32 GetClockPanelSelection() const { return PanelSel; }
+	bool IsPenOnBoard() const { return bPenOnBoard; }
+	FVector2D GetPenUV() const { return PenUV; }
+	bool IsErasing() const { return bErasing; }
+	bool IsRotatingHeld() const { return bRotatingHeld; }
+
+	// ---------- Looking at things up close (PlanetInspect.cpp) ----------
+	/** X: a small thing is held up to the eyes in first person, a big one is looked at where it stands. */
+	bool IsInspecting() const { return bInspecting; }
+	bool IsInspectingInHand() const { return bInspecting && bInspectInHand; }
+	APlanetProp* GetInspected() const { return bInspecting ? Inspecting.Get() : nullptr; }
+	/** P = nullptr: what is in your hands, else what you aim at, else the nearest small thing. */
+	bool StartInspect(APlanetProp* P = nullptr, FString* OutWhy = nullptr);
+	void StopInspect();
+	void ToggleInspect();
+	/** Turn the thing in front of your eyes (degrees: to the right, tipped back, rolled). */
+	void InspectTurn(float YawDeg, float PitchDeg, float RollDeg = 0.f);
+	/** Wheel steps: nearer (> 0) or further away. */
+	void InspectZoomBy(float Steps);
+	float GetInspectDistance() const { return InspectDist; }
+	float GetInspectZoom() const { return InspectZoom; }
+	/** Z: open or close a thing with a lid / cover / cap. Want: 1 open, 0 close, -1 toggle. P = nullptr: the one at hand. */
+	bool SetPropOpen(APlanetProp* P, int32 Want, FString* OutWhy = nullptr);
+	void ToggleOpenNearby();
+	/** What X and Z would act on right now. */
+	APlanetProp* FindInspectTarget() const;
+	APlanetProp* FindOpenTarget() const;
+	FString GetToast(float& OutAlpha) const;
+
+protected:
+	UPROPERTY(VisibleAnywhere, Category = "Camera")
+	TObjectPtr<USpringArmComponent> CameraBoom;
+
+	UPROPERTY(VisibleAnywhere, Category = "Camera")
+	TObjectPtr<UCameraComponent> FollowCamera;
+
+	UPROPERTY(EditAnywhere, Category = "Movement")
+	float WalkSpeed = 700.f;
+
+	UPROPERTY(EditAnywhere, Category = "Movement")
+	float SprintSpeed = 1500.f;
+
+	UPROPERTY(EditAnywhere, Category = "Movement")
+	float FlySpeed = 1800.f;
+
+	UPROPERTY(EditAnywhere, Category = "Movement")
+	float FlyBoostSpeed = 5000.f;
+
+	UPROPERTY(EditAnywhere, Category = "Movement")
+	float SwimSpeed = 240.f;
+
+	UPROPERTY(EditAnywhere, Category = "Movement")
+	float SwimSprintSpeed = 380.f;
+
+private:
+	// Input (built in code, so the project needs no input assets)
+	void EnsureInput();
+	void Move(const FInputActionValue& Value);
+	void Look(const FInputActionValue& Value);
+	void Zoom(const FInputActionValue& Value);
+	void VerticalFly(const FInputActionValue& Value);
+	void JumpPressed();
+	void JumpReleased();
+	void ToggleFly();
+	void SprintOn();
+	void SprintOff();
+	void QuitGame();
+	void TimeSkipOn();
+	void TimeSkipOff();
+	void GoHome();
+	void GoToBoat();
+	void Interact();
+	void MoveStopped(const FInputActionValue& Value);
+	APlanetVehicle* FindNearbyVehicle() const;
+	void EnterCar(APlanetVehicle* Car);
+	void ExitCar();
+
+	// Interaction
+	void TickInteraction(float DeltaSeconds);
+	void UpdateFocus();
+	void Grab();
+	void Release(bool bThrow);
+	void TickCarry(float DeltaSeconds);
+	void PoseCarry();
+	void PoseSeated(float DeltaSeconds);
+	void TickWriting(float DeltaSeconds);
+	void SetFirstPerson(bool bOn);
+	void SetHeadHidden(bool bHide);
+	void ToggleClockPanel();
+	void TickClockPanel();
+	void SetCursorMode(bool bOn);
+	/** Stops writing, stands up and drops what is carried (before teleporting, driving...). */
+	void LeaveInteractions();
+	/** The view frame used for aiming and carrying (camera position and direction). */
+	void GetAim(FVector& OutOrigin, FVector& OutDir) const;
+	FVector HandWorld(int32 Side) const;
+	void ReachArm(int32 Side, const FVector& WorldTarget, const FVector& Pole);
+
+	UPROPERTY(VisibleAnywhere, Category = "Interaction") TObjectPtr<UPhysicsHandleComponent> Handle;
+	TWeakObjectPtr<APlanetInteractable> Focus;
+	TWeakObjectPtr<APlanetProp> Held;
+	float HoldDist = 30.f;
+	FQuat HoldRot = FQuat::Identity;
+	// Weight: lifting heavy things takes a moment, and everything you carry slows you down
+	FVector LiftFrom = FVector::ZeroVector;
+	float LiftTime = 0.f, LiftT = 1.f;
+public:
+	float GetHeldMass() const;
+	float GetBackpackMass() const;
+	float GetBackpackVolume() const;
+	/** Effective load (held weight counts fully, the backpack less) and the resulting speed factor. */
+	float GetCarryLoad() const;
+	float GetLoadSpeedFactor() const;
+	/** Why a thing can't go into the backpack (empty = it fits). */
+	FString BackpackRefusal(const class APlanetProp* P) const;
+private:
+	bool bRotatingHeld = false;
+	TWeakObjectPtr<APlanetInteractable> Seat;
+	uint8 SeatPose = 0;
+	FTransform SeatHip;
+	FVector SeatExit = FVector::ZeroVector;
+	TWeakObjectPtr<APlanetBoard> Board;
+	float WriteTime = 0.f;
+	bool bPenDown = false;
+	bool bPenOnBoard = false;
+	bool bErasing = false;
+	FVector2D PenUV = FVector2D::ZeroVector;
+	FVector2D LastUV = FVector2D::ZeroVector;
+	bool bFirstPerson = false;
+	float ArmBeforeFirstPerson = 650.f;
+	// Inspecting
+	bool bInspecting = false;
+	bool bInspectInHand = false;
+	bool bInspectWasFirstPerson = false;
+	TWeakObjectPtr<APlanetProp> Inspecting;
+	FQuat InspectRot = FQuat::Identity;            // the thing's rotation relative to the view
+	FQuat InspectSavedHoldRot = FQuat::Identity;
+	float InspectDist = 30.f;                      // eyes to its centre (cm)
+	float InspectZoom = 0.f;                       // 0..1 for things looked at where they stand
+	UPROPERTY() TObjectPtr<UPointLightComponent> InspectLight;
+	void TickInspect(float DeltaSeconds);
+	float GetInspectFOV() const;
+	bool GetInspectHold(FVector& OutLocation, FQuat& OutRotation) const;
+	void LookAtPoint(const FVector& Point);
+	bool bClockPanel = false;
+	int32 PanelSel = -1;
+
+	// ---------- Teleport towers and the star map (PlanetMap.cpp) ----------
+	void TickWaypoints(float DeltaSeconds);
+	void ToggleMap();
+	void TickMap(float DeltaSeconds);
+	void MapZoom(float Wheel);
+	void UpdateMapCamera();
+	void SelectWaypoint(int32 Index, bool bTurnGlobe);
+	void StartTeleport(int32 Index);
+	void ArriveAt(class APlanetWaypoint* W);
+	UPROPERTY(Transient) TArray<TObjectPtr<class APlanetWaypoint>> Waypoints;
+	bool bWaypointsPlaced = false;
+	UPROPERTY(Transient) TObjectPtr<class ACameraActor> MapCam;
+	bool bMapOpen = false;
+	float MapTime = 0.f;
+	FQuat MapQ = FQuat::Identity;           // camera orientation (looking at the planet centre)
+	FQuat MapQTarget = FQuat::Identity;
+	bool bMapTurning = false;
+	float MapDist = 0.f, MapDistTarget = 0.f;
+	int32 MapSel = -1;
+	FVector2D MapPressPos = FVector2D::ZeroVector, MapLastMouse = FVector2D::ZeroVector;
+	bool bMapPressed = false, bMapDragged = false;
+	int32 TeleportTo = -1;
+	int32 TeleportPhase = 0;                // 1 fading out, 2 fading in
+	float TeleportFade = 0.f;
+
+	FString ToastText;
+	float ToastTime = 0.f;
+
+	// ---------- Scripting API (PlanetApi.cpp): commands from the console, HTTP or Blueprints ----------
+	friend class FPlanetApi;
+	/** Movement, driving and walking that an API call asked to keep going for a while. */
+	void ApiTick(float DeltaSeconds);
+	TSharedPtr<struct FPlanetApiDrive> ApiDrive;
+
+	// ---------- Daily activities (PlanetDaily.cpp): keys 1-8, shown as a bar by the HUD ----------
+	friend class APlanetHUD;
+	void BuildDaily();
+	void TickDaily(float DeltaSeconds);
+	/** Arms, head and props for the current activity (after the walk / seat poses). */
+	void PoseDaily(float DeltaSeconds);
+	void UseDaily(int32 Index);
+	bool CanStartDaily(int32 Index, FString* OutWhy) const;
+	void StartActivity(EPlanetActivity A);
+	void StopActivity();
+	void DailyMessage(const FString& Msg, const FLinearColor& Color = FLinearColor(1.f, 0.95f, 0.85f));
+	bool IsPhotoMode() const { return Activity == EPlanetActivity::Photo; }
+	bool ActivityUsesHands() const;
+	void TakePhoto();
+	void ToggleStickyNote();
+	void LoadStickyNotes();
+	void SaveStickyNotes();
+	void DrawLaptopScreen();
+	void PoseArm(int32 Side, const FVector& WorldTarget, const FVector& Pole, float Twist, float Alpha);
+	void SpawnPuff(const FVector& Pos, const FVector& Vel, float Size0, float Size1, float Life, float Opacity, const FLinearColor& Color, float Glow);
+	void TickPuffs(float DeltaSeconds);
+	void ShowProp(UStaticMeshComponent* C, bool bShow, const FTransform& Xf);
+
+	// Action bar (page 0: dash, pick up, backpack, put down, throw, jump, use) and the backpack
+	int32 BarPage = 0;
+	void UseAction(int32 Index);
+	bool CanUseAction(int32 Index, FString* OutWhy) const;
+	void TickActions(float DeltaSeconds);
+	class APlanetProp* FindNearbyProp() const;
+	bool StashHeld();
+	bool TakeOutLast(bool bQuiet = false);
+	void PutDownHeld();
+	FTransform HandsXf(float Radius) const;
+	float ActionCD[8] = {};
+	float ActionFlash[8] = {};
+	float ActionDenied[8] = {};
+	float DashTime = 0.f;
+	FVector DashDir = FVector::ZeroVector;
+	FVector DashLastPos = FVector::ZeroVector;
+	float DashPuffTimer = 0.f;
+	float JumpTapTimer = 0.f;
+	TArray<TWeakObjectPtr<class APlanetProp>> Backpack;
+	float BackpackFlash = 0.f;
+
+	EPlanetActivity Activity = EPlanetActivity::None;
+	EPlanetActivity PosedActivity = EPlanetActivity::None;   // still posed while blending out
+	float ActivityTime = 0.f;
+	float ActivityBlend = 0.f;
+	float DailyCD[8] = { 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f };
+	float DailyFlash[8] = { 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f };
+	float DailyDenied[8] = { 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f };
+	FString DailyMsg;
+	FLinearColor DailyMsgColor = FLinearColor::White;
+	float DailyMsgTime = 0.f;
+
+	// Today's tally (shown on the watch)
+	float WalkedCm = 0.f;
+	int32 CallsToday = 0, PhotosToday = 0, CoffeesToday = 0, TypedToday = 0;
+	float SweptM2 = 0.f;
+
+	// Phone call
+	int32 CallContact = -1;
+	int32 NextContact = 0;
+	int32 CallLine = -1;
+	float CallLineTime = 0.f;
+	bool bCallConnected = false;
+	bool bCallEnded = false;
+	float CallSeconds = 0.f;
+
+	// Camera
+	float PhotoFOV = 70.f;
+	bool bFirstPersonBeforePhoto = false;
+	float ShutterFlash = 0.f;
+	FString PendingPhoto;
+	float PendingPhotoTime = 0.f;
+	UPROPERTY(Transient) TObjectPtr<class UTexture2D> PhotoThumb;
+	float PhotoThumbTime = 0.f;
+	FString LastPhotoName;
+
+	// Laptop
+	int32 LaptopDoc = 0;
+	int32 LaptopChars = 0;
+	float TypeTimer = 0.f;
+	float LaptopRedraw = 0.f;
+	float LidOpen = 0.f;
+	UPROPERTY(Transient) TObjectPtr<class UTextureRenderTarget2D> LaptopRT;
+
+	// Broom
+	float SweepPhase = 0.f;
+	FVector LastBroomHead = FVector::ZeroVector;
+	float DustTimer = 0.f;
+	float NudgeTimer = 0.f;
+
+	// Coffee
+	float SteamTimer = 0.f;
+
+	// Sticky notes (persisted in Saved/Boards/StickyNotes.txt)
+	struct FNoteRec { FString Key; FTransform Xf; int32 Color = 0; TWeakObjectPtr<class APlanetBoard> Board; };
+	TArray<FNoteRec> Notes;
+	bool bNotesLoaded = false;
+	class APlanetBoard* SpawnStickyNote(const FString& Key, const FTransform& Surface, int32 Color);
+
+	// Props held during activities (absolute transforms, placed every frame)
+	UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> PhoneComp;
+	UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> PhoneScreen;
+	UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> CupComp;
+	UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> LaptopBase;
+	UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> LaptopLid;
+	UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> LaptopScreen;
+	UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> BroomComp;
+	UPROPERTY(Transient) TObjectPtr<class UMaterialInstanceDynamic> PropMID;
+	UPROPERTY(Transient) TObjectPtr<class UMaterialInstanceDynamic> PhoneScreenMID;
+	float PropOcclusion = -1.f;
+
+	// Small translucent puffs: coffee steam, dust from the broom
+	struct FPuff
+	{
+		bool bActive = false;
+		FVector Pos = FVector::ZeroVector, Vel = FVector::ZeroVector;
+		float Age = 0.f, Life = 1.f, S0 = 1.f, S1 = 2.f, Opacity = 0.2f;
+	};
+	TArray<FPuff> Puffs;
+	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> PuffComps;
+	UPROPERTY(Transient) TArray<TObjectPtr<class UMaterialInstanceDynamic>> PuffMIDs;
+
+
+	void SetFlying(bool bFly);
+	void ApplySpeeds();
+
+	UPROPERTY(Transient) TObjectPtr<UInputMappingContext> Mapping;
+	UPROPERTY(Transient) TObjectPtr<UInputAction> MoveAction;
+	UPROPERTY(Transient) TObjectPtr<UInputAction> LookAction;
+	UPROPERTY(Transient) TObjectPtr<UInputAction> ZoomAction;
+	UPROPERTY(Transient) TObjectPtr<UInputAction> JumpAction;
+	UPROPERTY(Transient) TObjectPtr<UInputAction> UpDownAction;
+	UPROPERTY(Transient) TObjectPtr<UInputAction> FlyAction;
+	UPROPERTY(Transient) TObjectPtr<UInputAction> SprintAction;
+	UPROPERTY(Transient) TObjectPtr<UInputAction> QuitAction;
+	UPROPERTY(Transient) TObjectPtr<UInputAction> TimeAction;
+	UPROPERTY(Transient) TObjectPtr<UInputAction> HomeAction;
+	UPROPERTY(Transient) TObjectPtr<UInputAction> BoatAction;
+	UPROPERTY(Transient) TObjectPtr<UInputAction> InteractAction;
+
+	UPROPERTY(Transient) TObjectPtr<APlanetVehicle> DrivenCar;
+	FVector LastCarForward = FVector::ZeroVector;
+	float ArmLengthBeforeDriving = 650.f;
+
+	// Body parts
+	UStaticMeshComponent* AddPart(const TCHAR* Name, USceneComponent* Parent, class UStaticMesh* Mesh, const FVector& Loc, const FVector& Scale, const FRotator& Rot = FRotator::ZeroRotator);
+
+	UPROPERTY(VisibleAnywhere, Category = "Body") TObjectPtr<USceneComponent> VisualRoot;
+	/**
+	 * The body as a solid for flying objects: a capsule 9 cm inside the walking capsule, physics only, blocking only
+	 * loose physics objects. Walking never reaches it (the movement capsule stops first), so it never shoves things
+	 * you walk into; only things moving faster than you get in and bounce off.
+	 */
+	UPROPERTY(VisibleAnywhere, Category = "Body") TObjectPtr<class UCapsuleComponent> BodyBlocker;
+	float FlinchTime = 0.f, FlinchStrength = 0.f;
+	FVector FlinchDir = FVector::ZeroVector;
+	bool bFlinchPosed = false;
+	void TickFlinch(float DeltaSeconds);
+	/** First person: the camera sits at the explorer's eyes (or the driver's eyes in the car) and follows the head. */
+	FVector FPEye = FVector::ZeroVector;
+	bool bFPEyeValid = false;
+	void UpdateFirstPersonCamera(float DeltaSeconds);
+	UPROPERTY(VisibleAnywhere, Category = "Body") TObjectPtr<USceneComponent> BodyPivot;
+	UPROPERTY(VisibleAnywhere, Category = "Body") TObjectPtr<USceneComponent> LegL;
+	UPROPERTY(VisibleAnywhere, Category = "Body") TObjectPtr<USceneComponent> LegR;
+	UPROPERTY(VisibleAnywhere, Category = "Body") TObjectPtr<USceneComponent> ArmL;
+	UPROPERTY(VisibleAnywhere, Category = "Body") TObjectPtr<USceneComponent> ArmR;
+	UPROPERTY(VisibleAnywhere, Category = "Body") TObjectPtr<USceneComponent> HeadPivot;
+
+	UPROPERTY(VisibleAnywhere, Category = "Body") TObjectPtr<USceneComponent> KneeL;
+	UPROPERTY(VisibleAnywhere, Category = "Body") TObjectPtr<USceneComponent> KneeR;
+	UPROPERTY(VisibleAnywhere, Category = "Body") TObjectPtr<USceneComponent> AnkleL;
+	UPROPERTY(VisibleAnywhere, Category = "Body") TObjectPtr<USceneComponent> AnkleR;
+	UPROPERTY(VisibleAnywhere, Category = "Body") TObjectPtr<USceneComponent> ElbowL;
+	UPROPERTY(VisibleAnywhere, Category = "Body") TObjectPtr<USceneComponent> ElbowR;
+
+	/** Builds the sculpted body meshes (see HumanBody.h) and paints them. */
+	void BuildBody();
+
+	// The skinned human body (see PlanetSkinnedBody.cpp). When Content/Character/SK_Explorer exists it replaces the
+	// sculpted body (only the jetpack and wrist computer stay), and follows the same joints every frame.
+	void BuildSkinnedBody(class USkeletalMesh* Mesh);
+	// The cartoon style has its own version of the body (SK_ExplorerToon); the body is rebuilt when the style changes.
+	void RefreshSkinStyle();
+	UPROPERTY(Transient) TObjectPtr<class USkeletalMesh> SkinAssetReal;
+	UPROPERTY(Transient) TObjectPtr<class USkeletalMesh> SkinAssetToon;
+	bool bSkinToon = false;
+	void UpdateSkinnedBody();
+	UPROPERTY(Transient) TObjectPtr<class UPoseableMeshComponent> SkinMesh;
+	UPROPERTY(Transient) TArray<TObjectPtr<class UMaterialInstanceDynamic>> SkinMIDs;
+	TSharedPtr<struct FPlanetSkinRig> SkinRig;
+	bool bSkinHeadHidden = false;
+	TArray<float> SkinAmbient;
+	float SkinAmbientDay = -1.f;
+
+	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> BodyParts;
+	UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> Flames;
+
+	float WalkPhase = 0.f;
+	float Swing = 0.f;
+	float TargetArmLength = 650.f;
+	float VerticalInput = 0.f;
+	float BaseFOV = 85.f;
+	bool bSprinting = false;
+	/** Flight started by a mid-air jump: lasts only while Space is held. */
+	bool bJetpackHold = false;
+	bool bWantsFly = false;
+
+	// Swimming (see PlanetSwim.cpp): in water deeper than about chest height the explorer floats at the
+	// surface (movement mode Flying, held at the waterline) and swims: treading water when idle, front crawl
+	// when moving. Shallower than that they stand up again.
+	void UpdateSwimming(float DeltaSeconds);
+	void SetSwimming(bool bSwim);
+	void PoseSwimming(float DeltaSeconds, float GroundSpeed);
+	/** Two-bone arm IK: puts the palm at Target (BodyPivot space, relative to the shoulder), elbow towards Pole. */
+	void ArmIK(int32 Side, const FVector& Target, const FVector& Pole, FQuat& OutArm, FQuat& OutElbow) const;
+	bool bSwimming = false;
+	float SwimCycle = 0.f;     // front crawl: arm cycle position (0..1, left arm; the right is half a cycle behind)
+	float TreadCycle = 0.f;    // treading water: sculling / eggbeater cycle
+	float SwimBlend = 0.f;     // 0 treading upright .. 1 swimming flat
+	/** Capsule centre height above sea level while swimming. */
+	float SwimFloatHeight = -20.f;
+
+	// Water effects: a small pool of ripple rings and foam patches lying on the sea surface
+	struct FWaterFx
+	{
+		bool bActive = false;
+		bool bFoam = false;
+		FVector Pos = FVector::ZeroVector;   // on the sea surface
+		float Age = 0.f, Life = 1.f, R0 = 10.f, R1 = 50.f, Alpha = 0.3f, Spin = 0.f;
+	};
+	void BuildWaterFx();
+	void SpawnWaterFx(const FVector& WorldPos, bool bFoam, float R0, float R1, float Life, float Alpha);
+	void TickWaterFx(float DeltaSeconds);
+	void EmitSwimFx(float DeltaSeconds, float Depth, bool bWading);
+	TArray<FWaterFx> WaterFx;
+	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> WaterFxComps;
+	UPROPERTY(Transient) TArray<TObjectPtr<class UMaterialInstanceDynamic>> WaterFxMIDs;
+	UPROPERTY(Transient) TObjectPtr<class UStaticMesh> RippleMesh;
+	UPROPERTY(Transient) TObjectPtr<class UStaticMesh> FoamMesh;
+	float RippleTimer = 0.f;
+	float PrevCycle = 0.f;
+};

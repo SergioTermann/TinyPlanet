@@ -1,0 +1,2133 @@
+// The scripting API: one table of named commands (JSON in, JSON out) covering everything the explorer can do
+// and everything in the world that can be used. The console command and the HTTP server (PlanetApiServer.cpp)
+// and Blueprints all end up in FPlanetApi::Run.
+
+#include "PlanetApi.h"
+#include "PlanetApiCommands.h"
+#include "PlanetBoat.h"
+#include "PlanetCar.h"
+#include "PlanetCharacter.h"
+#include "PlanetClock.h"
+#include "PlanetDaily.h"
+#include "PlanetInteract.h"
+#include "PlanetMovementComponent.h"
+#include "PlanetPlayerController.h"
+#include "PlanetVehicle.h"
+#include "PlanetWaypoint.h"
+#include "PlanetWorld.h"
+#include "Components/CapsuleComponent.h"
+#include "Dom/JsonObject.h"
+#include "Dom/JsonValue.h"
+#include "Engine/GameInstance.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
+#include "GameFramework/HUD.h"
+#include "GameFramework/SpringArmComponent.h"
+#include "TimerManager.h"
+#include "HAL/FileManager.h"
+#include "InputActionValue.h"
+#include "InputKeyEventArgs.h"
+#include "Misc/Paths.h"
+#include "UnrealClient.h"
+
+/** Things an API call asked to keep going for a while (see APlanetCharacter::ApiTick). */
+struct FPlanetApiDrive
+{
+	// "move": like holding WASD
+	float MoveTime = 0.f;
+	FVector2D MoveIn = FVector2D::ZeroVector;
+	bool bMoveSprint = false;
+	float VertTime = 0.f, Vert = 0.f;
+	// "walk_to": straight towards a point
+	bool bWalking = false, bWalkRun = false;
+	FVector WalkTarget = FVector::ZeroVector;
+	float WalkRadius = 80.f, WalkTimeLeft = 0.f, StuckTimer = 0.f;
+	FVector StuckFrom = FVector::ZeroVector;
+	FString WalkStatus = TEXT("idle");   // idle, walking, arrived, blocked, timeout, cancelled
+	FString WalkLabel;
+	// "drive": like holding the driving keys
+	float DriveTime = 0.f, Throttle = 0.f, Steer = 0.f;
+	bool bHandbrake = false, bBoost = false;
+};
+
+namespace PlanetApiDetail
+{
+	using FJson = TSharedRef<FJsonObject>;
+	static FJson NewJson() { return MakeShared<FJsonObject>(); }
+	static double Rnd(double V, double Scale) { return FMath::RoundToDouble(V * Scale) / Scale; }
+
+	static const TCHAR* ActivityKeys[] = { TEXT(""), TEXT("phone"), TEXT("photo"), TEXT("coffee"), TEXT("laptop"), TEXT("sweep"), TEXT("note"), TEXT("watch"), TEXT("stretch") };
+	static const TCHAR* ActionKeys[] = { TEXT("dash"), TEXT("pickup"), TEXT("stash"), TEXT("take_out"), TEXT("put_down"), TEXT("throw"), TEXT("jump"), TEXT("use") };
+	static const TCHAR* ZoneKeys[] = { TEXT("kitchen"), TEXT("living"), TEXT("upstairs"), TEXT("garage") };
+	static const TCHAR* ZoneNames[] = { TEXT("厨房和门厅"), TEXT("客厅和餐厅"), TEXT("楼上"), TEXT("车库") };
+
+	static bool OneOf(const FString& S, std::initializer_list<const TCHAR*> List)
+	{
+		for (const TCHAR* L : List) if (S.Equals(L, ESearchCase::IgnoreCase)) return true;
+		return false;
+	}
+	static void AddObj(TArray<TSharedPtr<FJsonValue>>& Arr, const FJson& J) { Arr.Add(MakeShared<FJsonValueObject>(J)); }
+}
+using namespace PlanetApiDetail;
+
+// ==========================================================================================
+// Arguments
+// ==========================================================================================
+
+FString FPlanetApi::FCtx::Str(const TCHAR* Key, const FString& Def) const
+{
+	const TSharedPtr<FJsonValue> V = Args.IsValid() ? Args->TryGetField(Key) : nullptr;
+	if (!V.IsValid() || V->Type == EJson::Null) return Def;
+	if (V->Type == EJson::Boolean) return V->AsBool() ? TEXT("true") : TEXT("false");
+	if (V->Type == EJson::Number)
+	{
+		const double N = V->AsNumber();
+		return N == FMath::RoundToDouble(N) ? FString::Printf(TEXT("%lld"), int64(N)) : FString::SanitizeFloat(N);
+	}
+	FString S;
+	return V->TryGetString(S) ? S.TrimStartAndEnd() : Def;
+}
+
+double FPlanetApi::FCtx::Num(const TCHAR* Key, double Def) const
+{
+	const TSharedPtr<FJsonValue> V = Args.IsValid() ? Args->TryGetField(Key) : nullptr;
+	if (!V.IsValid()) return Def;
+	if (V->Type == EJson::Number) return V->AsNumber();
+	if (V->Type == EJson::Boolean) return V->AsBool() ? 1.0 : 0.0;
+	FString S;
+	if (V->TryGetString(S))
+	{
+		S.TrimStartAndEndInline();
+		if (S.IsNumeric()) return FCString::Atod(*S);
+	}
+	return Def;
+}
+
+bool FPlanetApi::FCtx::Bool(const TCHAR* Key, bool Def) const
+{
+	const TSharedPtr<FJsonValue> V = Args.IsValid() ? Args->TryGetField(Key) : nullptr;
+	if (!V.IsValid()) return Def;
+	if (V->Type == EJson::Boolean) return V->AsBool();
+	if (V->Type == EJson::Number) return V->AsNumber() != 0.0;
+	FString S;
+	if (V->TryGetString(S))
+	{
+		if (OneOf(S, { TEXT("1"), TEXT("true"), TEXT("on"), TEXT("yes"), TEXT("open"), TEXT("开"), TEXT("是") })) return true;
+		if (OneOf(S, { TEXT("0"), TEXT("false"), TEXT("off"), TEXT("no"), TEXT("close"), TEXT("closed"), TEXT("关"), TEXT("否") })) return false;
+	}
+	return Def;
+}
+
+bool FPlanetApi::FCtx::Vec(const TCHAR* Key, FVector& OutV) const
+{
+	const TSharedPtr<FJsonValue> V = Args.IsValid() ? Args->TryGetField(Key) : nullptr;
+	if (V.IsValid() && V->Type == EJson::Array)
+	{
+		const TArray<TSharedPtr<FJsonValue>>& A = V->AsArray();
+		if (A.Num() != 3) return false;
+		OutV = FVector(A[0]->AsNumber(), A[1]->AsNumber(), A[2]->AsNumber());
+		return true;
+	}
+	FString S;
+	if (V.IsValid() && V->TryGetString(S))
+	{
+		TArray<FString> Parts;
+		S.ParseIntoArray(Parts, TEXT(","), true);
+		if (Parts.Num() != 3) return false;
+		OutV = FVector(FCString::Atod(*Parts[0]), FCString::Atod(*Parts[1]), FCString::Atod(*Parts[2]));
+		return true;
+	}
+	return false;
+}
+
+FVector FPlanetApi::FCtx::Up() const
+{
+	return -Move->GetGravityDirection();
+}
+
+// ==========================================================================================
+// Ids and describing things
+// ==========================================================================================
+
+const TCHAR* FPlanetApi::KindOf(const APlanetInteractable* I)
+{
+	if (Cast<APlanetProp>(I)) return TEXT("prop");
+	if (Cast<APlanetMover>(I)) return TEXT("mover");
+	if (Cast<APlanetSwitch>(I)) return TEXT("switch");
+	if (const APlanetAppliance* A = Cast<APlanetAppliance>(I))
+	{
+		return A->GetKind() == EPlanetApplianceKind::TV ? TEXT("tv") : A->GetKind() == EPlanetApplianceKind::Lamp ? TEXT("lamp") : TEXT("faucet");
+	}
+	if (Cast<APlanetSeat>(I)) return TEXT("seat");
+	if (Cast<APlanetBoard>(I)) return TEXT("board");
+	return TEXT("thing");
+}
+
+void UPlanetApi::RefreshIds()
+{
+	UWorld* World = GetGameInstance() ? GetGameInstance()->GetWorld() : nullptr;
+	if (!World) return;
+	for (TActorIterator<APlanetInteractable> It(World); It; ++It)
+	{
+		APlanetInteractable* I = *It;
+		if (Ids.Contains(I)) continue;
+		const FString Prefix = FPlanetApi::KindOf(I);
+		const FString Id = FString::Printf(TEXT("%s%d"), *Prefix, ++IdCounters.FindOrAdd(Prefix));
+		Ids.Add(I, Id);
+		ById.Add(Id, I);
+	}
+}
+
+FString UPlanetApi::IdOf(AActor* Actor)
+{
+	if (!Actor) return FString();
+	if (const FString* Id = Ids.Find(Actor)) return *Id;
+	RefreshIds();
+	const FString* Id = Ids.Find(Actor);
+	return Id ? *Id : FString();
+}
+
+AActor* UPlanetApi::FindById(const FString& Id) const
+{
+	const TWeakObjectPtr<AActor>* A = ById.Find(Id.ToLower());
+	return A ? A->Get() : nullptr;
+}
+
+FVector FPlanetApi::ThingLocation(const APlanetInteractable* I)
+{
+	if (const APlanetProp* P = Cast<APlanetProp>(I))
+	{
+		if (P->GetBody()) return P->GetBody()->GetComponentLocation();
+	}
+	const FBox Box = I->GetComponentsBoundingBox(true);
+	return Box.IsValid ? Box.GetCenter() : I->GetActorLocation();
+}
+
+TSharedRef<FJsonObject> FPlanetApi::PosJson(const APlanetWorld* P, const FVector& W)
+{
+	FJson J = NewJson();
+	const FVector L = P->GetActorTransform().InverseTransformPositionNoScale(W);
+	const FVector D = L.GetSafeNormal();
+	J->SetNumberField(TEXT("x"), Rnd(W.X, 10));
+	J->SetNumberField(TEXT("y"), Rnd(W.Y, 10));
+	J->SetNumberField(TEXT("z"), Rnd(W.Z, 10));
+	J->SetNumberField(TEXT("lat"), Rnd(FMath::RadiansToDegrees(FMath::Asin(FMath::Clamp(D.Z, -1.0, 1.0))), 1000));
+	J->SetNumberField(TEXT("lon"), Rnd(FMath::RadiansToDegrees(FMath::Atan2(D.Y, D.X)), 1000));
+	J->SetNumberField(TEXT("alt_m"), Rnd((L.Size() - P->GetRadius()) / 100.0, 100));
+	return J;
+}
+
+FVector FPlanetApi::DirFromLatLon(const APlanetWorld* P, double LatDeg, double LonDeg)
+{
+	const double La = FMath::DegreesToRadians(LatDeg), Lo = FMath::DegreesToRadians(LonDeg);
+	const FVector L(FMath::Cos(La) * FMath::Cos(Lo), FMath::Cos(La) * FMath::Sin(Lo), FMath::Sin(La));
+	return P->GetActorTransform().TransformVectorNoScale(L).GetSafeNormal();
+}
+
+TSharedRef<FJsonObject> FPlanetApi::ThingJson(FCtx& C, APlanetInteractable* I, bool bDetail)
+{
+	FJson J = NewJson();
+	J->SetStringField(TEXT("id"), C.Api->IdOf(I));
+	J->SetStringField(TEXT("kind"), KindOf(I));
+	J->SetStringField(TEXT("name"), I->DisplayName);
+	const FVector Loc = ThingLocation(I);
+	J->SetNumberField(TEXT("distance_m"), Rnd(FVector::Dist(Loc, C.Me->GetActorLocation()) / 100.0, 100));
+	const FString Prompt = I->GetUsePrompt(C.Me);
+	if (!Prompt.IsEmpty()) J->SetStringField(TEXT("use_prompt"), Prompt);
+	if (bDetail) J->SetObjectField(TEXT("position"), PosJson(C.Planet, Loc));
+
+	if (const APlanetProp* P = Cast<APlanetProp>(I))
+	{
+		const APlanetProp::FSpec& S = P->GetSpec();
+		J->SetNumberField(TEXT("mass_kg"), Rnd(S.Mass, 100));
+		if (P->IsHeld()) J->SetBoolField(TEXT("held"), true);
+		if (P->IsStashed()) J->SetBoolField(TEXT("in_backpack"), true);
+		if (P->IsBroken()) J->SetBoolField(TEXT("broken"), true);
+		if (P->IsEaten()) J->SetBoolField(TEXT("eaten"), true);
+		if (P->IsTipped()) J->SetBoolField(TEXT("tipped_over"), true);
+		static const TCHAR* Uses[] = { TEXT(""), TEXT("sit"), TEXT("eat"), TEXT("remote"), TEXT("drink"), TEXT("read") };
+		if (S.UseKind != EPlanetPropUse::None) J->SetStringField(TEXT("use"), Uses[int32(S.UseKind)]);
+		// Lids, covers, caps: can it be opened, and is it open
+		J->SetBoolField(TEXT("can_open"), P->HasOpenParts());
+		if (P->HasOpenParts())
+		{
+			J->SetBoolField(TEXT("open"), P->IsOpen());
+			J->SetStringField(TEXT("open_verb"), P->IsOpen() ? S.CloseVerb : S.OpenVerb);
+			if (P->IsOpen() && !S.Inside.IsEmpty()) J->SetStringField(TEXT("inside"), S.Inside);
+		}
+		if (S.UseKind == EPlanetPropUse::Read && P->Pages.Num() > 0)
+		{
+			J->SetNumberField(TEXT("page"), P->GetPageIndex() + 1);
+			J->SetNumberField(TEXT("pages"), P->Pages.Num());
+			if (P->IsOpen() || bDetail) J->SetStringField(TEXT("page_text"), P->GetPageText());
+		}
+		if (bDetail)
+		{
+			const FVector Size = P->GetSizeCm();
+			J->SetArrayField(TEXT("size_cm"), { MakeShared<FJsonValueNumber>(Rnd(Size.X, 10)), MakeShared<FJsonValueNumber>(Rnd(Size.Y, 10)), MakeShared<FJsonValueNumber>(Rnd(Size.Z, 10)) });
+			J->SetNumberField(TEXT("volume_l"), Rnd(P->GetVolumeLiters(), 100));
+			J->SetBoolField(TEXT("can_carry"), P->CanCarry() && S.Mass <= PlanetActions::MaxLiftMass);
+			J->SetBoolField(TEXT("fragile"), P->IsFragile());
+			if (!S.MaterialName.IsEmpty()) J->SetStringField(TEXT("material"), S.MaterialName);
+			if (!S.Desc.IsEmpty()) J->SetStringField(TEXT("description"), S.Desc);
+			const FString Refusal = C.Me->BackpackRefusal(P);
+			J->SetBoolField(TEXT("fits_backpack"), Refusal.IsEmpty());
+		}
+	}
+	else if (const APlanetMover* M = Cast<APlanetMover>(I))
+	{
+		J->SetBoolField(TEXT("open"), M->IsOpen());
+	}
+	else if (const APlanetSwitch* Sw = Cast<APlanetSwitch>(I))
+	{
+		J->SetBoolField(TEXT("on"), Sw->IsOn());
+		J->SetStringField(TEXT("controls"), Sw->GetDoor() ? TEXT("door") : TEXT("lights"));
+		if (APlanetMover* Door = Sw->GetDoor()) J->SetStringField(TEXT("door"), C.Api->IdOf(Door));
+		TArray<TSharedPtr<FJsonValue>> Zones;
+		for (const int32 Z : Sw->GetLightZones()) if (Z >= 0 && Z < 4) Zones.Add(MakeShared<FJsonValueString>(ZoneKeys[Z]));
+		if (Zones.Num() > 0) J->SetArrayField(TEXT("light_zones"), Zones);
+	}
+	else if (const APlanetAppliance* A = Cast<APlanetAppliance>(I))
+	{
+		J->SetBoolField(TEXT("on"), A->IsOn());
+		if (A->GetKind() == EPlanetApplianceKind::TV) J->SetNumberField(TEXT("channel"), A->GetChannel());
+	}
+	else if (const APlanetBoard* B = Cast<APlanetBoard>(I))
+	{
+		J->SetNumberField(TEXT("ink"), B->Ink);
+		if (bDetail)
+		{
+			const APlanetBoard::FSpec& S = B->GetSpec();
+			J->SetArrayField(TEXT("size_cm"), { MakeShared<FJsonValueNumber>(S.Size.X), MakeShared<FJsonValueNumber>(S.Size.Y) });
+			TArray<TSharedPtr<FJsonValue>> Inks;
+			for (const FString& N : S.InkNames) Inks.Add(MakeShared<FJsonValueString>(N));
+			J->SetArrayField(TEXT("inks"), Inks);
+			J->SetStringField(TEXT("saved_as"), FString::Printf(TEXT("Saved/Boards/%s.png"), *S.SaveKey));
+		}
+	}
+	FTransform Hip;
+	EPlanetSeatPose Pose;
+	FVector Exit;
+	if (I->GetSeat(Hip, Pose, Exit))
+	{
+		J->SetStringField(TEXT("seat_pose"), Pose == EPlanetSeatPose::Sit ? TEXT("sit") : Pose == EPlanetSeatPose::Lie ? TEXT("lie") : TEXT("recline"));
+		J->SetBoolField(TEXT("occupied"), I->IsOccupied());
+	}
+	return J;
+}
+
+// ==========================================================================================
+// Finding what a call is talking about
+// ==========================================================================================
+
+APlanetInteractable* FPlanetApi::ResolveThing(FCtx& C, const FString& Key, TFunctionRef<bool(APlanetInteractable*)> Filter, const TCHAR* What)
+{
+	if (Key.IsEmpty())
+	{
+		C.Error = FString::Printf(TEXT("需要参数 target：%s的 id 或名字（用 objects 指令查看）"), What);
+		return nullptr;
+	}
+	if (OneOf(Key, { TEXT("focus"), TEXT("准星") }))
+	{
+		APlanetInteractable* I = C.Me->Focus.Get();
+		if (!I || !Filter(I)) { C.Error = FString::Printf(TEXT("准星没有对着%s"), What); return nullptr; }
+		return I;
+	}
+	if (OneOf(Key, { TEXT("held"), TEXT("手里") }))
+	{
+		APlanetInteractable* I = C.Me->Held.Get();
+		if (!I || !Filter(I)) { C.Error = FString::Printf(TEXT("手里没有%s"), What); return nullptr; }
+		return I;
+	}
+	if (APlanetInteractable* I = Cast<APlanetInteractable>(C.Api->FindById(Key)))
+	{
+		if (!Filter(I)) { C.Error = FString::Printf(TEXT("%s（%s）不是%s"), *Key, *I->DisplayName, What); return nullptr; }
+		return I;
+	}
+	const bool bNearest = OneOf(Key, { TEXT("nearest"), TEXT("最近") });
+	const FVector Here = C.Me->GetActorLocation();
+	APlanetInteractable* Best = nullptr;
+	double BestScore = 1e18;
+	for (TActorIterator<APlanetInteractable> It(C.World); It; ++It)
+	{
+		APlanetInteractable* I = *It;
+		if (!Filter(I)) continue;
+		int32 Rank = 0;
+		if (!bNearest)
+		{
+			if (I->DisplayName.Equals(Key, ESearchCase::IgnoreCase)) Rank = 0;
+			else if (I->DisplayName.Contains(Key)) Rank = 1;
+			else continue;
+		}
+		const double Score = Rank * 1e9 + (I->IsHidden() ? 5e8 : 0.0) + FVector::Dist(ThingLocation(I), Here);
+		if (Score < BestScore) { BestScore = Score; Best = I; }
+	}
+	if (!Best) C.Error = FString::Printf(TEXT("找不到「%s」（要找的是%s；用 objects 指令看有哪些）"), *Key, What);
+	return Best;
+}
+
+APlanetVehicle* FPlanetApi::ResolveVehicle(FCtx& C, const FString& Key)
+{
+	APlanetVehicle* Car = C.Planet->GetCar();
+	APlanetVehicle* Boat = C.Planet->GetBoat();
+	if (OneOf(Key, { TEXT("car"), TEXT("车"), TEXT("汽车"), TEXT("小车") })) return Car;
+	if (OneOf(Key, { TEXT("boat"), TEXT("船"), TEXT("小船") })) return Boat;
+	if (Key.IsEmpty() || OneOf(Key, { TEXT("nearest"), TEXT("最近"), TEXT("vehicle") }))
+	{
+		if (!Car || !Boat) return Car ? Car : Boat;
+		const FVector Here = C.Me->GetActorLocation();
+		return FVector::Dist(Here, Car->GetActorLocation()) <= FVector::Dist(Here, Boat->GetActorLocation()) ? Car : Boat;
+	}
+	return nullptr;
+}
+
+int32 FPlanetApi::ResolveWaypoint(FCtx& C, const FString& Key)
+{
+	for (int32 i = 0; i < C.Me->Waypoints.Num(); ++i)
+	{
+		if (C.Me->Waypoints[i] && C.Me->Waypoints[i]->GetId().Equals(Key, ESearchCase::IgnoreCase)) return i;
+	}
+	for (int32 i = 0; i < C.Me->Waypoints.Num(); ++i)
+	{
+		if (C.Me->Waypoints[i] && !Key.IsEmpty() && C.Me->Waypoints[i]->GetPlaceName().Contains(Key)) return i;
+	}
+	return INDEX_NONE;
+}
+
+FVector FPlanetApi::GroundAt(FCtx& C, const FVector& Dir)
+{
+	const FVector Ctr = C.Planet->GetPlanetCenter();
+	FVector Surf = C.Planet->GetSurfacePoint(Dir);
+	if ((Surf - Ctr).Size() < C.Planet->GetRadius()) Surf = Ctr + Dir * C.Planet->GetRadius();   // the sea surface
+	FHitResult Hit;
+	FCollisionQueryParams Q(SCENE_QUERY_STAT(PlanetApiGround), false, C.Me);
+	if (C.World->LineTraceSingleByChannel(Hit, Surf + Dir * 3000.f, Surf - Dir * 50.f, ECC_Visibility, Q)) return Hit.ImpactPoint;
+	return Surf;
+}
+
+bool FPlanetApi::FindStandSpot(FCtx& C, const FVector& Around, const FVector& Prefer, float Standoff, AActor* Ignore, FVector& OutCenter)
+{
+	const FVector Up = (Around - C.Planet->GetPlanetCenter()).GetSafeNormal();
+	FVector F = FVector::VectorPlaneProject(Prefer, Up);
+	if (!F.Normalize())
+	{
+		F = FVector::VectorPlaneProject(C.Me->GetActorLocation() - Around, Up);
+		if (!F.Normalize()) F = FVector::CrossProduct(Up, FVector(0.3f, 0.5f, 0.8f)).GetSafeNormal();
+	}
+	UCapsuleComponent* Cap = C.Me->GetCapsuleComponent();
+	const float HalfH = Cap->GetScaledCapsuleHalfHeight(), Rad = Cap->GetScaledCapsuleRadius();
+	FCollisionQueryParams Q(SCENE_QUERY_STAT(PlanetApiSpot), false, C.Me);
+	if (Ignore) Q.AddIgnoredActor(Ignore);
+	if (APlanetProp* H = C.Me->Held.Get()) Q.AddIgnoredActor(H);
+
+	bool bFallback = false;
+	static const float Angles[] = { 0.f, 180.f, 90.f, -90.f, 45.f, -45.f, 135.f, -135.f };
+	static const float Scales[] = { 1.f, 1.5f, 0.7f, 2.2f };
+	for (const float Scale : Scales)
+	{
+		for (const float Ang : Angles)
+		{
+			const FVector Dir = F.RotateAngleAxis(Ang, Up);
+			const FVector Cand = Around + Dir * (Standoff * Scale);
+			FHitResult Hit;
+			if (!C.World->LineTraceSingleByChannel(Hit, Cand + Up * 60.f, Cand - Up * 420.f, ECC_Pawn, Q)) continue;
+			const FVector Center = Hit.ImpactPoint + Up * (HalfH + 3.f);
+			const FQuat Rot = FRotationMatrix::MakeFromXZ(-Dir, Up).ToQuat();
+			if (C.World->OverlapBlockingTestByChannel(Center, Rot, ECC_Pawn, FCollisionShape::MakeCapsule(Rad - 2.f, HalfH - 2.f), Q)) continue;
+			// Standing there, is the thing in plain view? (not on the other side of a wall)
+			FHitResult Block;
+			const bool bBlocked = C.World->LineTraceSingleByChannel(Block, Center + Up * 55.f, Around, ECC_Visibility, Q) && FVector::Dist(Block.ImpactPoint, Around) > 35.f;
+			if (!bBlocked) { OutCenter = Center; return true; }
+			if (!bFallback) { bFallback = true; OutCenter = Center; }
+		}
+	}
+	return bFallback;
+}
+
+void FPlanetApi::LookAtPoint(FCtx& C, const FVector& Point)
+{
+	const FVector Up = (C.Me->GetActorLocation() - C.Planet->GetPlanetCenter()).GetSafeNormal();
+	FVector Dir = (Point - (C.Me->GetActorLocation() + Up * 60.f)).GetSafeNormal();
+	if (Dir.IsNearlyZero()) return;
+	FVector Flat = FVector::VectorPlaneProject(Dir, Up);
+	if (!Flat.Normalize()) return;
+	// not straight up or down: the view needs a horizon
+	const float Pitch = FMath::Clamp(FMath::RadiansToDegrees(FMath::Asin(FVector::DotProduct(Dir, Up))), -80.f, 80.f);
+	Dir = Flat.RotateAngleAxis(-Pitch, FVector::CrossProduct(Up, Flat).GetSafeNormal());
+	C.PC->SnapView(FRotationMatrix::MakeFromXZ(Dir, Up).Rotator(), -Up);
+	if (!C.Me->DrivenCar && !C.Me->Seat.IsValid()) C.Me->SetActorRotation(FRotationMatrix::MakeFromXZ(Flat, Up).Rotator());
+}
+
+FPlanetApiDrive& FPlanetApi::Drive(APlanetCharacter* Me)
+{
+	if (!Me->ApiDrive.IsValid()) Me->ApiDrive = MakeShared<FPlanetApiDrive>();
+	return *Me->ApiDrive;
+}
+
+void FPlanetApi::StopWalk(APlanetCharacter* Me, const TCHAR* Status)
+{
+	FPlanetApiDrive* D = Me->ApiDrive.Get();
+	if (!D || !D->bWalking) return;
+	D->bWalking = false;
+	D->WalkStatus = Status;
+	if (D->bWalkRun) Me->SprintOff();
+	D->bWalkRun = false;
+}
+
+void FPlanetApi::TeleportTo(FCtx& C, const FVector& Center, const FVector& Facing, const FVector* LookAt)
+{
+	APlanetCharacter* Me = C.Me;
+	StopWalk(Me, TEXT("cancelled"));
+	if (Me->bMapOpen) Me->ToggleMap();
+	Me->LeaveInteractions();
+	if (Me->DrivenCar) Me->ExitCar();
+	Me->SetFlying(false);
+	const FVector Up = (Center - C.Planet->GetPlanetCenter()).GetSafeNormal();
+	FVector F = FVector::VectorPlaneProject(Facing, Up);
+	if (!F.Normalize())
+	{
+		F = FVector::VectorPlaneProject(Me->GetActorForwardVector(), Up);
+		if (!F.Normalize()) F = FVector::CrossProduct(Up, FVector(0.3f, 0.5f, 0.8f)).GetSafeNormal();
+	}
+	const FRotator Rot = FRotationMatrix::MakeFromXZ(F, Up).Rotator();
+	C.Move->Velocity = FVector::ZeroVector;
+	C.Move->SetGravityDirection(-Up);
+	Me->SetActorLocationAndRotation(Center, Rot, false, nullptr, ETeleportType::TeleportPhysics);
+	C.PC->SnapView(Rot, -Up);
+	Me->CameraBoom->bEnableCameraLag = false;   // no swoop across the planet (switched back on by the map code)
+	Me->bFPEyeValid = false;
+	if (LookAt) LookAtPoint(C, *LookAt);
+}
+
+// ==========================================================================================
+// State
+// ==========================================================================================
+
+TSharedRef<FJsonObject> FPlanetApi::TimeJson(FCtx& C)
+{
+	FJson J = NewJson();
+	const int32 City = C.Planet->GetClockCity();
+	const TArray<FPlanetCity>& Cities = PlanetClock::Cities();
+	J->SetStringField(TEXT("city"), Cities.IsValidIndex(City) ? Cities[City].Key : TEXT("local"));
+	J->SetStringField(TEXT("place"), C.Planet->GetClockPlaceName());
+	J->SetStringField(TEXT("local_time"), C.Planet->GetClockLocalTime().ToString(TEXT("%Y-%m-%d %H:%M:%S")));
+	J->SetNumberField(TEXT("utc_offset_hours"), Rnd(C.Planet->GetClockUtcOffset(), 100));
+	J->SetNumberField(TEXT("sun_elevation_deg"), Rnd(C.Planet->GetClockSunElevation(), 10));
+	J->SetNumberField(TEXT("night"), Rnd(C.Planet->GetNightAmount(), 100));
+	J->SetBoolField(TEXT("previewing"), C.Planet->IsTimePreviewing());
+	return J;
+}
+
+TSharedRef<FJsonObject> FPlanetApi::BackpackJson(FCtx& C)
+{
+	FJson J = NewJson();
+	TArray<TSharedPtr<FJsonValue>> Items;
+	int32 Index = 0;
+	for (const TWeakObjectPtr<APlanetProp>& P : C.Me->Backpack)
+	{
+		if (!P.IsValid()) continue;
+		FJson E = NewJson();
+		E->SetNumberField(TEXT("index"), ++Index);
+		E->SetStringField(TEXT("id"), C.Api->IdOf(P.Get()));
+		E->SetStringField(TEXT("name"), P->DisplayName);
+		E->SetNumberField(TEXT("mass_kg"), Rnd(P->GetMass(), 100));
+		E->SetNumberField(TEXT("volume_l"), Rnd(P->GetVolumeLiters(), 100));
+		AddObj(Items, E);
+	}
+	J->SetArrayField(TEXT("items"), Items);
+	J->SetNumberField(TEXT("count"), Index);
+	J->SetNumberField(TEXT("max_count"), PlanetActions::BackpackSize);
+	J->SetNumberField(TEXT("mass_kg"), Rnd(C.Me->GetBackpackMass(), 100));
+	J->SetNumberField(TEXT("max_mass_kg"), PlanetActions::BackpackMaxMass);
+	J->SetNumberField(TEXT("volume_l"), Rnd(C.Me->GetBackpackVolume(), 100));
+	J->SetNumberField(TEXT("max_volume_l"), PlanetActions::BackpackMaxVolume);
+	return J;
+}
+
+void FPlanetApi::FillState(FCtx& C, FJsonObject& J)
+{
+	APlanetCharacter* Me = C.Me;
+	const UCharacterMovementComponent* M = C.Move;
+	const TCHAR* Mode = TEXT("standing");
+	if (Me->Board.IsValid()) Mode = TEXT("writing");
+	else if (Me->DrivenCar) Mode = TEXT("driving");
+	else if (Me->Seat.IsValid()) Mode = Me->SeatPose == uint8(EPlanetSeatPose::Sit) ? TEXT("sitting") : TEXT("lying");
+	else if (Me->bSwimming) Mode = TEXT("swimming");
+	else if (Me->IsFlyingMode()) Mode = TEXT("flying");
+	else if (M->IsFalling()) Mode = TEXT("falling");
+	else if (Me->GetVelocity().Size() > 20.f) Mode = Me->bSprinting ? TEXT("running") : TEXT("walking");
+	J.SetStringField(TEXT("mode"), Mode);
+	J.SetObjectField(TEXT("position"), PosJson(C.Planet, Me->GetActorLocation()));
+	J.SetNumberField(TEXT("speed_mps"), Rnd(Me->GetSpeedMeters(), 100));
+	J.SetNumberField(TEXT("height_above_ground_m"), Rnd(Me->GetAltitudeMeters(), 100));
+	const FRotator Rel = APlanetPlayerController::GetGravityRelativeRotation(C.PC->GetControlRotation(), M->GetGravityDirection());
+	FJson View = NewJson();
+	View->SetNumberField(TEXT("yaw"), Rnd(Rel.Yaw, 10));
+	View->SetNumberField(TEXT("pitch"), Rnd(FRotator::NormalizeAxis(Rel.Pitch), 10));
+	View->SetBoolField(TEXT("first_person"), Me->bFirstPerson);
+	View->SetNumberField(TEXT("camera_distance_m"), Rnd(Me->TargetArmLength / 100.0, 100));
+	J.SetObjectField(TEXT("view"), View);
+	J.SetBoolField(TEXT("sprinting"), Me->bSprinting);
+	if (APlanetProp* Look = Me->GetInspected())
+	{
+		// Looking at something up close (the inspect command / X)
+		FJson Ins = ThingJson(C, Look, false);
+		Ins->SetBoolField(TEXT("in_hand"), Me->bInspectInHand);
+		if (Me->bInspectInHand) Ins->SetNumberField(TEXT("distance_cm"), Rnd(Me->InspectDist, 10));
+		else Ins->SetNumberField(TEXT("zoom"), Rnd(Me->InspectZoom, 100));
+		J.SetObjectField(TEXT("inspecting"), Ins);
+	}
+
+	if (APlanetInteractable* S = Me->Seat.Get()) J.SetObjectField(TEXT("seat"), ThingJson(C, S, false));
+	if (APlanetVehicle* V = Me->DrivenCar)
+	{
+		FJson Veh = NewJson();
+		Veh->SetStringField(TEXT("id"), V->GetNoun());
+		Veh->SetNumberField(TEXT("speed_kmh"), Rnd(V->GetSpeedKmh(), 10));
+		Veh->SetNumberField(TEXT("throttle"), Rnd(V->GetThrottle(), 100));
+		Veh->SetNumberField(TEXT("steer"), Rnd(V->GetSteer(), 100));
+		Veh->SetBoolField(TEXT("handbrake"), V->IsHandbrakeOn());
+		Veh->SetObjectField(TEXT("position"), PosJson(C.Planet, V->GetActorLocation()));
+		const FVector VF = V->GetActorForwardVector();
+		TArray<TSharedPtr<FJsonValue>> FwdArr = { MakeShared<FJsonValueNumber>(Rnd(VF.X, 1000)), MakeShared<FJsonValueNumber>(Rnd(VF.Y, 1000)), MakeShared<FJsonValueNumber>(Rnd(VF.Z, 1000)) };
+		Veh->SetArrayField(TEXT("forward"), FwdArr);
+		J.SetObjectField(TEXT("vehicle"), Veh);
+	}
+	if (APlanetProp* H = Me->Held.Get()) J.SetObjectField(TEXT("held"), ThingJson(C, H, false));
+	if (APlanetInteractable* F = Me->Focus.Get()) J.SetObjectField(TEXT("focus"), ThingJson(C, F, false));
+	if (APlanetBoard* B = Me->Board.Get()) J.SetObjectField(TEXT("writing_on"), ThingJson(C, B, false));
+	if (APlanetVehicle* Near = Me->GetEnterableVehicle()) J.SetStringField(TEXT("vehicle_in_reach"), Near->GetNoun());
+	if (Me->Activity != EPlanetActivity::None) J.SetStringField(TEXT("activity"), ActivityKeys[int32(Me->Activity)]);
+	J.SetObjectField(TEXT("backpack"), BackpackJson(C));
+	J.SetNumberField(TEXT("carry_load_kg"), Rnd(Me->GetCarryLoad(), 100));
+	J.SetNumberField(TEXT("speed_factor"), Rnd(Me->GetLoadSpeedFactor(), 100));
+	J.SetBoolField(TEXT("map_open"), Me->bMapOpen);
+	J.SetBoolField(TEXT("clock_panel_open"), Me->bClockPanel);
+	J.SetStringField(TEXT("style"), C.Planet->IsToonStyle() ? TEXT("toon") : TEXT("real"));
+
+	const FPlanetApiDrive& D = Drive(Me);
+	FJson Walk = NewJson();
+	Walk->SetStringField(TEXT("status"), D.WalkStatus);
+	if (!D.WalkLabel.IsEmpty()) Walk->SetStringField(TEXT("target"), D.WalkLabel);
+	if (D.bWalking) Walk->SetNumberField(TEXT("distance_m"), Rnd(FVector::Dist(D.WalkTarget, Me->GetActorLocation()) / 100.0, 100));
+	J.SetObjectField(TEXT("walk"), Walk);
+	J.SetBoolField(TEXT("moving_by_api"), D.MoveTime > 0.f || D.bWalking || D.DriveTime > 0.f);
+
+	if (Me->DailyMsgTime > 0.f && !Me->DailyMsg.IsEmpty()) J.SetStringField(TEXT("message"), Me->DailyMsg);
+	if (Me->ToastTime > 0.f && !Me->ToastText.IsEmpty()) J.SetStringField(TEXT("toast"), Me->ToastText);
+	J.SetObjectField(TEXT("time"), TimeJson(C));
+}
+
+// ==========================================================================================
+// Shared pieces of commands
+// ==========================================================================================
+
+bool FPlanetApi::DoAction(FCtx& C, int32 Index)
+{
+	FString Why;
+	if (!C.Me->CanUseAction(Index, &Why)) return C.Fail(Why.IsEmpty() ? FString(TEXT("现在做不了这个动作（还在冷却，或者有面板开着），稍等再试")) : Why);
+	C.Me->UseAction(Index);
+	return true;
+}
+
+bool FPlanetApi::DoPickup(FCtx& C, const FString& Target)
+{
+	APlanetCharacter* Me = C.Me;
+	if (Me->DrivenCar) return C.Fail(TEXT("开车的时候拿不了东西（先 exit）"));
+	if (Me->Board.IsValid()) Me->StopWriting();
+	if (Me->Seat.IsValid()) return C.Fail(TEXT("先站起来（stand）"));
+	APlanetProp* P = nullptr;
+	if (Target.IsEmpty())
+	{
+		P = Me->FindNearbyProp();
+		if (!P) return C.Fail(TEXT("附近没有能拿的东西（可以用 target 指定任何地方的物件）"));
+	}
+	else
+	{
+		P = Cast<APlanetProp>(ResolveThing(C, Target, [](APlanetInteractable* X) { return Cast<APlanetProp>(X) != nullptr; }, TEXT("物件")));
+		if (!P) return false;
+	}
+	if (Me->Held.Get() == P) return true;
+	if (P->IsStashed())
+	{
+		// it is in the backpack: bring it to the top and take it out
+		const int32 Idx = Me->Backpack.IndexOfByPredicate([P](const TWeakObjectPtr<APlanetProp>& B) { return B.Get() == P; });
+		if (Idx != INDEX_NONE) { Me->Backpack.RemoveAt(Idx); Me->Backpack.Add(P); }
+		return DoAction(C, PlanetActions::TakeOut) && (Me->Held.Get() == P || C.Fail(TEXT("没能从背包里拿出来")));
+	}
+	if (P->GetMass() > PlanetActions::MaxLiftMass) return C.Fail(FString::Printf(TEXT("%s有 %.0f kg，太重了，搬不动（只能推）"), *P->DisplayName, P->GetMass()));
+	if (!P->CanCarry() || !P->GetBody()) return C.Fail(FString::Printf(TEXT("%s现在拿不了（有人坐着、已经吃掉或者碎了）"), *P->DisplayName));
+	if (Me->Held.IsValid())
+	{
+		if (!Me->BackpackRefusal(Me->Held.Get()).IsEmpty()) Me->PutDownHeld();
+		else Me->StashHeld();
+	}
+	if (Me->Activity != EPlanetActivity::None && Me->ActivityUsesHands()) Me->StopActivity();
+	const FTransform Hands = Me->HandsXf(P->GetHoldRadius());
+	if (FVector::Dist(P->GetBody()->GetComponentLocation(), Hands.GetLocation()) > 110.f)
+	{
+		P->GetBody()->SetWorldLocation(Hands.GetLocation(), false, nullptr, ETeleportType::TeleportPhysics);
+	}
+	Me->Focus = P;
+	Me->Grab();
+	if (Me->Held.Get() != P) return C.Fail(FString::Printf(TEXT("没能拿起%s"), *P->DisplayName));
+	Me->DailyMessage(FString::Printf(TEXT("拿起了%s"), *P->DisplayName), PlanetActions::Get(PlanetActions::PickUp).Color);
+	return true;
+}
+
+bool FPlanetApi::SetPower(FCtx& C, int32 Want)
+{
+	// Want: 1 on, 0 off, -1 toggle
+	const FString T = C.Str(TEXT("target"));
+	int32 Zone = -2;
+	if (OneOf(T, { TEXT("lights"), TEXT("all"), TEXT("灯"), TEXT("所有灯"), TEXT("全部") })) Zone = -1;
+	else if (OneOf(T, { TEXT("kitchen"), TEXT("hall"), TEXT("厨房"), TEXT("门厅"), TEXT("0") })) Zone = 0;
+	else if (OneOf(T, { TEXT("living"), TEXT("dining"), TEXT("客厅"), TEXT("餐厅"), TEXT("1") })) Zone = 1;
+	else if (OneOf(T, { TEXT("upstairs"), TEXT("bedroom"), TEXT("楼上"), TEXT("二楼"), TEXT("卧室"), TEXT("2") })) Zone = 2;
+	else if (OneOf(T, { TEXT("garage"), TEXT("车库"), TEXT("3") })) Zone = 3;
+	if (Zone > -2)
+	{
+		TArray<TSharedPtr<FJsonValue>> Zones;
+		for (int32 z = 0; z < 4; ++z)
+		{
+			if (Zone >= 0 && z != Zone) continue;
+			const bool bOn = Want < 0 ? !C.Planet->IsHomeLightOn(z) : Want > 0;
+			C.Planet->SetHomeLight(z, bOn);
+			FJson E = NewJson();
+			E->SetStringField(TEXT("zone"), ZoneKeys[z]);
+			E->SetStringField(TEXT("name"), ZoneNames[z]);
+			E->SetBoolField(TEXT("on"), bOn);
+			AddObj(Zones, E);
+		}
+		C.Out->SetArrayField(TEXT("lights"), Zones);
+		return true;
+	}
+	APlanetInteractable* I = ResolveThing(C, T, [Want](APlanetInteractable* X)
+	{
+		const APlanetProp* P = Cast<APlanetProp>(X);
+		return Cast<APlanetAppliance>(X) || Cast<APlanetSwitch>(X) || Cast<APlanetMover>(X) || (Want < 0 && P && P->HasOpenParts());
+	}, TEXT("电器、开关或门"));
+	if (!I) return false;
+	if (APlanetProp* P = Cast<APlanetProp>(I))
+	{
+		// toggle also opens and closes things with a lid
+		FString Why;
+		if (!C.Me->SetPropOpen(P, -1, &Why)) return C.Fail(Why);
+	}
+	if (APlanetAppliance* A = Cast<APlanetAppliance>(I)) A->SetOn(Want < 0 ? !A->IsOn() : Want > 0);
+	else if (APlanetSwitch* Sw = Cast<APlanetSwitch>(I)) { if (Want < 0 || Sw->IsOn() != (Want > 0)) Sw->Use(C.Me); }
+	else if (APlanetMover* M = Cast<APlanetMover>(I)) M->SetOpen(Want < 0 ? !M->IsOpen() : Want > 0);
+	C.Out->SetObjectField(TEXT("object"), ThingJson(C, I, false));
+	return true;
+}
+
+bool FPlanetApi::ParseStrokes(const TSharedPtr<FJsonValue>& V, TArray<TArray<FVector2D>>& Strokes)
+{
+	if (!V.IsValid()) return false;
+	auto Point = [](const TSharedPtr<FJsonValue>& E, FVector2D& P)
+	{
+		if (!E.IsValid() || E->Type != EJson::Array || E->AsArray().Num() != 2) return false;
+		double U = 0.0, V2 = 0.0;
+		if (!E->AsArray()[0].IsValid() || !E->AsArray()[1].IsValid() || !E->AsArray()[0]->TryGetNumber(U) || !E->AsArray()[1]->TryGetNumber(V2)) return false;
+		P = FVector2D(U, V2);
+		return true;
+	};
+	if (V->Type == EJson::Array)
+	{
+		const TArray<TSharedPtr<FJsonValue>>& A = V->AsArray();
+		if (A.Num() == 0) return false;
+		FVector2D P;
+		if (Point(A[0], P))
+		{
+			TArray<FVector2D>& S = Strokes.AddDefaulted_GetRef();
+			for (const TSharedPtr<FJsonValue>& E : A) { if (!Point(E, P)) return false; S.Add(P); }
+			return true;
+		}
+		for (const TSharedPtr<FJsonValue>& Sv : A)
+		{
+			if (!Sv.IsValid() || Sv->Type != EJson::Array) return false;
+			TArray<FVector2D>& S = Strokes.AddDefaulted_GetRef();
+			for (const TSharedPtr<FJsonValue>& E : Sv->AsArray()) { if (!Point(E, P)) return false; S.Add(P); }
+		}
+		return Strokes.Num() > 0;
+	}
+	FString Text;
+	if (!V->TryGetString(Text)) return false;
+	// "u,v;u,v;u,v | u,v;u,v": points separated by ';', strokes by '|'
+	TArray<FString> Parts;
+	Text.ParseIntoArray(Parts, TEXT("|"), true);
+	for (const FString& Part : Parts)
+	{
+		TArray<FString> Pts;
+		Part.ParseIntoArray(Pts, TEXT(";"), true);
+		TArray<FVector2D>& S = Strokes.AddDefaulted_GetRef();
+		for (const FString& Pt : Pts)
+		{
+			FString U, Vv;
+			if (!Pt.TrimStartAndEnd().Split(TEXT(","), &U, &Vv)) return false;
+			S.Add(FVector2D(FCString::Atod(*U), FCString::Atod(*Vv)));
+		}
+	}
+	return Strokes.Num() > 0;
+}
+
+// ==========================================================================================
+// The command table
+// ==========================================================================================
+
+const TArray<FPlanetApi::FCommand>& FPlanetApi::Commands()
+{
+	static TArray<FCommand> List;
+	if (List.Num() > 0) return List;
+	auto Add = [&](const TCHAR* Name, const TCHAR* Group, const TCHAR* Positional, const TCHAR* Params, const TCHAR* Help, TFunction<bool(FCtx&)> Fn)
+	{
+		FCommand& Cmd = List.AddDefaulted_GetRef();
+		Cmd.Name = Name;
+		Cmd.Group = Group;
+		Cmd.Params = Params;
+		Cmd.Help = Help;
+		FString(Positional).ParseIntoArray(Cmd.Positional, TEXT(" "), true);
+		Cmd.Fn = MoveTemp(Fn);
+	};
+	auto IsProp = [](APlanetInteractable* X) { return Cast<APlanetProp>(X) != nullptr; };
+	auto IsAny = [](APlanetInteractable* X) { return true; };
+	auto IsBoard = [](APlanetInteractable* X) { return Cast<APlanetBoard>(X) != nullptr; };
+
+	// ---------------------------------------------------------------- 查询
+	const TCHAR* G = TEXT("查询");
+	Add(TEXT("commands"), G, TEXT(""), TEXT(""), TEXT("列出所有指令、参数和说明"), [](FCtx& C)
+	{
+		TArray<TSharedPtr<FJsonValue>> Arr;
+		for (const FCommand& Cmd : Commands())
+		{
+			FJson E = NewJson();
+			E->SetStringField(TEXT("name"), Cmd.Name);
+			E->SetStringField(TEXT("group"), Cmd.Group);
+			E->SetStringField(TEXT("params"), Cmd.Params);
+			E->SetStringField(TEXT("help"), Cmd.Help);
+			AddObj(Arr, E);
+		}
+		C.Out->SetArrayField(TEXT("commands"), Arr);
+		return true;
+	});
+	List.Last().bNeedsPlayer = false;
+
+	Add(TEXT("state"), G, TEXT(""), TEXT(""), TEXT("人物当前状态：位置、姿态、手里和背包里的东西、准星对着什么、正在做的动作、时间"), [](FCtx& C)
+	{
+		FillState(C, *C.Out);
+		return true;
+	});
+
+	Add(TEXT("objects"), G, TEXT("name"), TEXT("name? kind? near? limit? detail?"),
+		TEXT("列出能交互的东西。name=名字里包含的字；kind=prop/mover/switch/tv/lamp/faucet/seat/board；near=只看多少米以内；limit=最多几条（默认 300，按距离排序）；detail=true 带位置和详细属性"), [](FCtx& C)
+	{
+		const FString Name = C.Str(TEXT("name")), Kind = C.Str(TEXT("kind")).ToLower();
+		const double Near = C.Num(TEXT("near"), 0.0);
+		const int32 Limit = FMath::Clamp(int32(C.Num(TEXT("limit"), 300)), 1, 2000);
+		const bool bDetail = C.Bool(TEXT("detail"), false);
+		const FVector Here = C.Me->GetActorLocation();
+		TArray<TPair<double, APlanetInteractable*>> Found;
+		for (TActorIterator<APlanetInteractable> It(C.World); It; ++It)
+		{
+			APlanetInteractable* I = *It;
+			if (!Kind.IsEmpty() && Kind != KindOf(I)) continue;
+			if (!Name.IsEmpty() && !I->DisplayName.Contains(Name)) continue;
+			const double Dist = FVector::Dist(ThingLocation(I), Here);
+			if (Near > 0.0 && Dist > Near * 100.0) continue;
+			Found.Emplace(Dist, I);
+		}
+		Found.Sort([](const TPair<double, APlanetInteractable*>& A, const TPair<double, APlanetInteractable*>& B) { return A.Key < B.Key; });
+		TArray<TSharedPtr<FJsonValue>> Arr;
+		for (int32 i = 0; i < Found.Num() && i < Limit; ++i) AddObj(Arr, ThingJson(C, Found[i].Value, bDetail));
+		C.Out->SetNumberField(TEXT("total"), Found.Num());
+		C.Out->SetArrayField(TEXT("objects"), Arr);
+		// the car and the boat are not "things in the villa" but can be used too
+		TArray<TSharedPtr<FJsonValue>> Vehicles;
+		for (APlanetVehicle* V : { static_cast<APlanetVehicle*>(C.Planet->GetCar()), static_cast<APlanetVehicle*>(C.Planet->GetBoat()) })
+		{
+			if (!V || (!Kind.IsEmpty() && Kind != TEXT("vehicle")) || !Name.IsEmpty()) continue;
+			FJson E = NewJson();
+			E->SetStringField(TEXT("id"), V->GetNoun());
+			E->SetStringField(TEXT("kind"), TEXT("vehicle"));
+			E->SetNumberField(TEXT("distance_m"), Rnd(FVector::Dist(V->GetActorLocation(), Here) / 100.0, 100));
+			E->SetBoolField(TEXT("driving"), V->GetDriver() != nullptr);
+			E->SetNumberField(TEXT("speed_kmh"), Rnd(V->GetSpeedKmh(), 10));
+			E->SetNumberField(TEXT("from_parking_m"), Rnd(V->GetDistanceFromStart() / 100.0, 10));
+			if (bDetail) E->SetObjectField(TEXT("position"), PosJson(C.Planet, V->GetActorLocation()));
+			AddObj(Vehicles, E);
+		}
+		C.Out->SetArrayField(TEXT("vehicles"), Vehicles);
+		return true;
+	});
+
+	Add(TEXT("object"), G, TEXT("target"), TEXT("target"), TEXT("一件东西的详细信息（位置、重量、尺寸、状态、能做什么）。target 可以是 id、名字、focus（准星对着的）、held（手里的）、nearest"), [IsAny](FCtx& C)
+	{
+		APlanetInteractable* I = ResolveThing(C, C.Str(TEXT("target")), IsAny, TEXT("东西"));
+		if (!I) return false;
+		C.Out->SetObjectField(TEXT("object"), ThingJson(C, I, true));
+		return true;
+	});
+
+	Add(TEXT("skills"), G, TEXT(""), TEXT(""), TEXT("技能栏两页（动作 / 生活）上的每一项：现在能不能用，不能用的原因"), [](FCtx& C)
+	{
+		TArray<TSharedPtr<FJsonValue>> Acts, Daily;
+		for (int32 i = 0; i < PlanetActions::Num; ++i)
+		{
+			FJson E = NewJson();
+			FString Why;
+			E->SetStringField(TEXT("key"), ActionKeys[i]);
+			E->SetStringField(TEXT("name"), PlanetActions::Get(i).Name);
+			E->SetStringField(TEXT("description"), PlanetActions::Get(i).Desc);
+			E->SetBoolField(TEXT("available"), C.Me->CanUseAction(i, &Why));
+			if (!Why.IsEmpty()) E->SetStringField(TEXT("why_not"), Why);
+			AddObj(Acts, E);
+		}
+		for (int32 i = 0; i < PlanetDaily::Num; ++i)
+		{
+			const PlanetDaily::FDailyInfo& Info = PlanetDaily::Get(i);
+			FJson E = NewJson();
+			FString Why;
+			E->SetStringField(TEXT("key"), ActivityKeys[int32(Info.Activity)]);
+			E->SetStringField(TEXT("name"), Info.Name);
+			E->SetStringField(TEXT("description"), Info.Desc);
+			E->SetBoolField(TEXT("active"), C.Me->Activity == Info.Activity);
+			E->SetBoolField(TEXT("available"), C.Me->CanStartDaily(i, &Why));
+			if (!Why.IsEmpty()) E->SetStringField(TEXT("why_not"), Why);
+			AddObj(Daily, E);
+		}
+		C.Out->SetArrayField(TEXT("actions"), Acts);
+		C.Out->SetArrayField(TEXT("daily"), Daily);
+		return true;
+	});
+
+	// ---------------------------------------------------------------- 移动
+	G = TEXT("移动");
+	Add(TEXT("move"), G, TEXT("forward right duration"), TEXT("forward? right? up? duration? sprint?"),
+		TEXT("像按住 WASD 一样移动一段时间（相对镜头方向）。forward/right 取 -1..1；up 是飞行时的升降；duration 秒（默认 1，最长 600）；sprint=true 冲刺。开车时请用 drive"), [](FCtx& C)
+	{
+		if (C.Me->DrivenCar) return C.Fail(TEXT("正在开车：用 drive 指令控制油门和方向"));
+		if (C.Me->Board.IsValid()) C.Me->StopWriting();
+		if (C.Me->Seat.IsValid()) C.Me->StandUp();
+		StopWalk(C.Me, TEXT("cancelled"));
+		FPlanetApiDrive& D = Drive(C.Me);
+		const float Dur = FMath::Clamp(float(C.Num(TEXT("duration"), 1.0)), 0.f, 600.f);
+		D.MoveIn = FVector2D(FMath::Clamp(C.Num(TEXT("right"), 0.0), -1.0, 1.0), FMath::Clamp(C.Num(TEXT("forward"), 0.0), -1.0, 1.0));
+		D.MoveTime = D.MoveIn.IsNearlyZero() ? 0.f : Dur;
+		D.Vert = FMath::Clamp(float(C.Num(TEXT("up"), 0.0)), -1.f, 1.f);
+		D.VertTime = FMath::IsNearlyZero(D.Vert) ? 0.f : Dur;
+		const bool bSprint = C.Bool(TEXT("sprint"), false);
+		if (bSprint && D.MoveTime > 0.f) { C.Me->SprintOn(); D.bMoveSprint = true; }
+		else if (D.bMoveSprint) { C.Me->SprintOff(); D.bMoveSprint = false; }
+		C.Out->SetNumberField(TEXT("duration"), Dur);
+		return true;
+	});
+
+	Add(TEXT("stop"), G, TEXT(""), TEXT(""), TEXT("停下 API 发起的移动（move、walk_to、drive）"), [](FCtx& C)
+	{
+		FPlanetApiDrive& D = Drive(C.Me);
+		StopWalk(C.Me, TEXT("cancelled"));
+		if (D.bMoveSprint) { C.Me->SprintOff(); D.bMoveSprint = false; }
+		D.MoveTime = D.VertTime = 0.f;
+		C.Me->VerticalInput = 0.f;
+		if (D.DriveTime > 0.f) D.DriveTime = 0.001f;   // the next tick lets go of the pedals
+		return true;
+	});
+
+	Add(TEXT("walk_to"), G, TEXT("target"), TEXT("target? lat? lon? position? run? radius? timeout?"),
+		TEXT("朝一个目标直线走过去（不会绕墙）。target=物件 id/名字、car、boat、home、dock、传送塔；或给 lat/lon，或 position=[x,y,z]。run=true 跑；radius 到多近算到（米，默认 1.2）；timeout 秒（默认 30）。进度看 state.walk.status：walking / arrived / blocked / timeout"), [IsAny](FCtx& C)
+	{
+		APlanetCharacter* Me = C.Me;
+		if (Me->DrivenCar) return C.Fail(TEXT("先下车（exit）"));
+		if (Me->bMapOpen) return C.Fail(TEXT("星图开着（map open=false）"));
+		FVector Target;
+		FString Label = C.Str(TEXT("target"));
+		float Radius = 120.f;
+		if (C.Has(TEXT("lat")) || C.Has(TEXT("lon")))
+		{
+			Target = GroundAt(C, DirFromLatLon(C.Planet, C.Num(TEXT("lat"), 0.0), C.Num(TEXT("lon"), 0.0)));
+			Label = FString::Printf(TEXT("lat %.2f lon %.2f"), C.Num(TEXT("lat"), 0.0), C.Num(TEXT("lon"), 0.0));
+			Radius = 60.f;
+		}
+		else if (C.Vec(TEXT("position"), Target)) { Label = TEXT("position"); Radius = 60.f; }
+		else if (OneOf(Label, { TEXT("home"), TEXT("家"), TEXT("别墅") })) Target = C.Planet->GetHomeDoorstep();
+		else if (OneOf(Label, { TEXT("dock"), TEXT("码头") }))
+		{
+			FVector Facing;
+			if (!C.Planet->GetDockSpot(Target, Facing)) return C.Fail(TEXT("这颗星球没有码头"));
+		}
+		else if (APlanetVehicle* V = Label.IsEmpty() ? nullptr : ResolveVehicle(C, Label)) { Target = V->GetActorLocation(); Radius = V->GetEnterRadius() - 60.f; }
+		else if (const int32 W = ResolveWaypoint(C, Label); W != INDEX_NONE) { Target = Me->Waypoints[W]->GetActorLocation(); Radius = 400.f; }
+		else
+		{
+			APlanetInteractable* I = ResolveThing(C, Label, IsAny, TEXT("目标"));
+			if (!I) return false;
+			Target = ThingLocation(I);
+			Label = FString::Printf(TEXT("%s (%s)"), *C.Api->IdOf(I), *I->DisplayName);
+		}
+		if (C.Has(TEXT("radius"))) Radius = FMath::Clamp(float(C.Num(TEXT("radius"), 1.2)) * 100.f, 20.f, 5000.f);
+		if (Me->Board.IsValid()) Me->StopWriting();
+		if (Me->Seat.IsValid()) Me->StandUp();
+		StopWalk(Me, TEXT("cancelled"));
+		FPlanetApiDrive& D = Drive(Me);
+		D.MoveTime = 0.f;
+		D.bWalking = true;
+		D.WalkTarget = Target;
+		D.WalkRadius = Radius;
+		D.WalkTimeLeft = FMath::Clamp(float(C.Num(TEXT("timeout"), 30.0)), 1.f, 3600.f);
+		D.WalkStatus = TEXT("walking");
+		D.WalkLabel = Label;
+		D.StuckFrom = Me->GetActorLocation();
+		D.StuckTimer = 0.f;
+		D.bWalkRun = C.Bool(TEXT("run"), false);
+		if (D.bWalkRun) Me->SprintOn();
+		C.Out->SetStringField(TEXT("target"), Label);
+		C.Out->SetNumberField(TEXT("distance_m"), Rnd(FVector::Dist(Target, Me->GetActorLocation()) / 100.0, 100));
+		return true;
+	});
+
+	Add(TEXT("teleport"), G, TEXT("target"), TEXT("target? lat? lon? alt? position? at? car? reverse? fade? force?"),
+		TEXT("瞬间移动。target=home / dock / car / boat / 传送塔的 id 或名字 / 任何物件的 id 或名字（会站到它旁边并面向它）；bridge、bridge2…（第几座桥，从长到短）或 road、road2…（第几条路），at=0–1 选站在它的哪一段（默认正中），car=true 连车一起带过去、人坐在车里；waterway、waterway2…（第几条水道，从长到短）连船一起带过去、人坐在船上，at=0–1，reverse=true 船头朝另一头；或 lat/lon（alt 给了就悬停在那个海拔，米）；或 position=[x,y,z]（脚的位置，厘米）。传送塔加 fade=true 走游戏里的黑屏过渡；没点亮的塔要 force=true"), [IsAny](FCtx& C)
+	{
+		APlanetCharacter* Me = C.Me;
+		const float HalfH = Me->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+		const FVector Ctr = C.Planet->GetPlanetCenter();
+		const FString T = C.Str(TEXT("target"));
+		FVector Feet;
+		if (C.Has(TEXT("lat")) || C.Has(TEXT("lon")))
+		{
+			const FVector Dir = DirFromLatLon(C.Planet, C.Num(TEXT("lat"), 0.0), C.Num(TEXT("lon"), 0.0));
+			const FVector Ground = GroundAt(C, Dir);
+			if (C.Has(TEXT("alt")))
+			{
+				const FVector High = Ctr + Dir * FMath::Max<double>(C.Planet->GetRadius() + C.Num(TEXT("alt"), 0.0) * 100.0, (Ground - Ctr).Size() + HalfH + 4.0);
+				TeleportTo(C, High, FVector::ZeroVector, nullptr);
+				Me->SetFlying(true);
+			}
+			else TeleportTo(C, Ground + Dir * (HalfH + 4.f), FVector::ZeroVector, nullptr);
+		}
+		else if (C.Vec(TEXT("position"), Feet))
+		{
+			TeleportTo(C, Feet + (Feet - Ctr).GetSafeNormal() * (HalfH + 4.f), FVector::ZeroVector, nullptr);
+		}
+		else if (OneOf(T, { TEXT("home"), TEXT("家"), TEXT("别墅") }))
+		{
+			StopWalk(Me, TEXT("cancelled"));
+			if (Me->bMapOpen) Me->ToggleMap();
+			Me->GoHome();
+		}
+		else if (OneOf(T, { TEXT("dock"), TEXT("码头") }))
+		{
+			StopWalk(Me, TEXT("cancelled"));
+			if (Me->bMapOpen) Me->ToggleMap();
+			Me->GoToBoat();
+		}
+		else if (T.StartsWith(TEXT("waterway"), ESearchCase::IgnoreCase) || T.StartsWith(TEXT("水道")))
+		{
+			// "waterway2" = the second longest channel; at = how far along it (0..1). The boat comes along, you at the helm.
+			const FString Digits = T.Mid(T.StartsWith(TEXT("水道")) ? 2 : 8).TrimStartAndEnd();
+			const int32 Idx = Digits.IsEmpty() ? 0 : FCString::Atoi(*Digits) - 1;
+			const TArray<APlanetWorld::FWaterway>& Ways = C.Planet->GetWaterways();
+			if (!Ways.IsValidIndex(Idx)) return C.Fail(FString::Printf(TEXT("没有第 %d 条水道（一共 %d 条，用 waterways 看列表）"), Idx + 1, Ways.Num()));
+			APlanetVehicle* Boat = C.Planet->GetBoat();
+			if (!Boat) return C.Fail(TEXT("没有船"));
+			const TArray<FVector>& Ds = Ways[Idx].Dirs;
+			const int32 K = FMath::Clamp(FMath::RoundToInt(float(C.Num(TEXT("at"), 0.5)) * (Ds.Num() - 1)), 0, Ds.Num() - 2);
+			const FVector Up = Ds[K];
+			FVector Fwd = FVector::VectorPlaneProject(Ds[K + 1] - Ds[K], Up).GetSafeNormal();
+			if (C.Bool(TEXT("reverse"), false)) Fwd = -Fwd;
+			StopWalk(Me, TEXT("cancelled"));
+			if (Me->bMapOpen) Me->ToggleMap();
+			if (Me->DrivenCar) Me->ExitCar();
+			const FVector Spot = Ctr + Up * (C.Planet->GetRadius() + 16.f);
+			TeleportTo(C, Spot + Up * 200.f, Fwd, nullptr);
+			Boat->PlaceAt(FTransform(FRotationMatrix::MakeFromXZ(Fwd, Up).ToQuat(), Spot));
+			Me->EnterCar(Boat);
+			C.Out->SetStringField(TEXT("on"), FString::Printf(TEXT("waterway %d"), Idx + 1));
+		}
+		else if (T.StartsWith(TEXT("bridge"), ESearchCase::IgnoreCase) || T.StartsWith(TEXT("road"), ESearchCase::IgnoreCase) || T.StartsWith(TEXT("桥")) || T.StartsWith(TEXT("路")))
+		{
+			// "bridge2" = the second longest bridge, "road3" = the third road; at = how far along it (0..1)
+			const bool bBridge = T.StartsWith(TEXT("bridge"), ESearchCase::IgnoreCase) || T.StartsWith(TEXT("桥"));
+			const FString Digits = T.Mid(T.StartsWith(TEXT("bridge"), ESearchCase::IgnoreCase) ? 6 : T.StartsWith(TEXT("road"), ESearchCase::IgnoreCase) ? 4 : 1).TrimStartAndEnd();
+			const int32 Idx = Digits.IsEmpty() ? 0 : FCString::Atoi(*Digits) - 1;
+			const TArray<APlanetWorld::FRoad>& Rds = C.Planet->GetRoads();
+			const TArray<APlanetWorld::FBridge>& Brs = C.Planet->GetBridges();
+			if (bBridge ? !Brs.IsValidIndex(Idx) : !Rds.IsValidIndex(Idx))
+			{
+				return C.Fail(FString::Printf(TEXT("没有第 %d %s（一共 %d，用 roads 看列表）"), Idx + 1, bBridge ? TEXT("座桥") : TEXT("条路"), bBridge ? Brs.Num() : Rds.Num()));
+			}
+			const float Along = FMath::Clamp(float(C.Num(TEXT("at"), 0.5)), 0.f, 1.f);
+			const int32 Road = bBridge ? Brs[Idx].Road : Idx;
+			const int32 First = bBridge ? Brs[Idx].First : 0, Last = bBridge ? Brs[Idx].Last : Rds[Idx].Dirs.Num() - 1;
+			FVector Fwd;
+			const FVector Spot = C.Planet->GetRoadPoint(Road, FMath::RoundToInt(FMath::Lerp(float(First), float(Last), Along)), &Fwd);
+			const FVector Up = (Spot - Ctr).GetSafeNormal();
+			TeleportTo(C, Spot + Up * (HalfH + 6.f), Fwd, nullptr);
+			if (APlanetCar* Car = C.Bool(TEXT("car"), false) ? C.Planet->GetCar() : nullptr)
+			{
+				// bring the car along and sit in it, pointing down the road
+				Car->PlaceAt(FTransform(FRotationMatrix::MakeFromXZ(Fwd, Up).ToQuat(), Spot + Up * (APlanetCar::RideHeight + 2.f)));
+				Me->EnterCar(Car);
+			}
+			C.Out->SetStringField(TEXT("on"), FString::Printf(TEXT("%s %d"), bBridge ? TEXT("bridge") : TEXT("road"), Idx + 1));
+		}
+		else if (APlanetVehicle* V = T.IsEmpty() ? nullptr : ResolveVehicle(C, T))
+		{
+			FVector Spot;
+			if (V == C.Planet->GetBoat())
+			{
+				// the boat floats: stand on the dock beside it (or swim next to it if it has been taken out)
+				FVector DockPos, Facing;
+				if (C.Planet->GetDockSpot(DockPos, Facing) && FVector::Dist(DockPos, V->GetActorLocation()) < 900.f) { Me->GoToBoat(); }
+				else TeleportTo(C, V->GetActorLocation() + V->GetActorRightVector() * 260.f + V->GetActorUpVector() * 60.f, V->GetActorLocation() - Me->GetActorLocation(), nullptr);
+			}
+			else
+			{
+				if (!FindStandSpot(C, V->GetActorLocation(), -V->GetActorRightVector(), 240.f, V, Spot)) return C.Fail(TEXT("车旁边找不到能站的地方"));
+				const FVector At = V->GetActorLocation();
+				TeleportTo(C, Spot, At - Spot, &At);
+			}
+		}
+		else if (const int32 W = ResolveWaypoint(C, T); W != INDEX_NONE)
+		{
+			APlanetWaypoint* Tower = Me->Waypoints[W];
+			if (!Tower->IsActive() && !C.Bool(TEXT("force"), false)) return C.Fail(FString::Printf(TEXT("「%s」还没点亮（先 waypoint_unlock，或者加 force=true）"), *Tower->GetPlaceName()));
+			StopWalk(Me, TEXT("cancelled"));
+			if (C.Bool(TEXT("fade"), false) && Tower->IsActive()) Me->StartTeleport(W);
+			else Me->ArriveAt(Tower);
+			C.Out->SetStringField(TEXT("waypoint"), Tower->GetPlaceName());
+		}
+		else
+		{
+			APlanetInteractable* I = ResolveThing(C, T, IsAny, TEXT("目的地"));
+			if (!I) return false;
+			const FVector At = ThingLocation(I);
+			FVector Spot, Prefer = I->GetActorForwardVector();
+			FTransform Hip;
+			EPlanetSeatPose Pose;
+			FVector Exit;
+			if (I->GetSeat(Hip, Pose, Exit)) Prefer = Exit - At;
+			const FBox Box = I->GetComponentsBoundingBox(true);
+			const float Standoff = FMath::Clamp(float(Box.IsValid ? Box.GetExtent().Size2D() : 0.f) * 0.6f + 75.f, 80.f, 220.f);
+			if (!FindStandSpot(C, At, Prefer, Standoff, I, Spot)) return C.Fail(FString::Printf(TEXT("%s旁边找不到能站的地方"), *I->DisplayName));
+			TeleportTo(C, Spot, At - Spot, &At);
+			C.Out->SetObjectField(TEXT("object"), ThingJson(C, I, false));
+		}
+		C.Out->SetObjectField(TEXT("position"), PosJson(C.Planet, Me->GetActorLocation()));
+		return true;
+	});
+
+	Add(TEXT("turn"), G, TEXT("yaw pitch"), TEXT("yaw? pitch?"), TEXT("转动视线：yaw 向右为正、pitch 向上为正（度，相对当前方向）。人物也会跟着转身"), [](FCtx& C)
+	{
+		const FVector Grav = C.Move->GetGravityDirection();
+		FRotator Rel = APlanetPlayerController::GetGravityRelativeRotation(C.PC->GetControlRotation(), Grav);
+		Rel.Yaw += C.Num(TEXT("yaw"), 0.0);
+		Rel.Pitch = FMath::Clamp(FRotator::NormalizeAxis(Rel.Pitch) + C.Num(TEXT("pitch"), 0.0), -85.0, 85.0);
+		Rel.Roll = 0.f;
+		C.PC->SetControlRotation(APlanetPlayerController::GetGravityWorldRotation(Rel, Grav));
+		if (!C.Me->DrivenCar && !C.Me->Seat.IsValid())
+		{
+			const FRotator Body = APlanetPlayerController::GetGravityWorldRotation(FRotator(0.f, Rel.Yaw, 0.f), Grav);
+			C.Me->SetActorRotation(Body);
+		}
+		C.Out->SetNumberField(TEXT("yaw"), Rnd(FRotator::NormalizeAxis(Rel.Yaw), 10));
+		C.Out->SetNumberField(TEXT("pitch"), Rnd(Rel.Pitch, 10));
+		return true;
+	});
+
+	Add(TEXT("look_at"), G, TEXT("target"), TEXT("target? lat? lon? position?"), TEXT("把视线（和准星）对准一个目标：物件、car、boat、传送塔，或 lat/lon、position"), [IsAny](FCtx& C)
+	{
+		FVector P;
+		const FString T = C.Str(TEXT("target"));
+		if (C.Has(TEXT("lat")) || C.Has(TEXT("lon"))) P = GroundAt(C, DirFromLatLon(C.Planet, C.Num(TEXT("lat"), 0.0), C.Num(TEXT("lon"), 0.0)));
+		else if (C.Vec(TEXT("position"), P)) {}
+		else if (APlanetVehicle* V = T.IsEmpty() ? nullptr : ResolveVehicle(C, T)) P = V->GetActorLocation();
+		else if (const int32 W = ResolveWaypoint(C, T); W != INDEX_NONE) P = C.Me->Waypoints[W]->GetBeacon();
+		else
+		{
+			APlanetInteractable* I = ResolveThing(C, T, IsAny, TEXT("目标"));
+			if (!I) return false;
+			P = ThingLocation(I);
+		}
+		LookAtPoint(C, P);
+		return true;
+	});
+
+	Add(TEXT("jump"), G, TEXT(""), TEXT(""), TEXT("跳一下（空中再调一次 = 喷气背包推一下；坐着时 = 站起来）"), [](FCtx& C) { return DoAction(C, PlanetActions::JumpUp); });
+	Add(TEXT("dash"), G, TEXT(""), TEXT(""), TEXT("朝移动方向（站着就朝视线方向）冲刺约 5 米"), [](FCtx& C) { return DoAction(C, PlanetActions::Dash); });
+
+	Add(TEXT("sprint"), G, TEXT("on"), TEXT("on?"), TEXT("开 / 关奔跑（不给 on 就切换）"), [](FCtx& C)
+	{
+		const bool bOn = C.Bool(TEXT("on"), !C.Me->bSprinting);
+		if (bOn) C.Me->SprintOn(); else C.Me->SprintOff();
+		C.Out->SetBoolField(TEXT("sprinting"), C.Me->bSprinting);
+		return true;
+	});
+
+	Add(TEXT("fly"), G, TEXT("on"), TEXT("on?"), TEXT("开 / 关喷气背包飞行（不给 on 就切换）。飞行中用 move 的 up 升降"), [](FCtx& C)
+	{
+		APlanetCharacter* Me = C.Me;
+		if (Me->DrivenCar) return C.Fail(TEXT("开车的时候飞不了（先 exit）"));
+		const bool bOn = C.Bool(TEXT("on"), !Me->IsFlyingMode());
+		if (bOn)
+		{
+			if (Me->Board.IsValid()) Me->StopWriting();
+			if (Me->Seat.IsValid()) Me->StandUp();
+		}
+		Me->bJetpackHold = false;
+		if (bOn != Me->IsFlyingMode()) Me->SetFlying(bOn);
+		C.Out->SetBoolField(TEXT("flying"), Me->IsFlyingMode());
+		return true;
+	});
+
+	Add(TEXT("first_person"), G, TEXT("on"), TEXT("on?"), TEXT("切换第一人称 / 第三人称（不给 on 就切换）"), [](FCtx& C)
+	{
+		if (C.Me->Board.IsValid() || C.Me->IsPanelOpen()) return C.Fail(TEXT("写字或面板打开的时候不能切换视角"));
+		C.Me->SetFirstPerson(C.Bool(TEXT("on"), !C.Me->bFirstPerson));
+		C.Out->SetBoolField(TEXT("first_person"), C.Me->bFirstPerson);
+		return true;
+	});
+
+	Add(TEXT("zoom"), G, TEXT("distance"), TEXT("distance"), TEXT("第三人称镜头离人物多远（米，2.5 – 80）"), [](FCtx& C)
+	{
+		if (!C.Has(TEXT("distance"))) return C.Fail(TEXT("需要参数 distance（米）"));
+		if (C.Me->bFirstPerson) C.Me->SetFirstPerson(false);
+		C.Me->TargetArmLength = FMath::Clamp(float(C.Num(TEXT("distance"), 6.5)) * 100.f, 250.f, 8000.f);
+		C.Out->SetNumberField(TEXT("camera_distance_m"), C.Me->TargetArmLength / 100.0);
+		return true;
+	});
+
+	// ---------------------------------------------------------------- 物件
+	G = TEXT("物件");
+	Add(TEXT("pickup"), G, TEXT("target"), TEXT("target?"), TEXT("拿起一件东西。不给 target = 准星对着的或身边最近的；给了就拿那一件（多远都会到手上；在背包里就取出来）。手里已有东西会先收进背包"), [](FCtx& C)
+	{
+		if (!DoPickup(C, C.Str(TEXT("target")))) return false;
+		C.Out->SetObjectField(TEXT("held"), ThingJson(C, C.Me->Held.Get(), false));
+		return true;
+	});
+
+	Add(TEXT("put_down"), G, TEXT(""), TEXT(""), TEXT("把手里的东西轻轻放在面前的地上 / 桌上"), [](FCtx& C) { return DoAction(C, PlanetActions::PutDown); });
+
+	Add(TEXT("place"), G, TEXT("target on"), TEXT("target? on? lat? lon? position?"),
+		TEXT("把一件东西摆到指定位置。target 不给 = 手里的；on=另一件可交互物件的 id/名字（放到它上面，比如 on=木箱、on=沙发；桌子、柜子这些固定家具不是物件，用 position 或 lat/lon）；或 lat/lon、position=[x,y,z]"), [IsProp, IsAny](FCtx& C)
+	{
+		APlanetCharacter* Me = C.Me;
+		APlanetProp* P = C.Has(TEXT("target")) ? Cast<APlanetProp>(ResolveThing(C, C.Str(TEXT("target")), IsProp, TEXT("物件"))) : Me->Held.Get();
+		if (!P) return C.Error.IsEmpty() ? C.Fail(TEXT("手里没有东西（或者用 target 指定一件）")) : false;
+		if (P->IsStashed()) return C.Fail(TEXT("它在背包里，先 take_out"));
+		if (P->IsEaten() || P->IsBroken() || !P->GetBody()) return C.Fail(TEXT("这件东西现在不在了（吃掉或碎了）"));
+		FVector Point;
+		AActor* Under = nullptr;
+		if (C.Has(TEXT("on")))
+		{
+			APlanetInteractable* O = ResolveThing(C, C.Str(TEXT("on")), [P](APlanetInteractable* X) { return X != P; }, TEXT("放东西的地方"));
+			if (!O) return false;
+			Under = O;
+			const FVector At = ThingLocation(O);
+			const FVector Up = C.Planet->GetPropUp(At);
+			const FBox Box = O->GetComponentsBoundingBox(true);
+			const float Top = Box.IsValid ? FMath::Abs(FVector::DotProduct(Box.GetExtent(), Up.GetAbs())) : 30.f;
+			FHitResult Hit;
+			FCollisionQueryParams Q(SCENE_QUERY_STAT(PlanetApiPlace), false, Me);
+			Q.AddIgnoredActor(P);
+			Point = C.World->LineTraceSingleByChannel(Hit, At + Up * (Top + 40.f), At - Up * (Top + 40.f), ECC_Visibility, Q) ? Hit.ImpactPoint : At + Up * Top;
+		}
+		else if (C.Has(TEXT("lat")) || C.Has(TEXT("lon"))) Point = GroundAt(C, DirFromLatLon(C.Planet, C.Num(TEXT("lat"), 0.0), C.Num(TEXT("lon"), 0.0)));
+		else if (!C.Vec(TEXT("position"), Point))
+		{
+			if (Me->Held.Get() != P) return C.Fail(TEXT("要放到哪里？给 on、lat/lon 或 position"));
+			return DoAction(C, PlanetActions::PutDown);
+		}
+		if (Me->Held.Get() == P) Me->Release(false);
+		UPrimitiveComponent* B = P->GetBody();
+		const FVector Up = C.Planet->GetPropUp(Point);
+		const FBox Box = B->Bounds.GetBox();
+		const float Below = FVector::DotProduct(B->GetComponentLocation() - Box.GetCenter(), Up) + FMath::Abs(FVector::DotProduct(Box.GetExtent(), Up.GetAbs()));
+		FVector Fwd = FVector::VectorPlaneProject(B->GetForwardVector(), Up);
+		if (!Fwd.Normalize()) Fwd = FVector::CrossProduct(Up, FVector(0.3f, 0.5f, 0.8f)).GetSafeNormal();
+		B->SetWorldLocationAndRotation(Point + Up * (Below + 1.f), FRotationMatrix::MakeFromXZ(Fwd, Up).ToQuat(), false, nullptr, ETeleportType::TeleportPhysics);
+		B->SetPhysicsLinearVelocity(FVector::ZeroVector);
+		B->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
+		B->WakeAllRigidBodies();
+		C.Out->SetObjectField(TEXT("object"), ThingJson(C, P, true));
+		return true;
+	});
+
+	Add(TEXT("throw"), G, TEXT("at"), TEXT("at?"), TEXT("把手里的东西扔出去（空手时从背包拿一件扔）。at=先把视线对准这个目标再扔"), [IsAny](FCtx& C)
+	{
+		FString Why;
+		if (!C.Me->CanUseAction(PlanetActions::Throw, &Why)) return C.Fail(Why.IsEmpty() ? FString(TEXT("现在扔不了")) : Why);
+		if (C.Has(TEXT("at")))
+		{
+			const FString T = C.Str(TEXT("at"));
+			FVector P;
+			if (APlanetVehicle* V = ResolveVehicle(C, T); V && !T.IsEmpty()) P = V->GetActorLocation();
+			else
+			{
+				APlanetInteractable* I = ResolveThing(C, T, IsAny, TEXT("目标"));
+				if (!I) return false;
+				P = ThingLocation(I);
+			}
+			LookAtPoint(C, P);
+		}
+		C.Me->UseAction(PlanetActions::Throw);
+		return true;
+	});
+
+	Add(TEXT("stash"), G, TEXT("target"), TEXT("target?"), TEXT("把东西收进背包。不给 target = 手里的；给了就先拿起那一件再收"), [](FCtx& C)
+	{
+		if (C.Has(TEXT("target")) && !DoPickup(C, C.Str(TEXT("target")))) return false;
+		if (!DoAction(C, PlanetActions::Stash)) return false;
+		C.Out->SetObjectField(TEXT("backpack"), BackpackJson(C));
+		return true;
+	});
+
+	Add(TEXT("take_out"), G, TEXT("item"), TEXT("item?"), TEXT("从背包里拿一件到手上。item=背包里的序号（1 起）、id 或名字；不给 = 最后放进去的那件"), [](FCtx& C)
+	{
+		APlanetCharacter* Me = C.Me;
+		Me->Backpack.RemoveAll([](const TWeakObjectPtr<APlanetProp>& P) { return !P.IsValid(); });
+		const FString Item = C.Str(TEXT("item"));
+		if (!Item.IsEmpty() && Me->Backpack.Num() > 0)
+		{
+			int32 Idx = INDEX_NONE;
+			if (Item.IsNumeric()) Idx = FCString::Atoi(*Item) - 1;
+			else
+			{
+				Idx = Me->Backpack.IndexOfByPredicate([&](const TWeakObjectPtr<APlanetProp>& P) { return C.Api->IdOf(P.Get()).Equals(Item, ESearchCase::IgnoreCase); });
+				if (Idx == INDEX_NONE) Idx = Me->Backpack.IndexOfByPredicate([&](const TWeakObjectPtr<APlanetProp>& P) { return P->DisplayName.Contains(Item); });
+			}
+			if (!Me->Backpack.IsValidIndex(Idx)) return C.Fail(FString::Printf(TEXT("背包里没有「%s」"), *Item));
+			const TWeakObjectPtr<APlanetProp> P = Me->Backpack[Idx];
+			Me->Backpack.RemoveAt(Idx);
+			Me->Backpack.Add(P);
+		}
+		if (!DoAction(C, PlanetActions::TakeOut)) return false;
+		if (APlanetProp* H = Me->Held.Get()) C.Out->SetObjectField(TEXT("held"), ThingJson(C, H, false));
+		C.Out->SetObjectField(TEXT("backpack"), BackpackJson(C));
+		return true;
+	});
+
+	Add(TEXT("backpack"), G, TEXT(""), TEXT(""), TEXT("背包里有什么、重量和容积"), [](FCtx& C)
+	{
+		C.Out->SetObjectField(TEXT("backpack"), BackpackJson(C));
+		return true;
+	});
+
+	Add(TEXT("use"), G, TEXT("target"), TEXT("target?"),
+		TEXT("使用一件东西，等于按 E。不给 target = 手里的 / 准星对着的 / 身边的车船（和游戏里一样）。给了 target 就直接用那一件，不用走过去：坐椅子、吃、喝、读书、按遥控器、开关门、按开关、开电器、在板子上写字、上车（car / boat）"), [IsAny](FCtx& C)
+	{
+		APlanetCharacter* Me = C.Me;
+		const FString T = C.Str(TEXT("target"));
+		if (T.IsEmpty())
+		{
+			Me->Interact();
+			return true;
+		}
+		if (APlanetVehicle* V = ResolveVehicle(C, T))
+		{
+			if (Me->DrivenCar == V) return true;
+			if (Me->DrivenCar) Me->ExitCar();
+			Me->EnterCar(V);
+			return true;
+		}
+		APlanetInteractable* I = ResolveThing(C, T, IsAny, TEXT("东西"));
+		if (!I) return false;
+		if (Me->DrivenCar) return C.Fail(TEXT("开车的时候用不了别的东西（先 exit）"));
+		const FString Prompt = I->GetUsePrompt(Me);
+		if (APlanetProp* P = Cast<APlanetProp>(I))
+		{
+			if (P->IsStashed()) return C.Fail(TEXT("它在背包里，先 take_out"));
+			if (P->GetSpec().UseKind == EPlanetPropUse::None) return C.Fail(FString::Printf(TEXT("%s没有可以「用」的功能（可以拿、放、扔）"), *P->DisplayName));
+			if (P->IsEaten() || P->IsBroken()) return C.Fail(FString::Printf(TEXT("%s现在不在了（吃掉或碎了）"), *P->DisplayName));
+			if (P->GetSpec().UseKind == EPlanetPropUse::Sit)
+			{
+				if (P->IsTipped()) P->Upright();
+				if (Me->Held.Get() == P) Me->Release(false);
+				Me->SitOn(P);
+				if (Me->Seat.Get() != P) return C.Fail(FString::Printf(TEXT("坐不上%s"), *P->DisplayName));
+			}
+			else
+			{
+				if (P->GetSpec().UseKind == EPlanetPropUse::Eat && Me->Held.Get() == P) Me->Release(false);
+				P->Use(Me);
+			}
+		}
+		else
+		{
+			if (Prompt.IsEmpty() && Cast<APlanetMover>(I)) return C.Fail(FString::Printf(TEXT("%s不能直接推拉（用 open / close，或者按它的开关）"), *I->DisplayName));
+			I->Use(Me);
+		}
+		if (!Prompt.IsEmpty()) C.Out->SetStringField(TEXT("did"), Prompt);
+		C.Out->SetObjectField(TEXT("object"), ThingJson(C, I, false));
+		return true;
+	});
+
+	Add(TEXT("respawn"), G, TEXT("target"), TEXT("target"), TEXT("把一件东西放回它最初的位置（吃掉的、摔碎的、丢远了的都能恢复原位）"), [IsProp](FCtx& C)
+	{
+		APlanetProp* P = Cast<APlanetProp>(ResolveThing(C, C.Str(TEXT("target")), IsProp, TEXT("物件")));
+		if (!P) return false;
+		if (P->IsStashed()) return C.Fail(TEXT("它在背包里，先 take_out"));
+		if (P->IsBroken()) return C.Fail(TEXT("它已经碎了，过一会儿会自己重新出现"));
+		if (C.Me->Seat.Get() == P) C.Me->StandUp();
+		if (C.Me->Held.Get() == P) C.Me->Release(false);
+		P->RespawnAtHome();
+		C.Out->SetObjectField(TEXT("object"), ThingJson(C, P, true));
+		return true;
+	});
+
+	Add(TEXT("upright"), G, TEXT("target"), TEXT("target"), TEXT("把倒了的椅子 / 凳子扶起来"), [IsProp](FCtx& C)
+	{
+		APlanetProp* P = Cast<APlanetProp>(ResolveThing(C, C.Str(TEXT("target")), IsProp, TEXT("物件")));
+		if (!P) return false;
+		if (P->IsTipped()) P->Upright();
+		C.Out->SetObjectField(TEXT("object"), ThingJson(C, P, false));
+		return true;
+	});
+
+	Add(TEXT("inspect"), G, TEXT("target"), TEXT("target? yaw? pitch? roll? distance? zoom?"),
+		TEXT("观察一件东西（游戏里按 X）：小东西举到眼前并切到第一人称，大件（箱子、椅子）原地用第一人称看。target 不给 = 手里的 / 准星对着的 / 身边最近的。"
+		     "已经在观察时再调用可以转着看：yaw（向右转，度）、pitch（向后仰）、roll；distance = 眼睛到它的距离（cm，举在手里时），zoom = 0..1 拉近（原地看大件时）"), [IsProp](FCtx& C)
+	{
+		APlanetCharacter* Me = C.Me;
+		APlanetProp* P = nullptr;
+		if (C.Has(TEXT("target")))
+		{
+			P = Cast<APlanetProp>(ResolveThing(C, C.Str(TEXT("target")), IsProp, TEXT("物件")));
+			if (!P) return false;
+		}
+		if (!Me->IsInspecting() || (P && P != Me->GetInspected()))
+		{
+			FString Why;
+			if (!Me->StartInspect(P, &Why)) return C.Fail(Why);
+		}
+		APlanetProp* Look = Me->GetInspected();
+		if (!Look) return C.Fail(TEXT("没能开始观察"));
+		if (C.Has(TEXT("yaw")) || C.Has(TEXT("pitch")) || C.Has(TEXT("roll"))) Me->InspectTurn(C.Num(TEXT("yaw"), 0.0), C.Num(TEXT("pitch"), 0.0), C.Num(TEXT("roll"), 0.0));
+		if (C.Has(TEXT("distance")) && Me->bInspectInHand) Me->InspectDist = FMath::Clamp(float(C.Num(TEXT("distance"), Me->InspectDist)), Look->GetBoundRadius() + 13.f, 80.f);
+		if (C.Has(TEXT("zoom")) && !Me->bInspectInHand) Me->InspectZoom = FMath::Clamp(float(C.Num(TEXT("zoom"), 0.0)), 0.f, 1.f);
+		C.Out->SetObjectField(TEXT("object"), ThingJson(C, Look, true));
+		C.Out->SetBoolField(TEXT("in_hand"), Me->bInspectInHand);
+		if (Me->bInspectInHand) C.Out->SetNumberField(TEXT("distance_cm"), Rnd(Me->InspectDist, 10));
+		else C.Out->SetNumberField(TEXT("zoom"), Rnd(Me->InspectZoom, 100));
+		C.Out->SetBoolField(TEXT("first_person"), Me->bFirstPerson);
+		return true;
+	});
+	Add(TEXT("inspect_stop"), G, TEXT(""), TEXT(""), TEXT("结束观察，回到之前的视角（举在眼前的东西留在手里）"), [](FCtx& C)
+	{
+		const bool bWas = C.Me->IsInspecting();
+		C.Me->StopInspect();
+		C.Out->SetBoolField(TEXT("was_inspecting"), bWas);
+		C.Out->SetBoolField(TEXT("first_person"), C.Me->bFirstPerson);
+		return true;
+	});
+
+	// ---------------------------------------------------------------- 家里的设施
+	G = TEXT("家里的设施");
+	// Doors and drawers, and loose things with a lid, a cover or a cap (crates, books, bottles, fruit to cut...)
+	auto IsOpenable = [](APlanetInteractable* X) { const APlanetProp* P = Cast<APlanetProp>(X); return Cast<APlanetMover>(X) != nullptr || (P && P->HasOpenParts()); };
+	auto DoOpen = [IsOpenable](FCtx& C, bool bOpen)
+	{
+		APlanetInteractable* T = ResolveThing(C, C.Str(TEXT("target")), IsOpenable, TEXT("能打开的东西（门、抽屉、箱子、书、瓶罐、水果……）"));
+		if (!T) return false;
+		if (APlanetMover* M = Cast<APlanetMover>(T)) M->SetOpen(bOpen);
+		else if (APlanetProp* P = Cast<APlanetProp>(T))
+		{
+			FString Why;
+			if (!C.Me->SetPropOpen(P, bOpen ? 1 : 0, &Why)) return C.Fail(Why);
+		}
+		C.Out->SetObjectField(TEXT("object"), ThingJson(C, T, true));
+		return true;
+	};
+	Add(TEXT("open"), G, TEXT("target"), TEXT("target"), TEXT("打开门 / 冰箱门 / 抽屉 / 车库门；也能打开小物件（游戏里按 Z）：掀木箱盖、拆纸箱、开工具箱、揭锅盖、翻开书、拉开汽水拉环、拧开牛奶和橙汁的盖子、切开苹果和橙子、打开遥控器电池盖。target 可以用 held（手里的）"),
+		[DoOpen](FCtx& C) { return DoOpen(C, true); });
+	Add(TEXT("close"), G, TEXT("target"), TEXT("target"), TEXT("关上门 / 冰箱门 / 抽屉 / 车库门，或把打开的小物件合上"), [DoOpen](FCtx& C) { return DoOpen(C, false); });
+	Add(TEXT("turn_on"), G, TEXT("target"), TEXT("target"), TEXT("打开电视 / 台灯 / 水龙头 / 墙上开关；或者直接开某个区域的灯：kitchen、living、upstairs、garage、lights（全部）"), [](FCtx& C) { return SetPower(C, 1); });
+	Add(TEXT("turn_off"), G, TEXT("target"), TEXT("target"), TEXT("关掉电器、开关或某个区域的灯（同 turn_on）"), [](FCtx& C) { return SetPower(C, 0); });
+	Add(TEXT("toggle"), G, TEXT("target"), TEXT("target"), TEXT("切换电器、开关、灯区域或门的开关状态；带盖子的小物件（箱子、书、瓶罐……）是打开 / 合上"), [](FCtx& C) { return SetPower(C, -1); });
+
+	Add(TEXT("lights"), G, TEXT(""), TEXT(""), TEXT("别墅四个灯光区域现在是开还是关"), [](FCtx& C)
+	{
+		TArray<TSharedPtr<FJsonValue>> Zones;
+		for (int32 z = 0; z < 4; ++z)
+		{
+			FJson E = NewJson();
+			E->SetStringField(TEXT("zone"), ZoneKeys[z]);
+			E->SetStringField(TEXT("name"), ZoneNames[z]);
+			E->SetBoolField(TEXT("on"), C.Planet->IsHomeLightOn(z));
+			AddObj(Zones, E);
+		}
+		C.Out->SetArrayField(TEXT("lights"), Zones);
+		return true;
+	});
+
+	Add(TEXT("tv_channel"), G, TEXT("channel target"), TEXT("channel? target?"), TEXT("电视换台。channel=0/1/2 直接换到那个台，不给就换下一个；target 不给 = 最近的电视。电视没开会先打开"), [](FCtx& C)
+	{
+		auto IsTV = [](APlanetInteractable* X) { const APlanetAppliance* A = Cast<APlanetAppliance>(X); return A && A->GetKind() == EPlanetApplianceKind::TV; };
+		APlanetAppliance* TV = Cast<APlanetAppliance>(ResolveThing(C, C.Str(TEXT("target"), TEXT("nearest")), IsTV, TEXT("电视")));
+		if (!TV) return false;
+		const bool bWasOn = TV->IsOn();
+		TV->SetOn(true);
+		if (C.Has(TEXT("channel")))
+		{
+			const int32 Want = FMath::Clamp(int32(C.Num(TEXT("channel"), 0)), 0, 2);
+			for (int32 k = 0; k < 3 && TV->GetChannel() != Want; ++k) TV->NextChannel();
+		}
+		else if (bWasOn) TV->NextChannel();
+		C.Out->SetObjectField(TEXT("object"), ThingJson(C, TV, false));
+		return true;
+	});
+
+	Add(TEXT("sit"), G, TEXT("target"), TEXT("target?"), TEXT("坐下或躺下：沙发、床、躺椅、椅子、凳子。不给 target = 最近的空座位"), [](FCtx& C)
+	{
+		APlanetCharacter* Me = C.Me;
+		if (Me->DrivenCar) return C.Fail(TEXT("先下车（exit）"));
+		auto IsSeat = [](APlanetInteractable* X)
+		{
+			FTransform Hip;
+			EPlanetSeatPose Pose;
+			FVector Exit;
+			const APlanetProp* P = Cast<APlanetProp>(X);
+			if (P && (P->GetSpec().UseKind != EPlanetPropUse::Sit || P->IsStashed() || P->IsBroken())) return false;
+			return (P != nullptr) || X->GetSeat(Hip, Pose, Exit);
+		};
+		APlanetInteractable* I = ResolveThing(C, C.Str(TEXT("target"), TEXT("nearest")), IsSeat, TEXT("座位"));
+		if (!I) return false;
+		if (Me->Seat.Get() != I)
+		{
+			if (I->IsOccupied()) return C.Fail(FString::Printf(TEXT("%s有人坐着"), *I->DisplayName));
+			StopWalk(Me, TEXT("cancelled"));
+			if (Me->Board.IsValid()) Me->StopWriting();
+			if (APlanetProp* P = Cast<APlanetProp>(I))
+			{
+				if (P->IsTipped()) P->Upright();
+				if (Me->Held.Get() == P) Me->Release(false);
+			}
+			Me->SitOn(I);
+			if (Me->Seat.Get() != I) return C.Fail(FString::Printf(TEXT("坐不上%s"), *I->DisplayName));
+		}
+		C.Out->SetObjectField(TEXT("seat"), ThingJson(C, I, false));
+		return true;
+	});
+
+	Add(TEXT("stand"), G, TEXT(""), TEXT(""), TEXT("从座位 / 床上起来"), [](FCtx& C)
+	{
+		if (C.Me->Seat.IsValid()) C.Me->StandUp();
+		return true;
+	});
+
+	// ---------------------------------------------------------------- 写字板
+	G = TEXT("写字板");
+	Add(TEXT("write"), G, TEXT("target"), TEXT("target?"), TEXT("走到白板 / 笔记本 / 小黑板 / 便签前进入手写模式（之后用鼠标写）。不给 target = 最近的"), [IsBoard](FCtx& C)
+	{
+		if (C.Me->DrivenCar) return C.Fail(TEXT("先下车（exit）"));
+		APlanetBoard* B = Cast<APlanetBoard>(ResolveThing(C, C.Str(TEXT("target"), TEXT("nearest")), IsBoard, TEXT("写字板")));
+		if (!B) return false;
+		StopWalk(C.Me, TEXT("cancelled"));
+		if (C.Me->Board.Get() != B)
+		{
+			if (C.Me->Board.IsValid()) C.Me->StopWriting();
+			C.Me->StartWriting(B);
+		}
+		if (C.Me->Board.Get() != B) return C.Fail(TEXT("现在进不了书写模式"));
+		C.Out->SetObjectField(TEXT("object"), ThingJson(C, B, true));
+		return true;
+	});
+	Add(TEXT("write_stop"), G, TEXT(""), TEXT(""), TEXT("退出手写模式（内容自动保存）"), [](FCtx& C)
+	{
+		if (C.Me->Board.IsValid()) C.Me->StopWriting();
+		return true;
+	});
+	Add(TEXT("board_draw"), G, TEXT("target points"), TEXT("target points ink? width? erase?"),
+		TEXT("直接在板子上画线，不用进入手写模式。points=一笔的点 [[u,v],[u,v],...] 或多笔 [[[u,v],...],[...]]，坐标 0..1（u 向右、v 向下）；也可以写成字符串 \"0.1,0.2;0.5,0.5|0.2,0.8;0.6,0.8\"（; 分点，| 分笔）。ink=第几种颜色（从 0 起）；width=笔粗倍数（0.35–5）；erase=true 用板擦"), [IsBoard](FCtx& C)
+	{
+		APlanetBoard* B = Cast<APlanetBoard>(ResolveThing(C, C.Str(TEXT("target")), IsBoard, TEXT("写字板")));
+		if (!B) return false;
+		TArray<TArray<FVector2D>> Strokes;
+		if (!ParseStrokes(C.Args->TryGetField(TEXT("points")), Strokes)) return C.Fail(TEXT("points 格式不对：[[u,v],[u,v],...]，坐标 0..1"));
+		if (C.Has(TEXT("ink"))) B->Ink = FMath::Clamp(int32(C.Num(TEXT("ink"), 0)), 0, FMath::Max(0, B->GetSpec().Inks.Num() - 1));
+		if (C.Has(TEXT("width"))) B->WidthScale = FMath::Clamp(float(C.Num(TEXT("width"), 1.0)), 0.35f, 5.f);
+		const bool bErase = C.Bool(TEXT("erase"), false);
+		int32 Segments = 0;
+		for (const TArray<FVector2D>& S : Strokes)
+		{
+			if (S.Num() == 1) { B->Stroke(S[0], S[0], bErase); ++Segments; }
+			for (int32 i = 1; i < S.Num(); ++i) { B->Stroke(S[i - 1], S[i], bErase); ++Segments; }
+		}
+		B->Save();
+		C.Out->SetNumberField(TEXT("strokes"), Strokes.Num());
+		C.Out->SetNumberField(TEXT("segments"), Segments);
+		C.Out->SetStringField(TEXT("saved_as"), FString::Printf(TEXT("Saved/Boards/%s.png"), *B->GetSpec().SaveKey));
+		return true;
+	});
+	Add(TEXT("board_text"), G, TEXT("target text"), TEXT("target text x? y? size? ink?"),
+		TEXT("在板子上写一行或几行印刷体文字（\\n 换行，支持中文）。x、y=左上角位置 0..1（默认 0.06, 0.08）；size=字高（厘米，默认板子高度的 1/10）；ink=第几种颜色"), [IsBoard](FCtx& C)
+	{
+		APlanetBoard* B = Cast<APlanetBoard>(ResolveThing(C, C.Str(TEXT("target")), IsBoard, TEXT("写字板")));
+		if (!B) return false;
+		const FString Text = C.Str(TEXT("text")).Replace(TEXT("\\n"), TEXT("\n"));
+		if (Text.IsEmpty()) return C.Fail(TEXT("需要参数 text"));
+		if (C.Has(TEXT("ink"))) B->Ink = FMath::Clamp(int32(C.Num(TEXT("ink"), 0)), 0, FMath::Max(0, B->GetSpec().Inks.Num() - 1));
+		const float Size = FMath::Clamp(float(C.Num(TEXT("size"), B->GetSpec().Size.Y * 0.1)), 0.5f, float(B->GetSpec().Size.Y));
+		B->DrawText(Text, FVector2D(FMath::Clamp(C.Num(TEXT("x"), 0.06), 0.0, 1.0), FMath::Clamp(C.Num(TEXT("y"), 0.08), 0.0, 1.0)), Size);
+		B->Save();
+		C.Out->SetStringField(TEXT("saved_as"), FString::Printf(TEXT("Saved/Boards/%s.png"), *B->GetSpec().SaveKey));
+		return true;
+	});
+	Add(TEXT("board_clear"), G, TEXT("target"), TEXT("target"), TEXT("把板子擦干净"), [IsBoard](FCtx& C)
+	{
+		APlanetBoard* B = Cast<APlanetBoard>(ResolveThing(C, C.Str(TEXT("target")), IsBoard, TEXT("写字板")));
+		if (!B) return false;
+		B->Clear();
+		B->Save();
+		return true;
+	});
+
+	// ---------------------------------------------------------------- 车和船
+	G = TEXT("车和船");
+	Add(TEXT("enter"), G, TEXT("vehicle"), TEXT("vehicle?"), TEXT("上车或上船：vehicle=car / boat（不给 = 离得近的那个）。不用先走过去"), [](FCtx& C)
+	{
+		APlanetVehicle* V = ResolveVehicle(C, C.Str(TEXT("vehicle"), C.Str(TEXT("target"))));
+		if (!V) return C.Fail(TEXT("vehicle 只能是 car 或 boat"));
+		if (C.Me->DrivenCar != V)
+		{
+			if (V->GetDriver()) return C.Fail(TEXT("已经有人在开了"));
+			StopWalk(C.Me, TEXT("cancelled"));
+			if (C.Me->bMapOpen) C.Me->ToggleMap();
+			if (C.Me->DrivenCar) C.Me->ExitCar();
+			if (C.Me->IsFlyingMode()) C.Me->SetFlying(false);
+			C.Me->EnterCar(V);
+		}
+		C.Out->SetStringField(TEXT("vehicle"), V->GetNoun());
+		return true;
+	});
+	Add(TEXT("exit"), G, TEXT(""), TEXT(""), TEXT("下车 / 下船"), [](FCtx& C)
+	{
+		Drive(C.Me).DriveTime = 0.f;
+		if (C.Me->DrivenCar) C.Me->ExitCar();
+		return true;
+	});
+	Add(TEXT("drive"), G, TEXT("throttle steer duration"), TEXT("throttle? steer? duration? handbrake? boost?"),
+		TEXT("开车 / 开船：像按住按键一段时间。throttle -1..1（负 = 刹车 / 倒车）；steer -1..1（右为正）；duration 秒（默认 1）；handbrake=true 手刹；boost=true 加速。时间到自动松开"), [](FCtx& C)
+	{
+		if (!C.Me->DrivenCar) return C.Fail(TEXT("还没上车（先 enter car 或 enter boat）"));
+		FPlanetApiDrive& D = Drive(C.Me);
+		D.Throttle = FMath::Clamp(float(C.Num(TEXT("throttle"), 0.0)), -1.f, 1.f);
+		D.Steer = FMath::Clamp(float(C.Num(TEXT("steer"), 0.0)), -1.f, 1.f);
+		D.bHandbrake = C.Bool(TEXT("handbrake"), false);
+		D.bBoost = C.Bool(TEXT("boost"), false);
+		D.DriveTime = FMath::Clamp(float(C.Num(TEXT("duration"), 1.0)), 0.001f, 600.f);
+		C.Out->SetStringField(TEXT("vehicle"), C.Me->DrivenCar->GetNoun());
+		C.Out->SetNumberField(TEXT("speed_kmh"), Rnd(C.Me->DrivenCar->GetSpeedKmh(), 10));
+		return true;
+	});
+
+	Add(TEXT("park"), G, TEXT("vehicle"), TEXT("vehicle?"), TEXT("把车放回车库前的车道 / 把船放回码头，停稳（开丢了、卡住了的时候用）。vehicle=car / boat / all（默认 all）；人在车上会一起回去"), [](FCtx& C)
+	{
+		const FString Which = C.Str(TEXT("vehicle"), C.Str(TEXT("target"), TEXT("all")));
+		const bool bAll = OneOf(Which, { TEXT("all"), TEXT("全部") });
+		APlanetVehicle* One = bAll ? nullptr : ResolveVehicle(C, Which);
+		if (!bAll && !One) return C.Fail(TEXT("vehicle 只能是 car、boat 或 all"));
+		Drive(C.Me).DriveTime = 0.f;
+		TArray<TSharedPtr<FJsonValue>> Done;
+		for (APlanetVehicle* V : { static_cast<APlanetVehicle*>(C.Planet->GetCar()), static_cast<APlanetVehicle*>(C.Planet->GetBoat()) })
+		{
+			if (!V || (One && V != One)) continue;
+			V->SetDriveInput(0.f, 0.f);
+			V->ReturnToStart();
+			Done.Add(MakeShared<FJsonValueString>(V->GetNoun()));
+		}
+		C.Out->SetArrayField(TEXT("parked"), Done);
+		return true;
+	});
+
+	// ---------------------------------------------------------------- 日常动作
+	G = TEXT("日常动作");
+	Add(TEXT("daily"), G, TEXT("name on"), TEXT("name on? contact?"),
+		TEXT("生活技能：name=phone（打电话）/ photo（相机）/ coffee（喝咖啡）/ laptop（用电脑）/ sweep（扫地）/ note（贴 / 撕便签）/ watch（看手表）/ stretch（伸懒腰）。on=true 开始、false 结束，不给就切换。phone 可以加 contact=联系人序号或名字"), [](FCtx& C)
+	{
+		APlanetCharacter* Me = C.Me;
+		const FString Name = C.Str(TEXT("name"));
+		int32 Idx = INDEX_NONE;
+		for (int32 i = 0; i < PlanetDaily::Num; ++i)
+		{
+			const PlanetDaily::FDailyInfo& Info = PlanetDaily::Get(i);
+			if (Name.Equals(ActivityKeys[int32(Info.Activity)], ESearchCase::IgnoreCase) || Name == Info.Name || Name == Info.Short) Idx = i;
+		}
+		if (Idx == INDEX_NONE) return C.Fail(TEXT("name 要是这些之一：phone, photo, coffee, laptop, sweep, note, watch, stretch"));
+		const EPlanetActivity A = PlanetDaily::Get(Idx).Activity;
+		const bool bActive = Me->Activity == A;
+		if (C.Has(TEXT("on")) && A != EPlanetActivity::Note && C.Bool(TEXT("on"), true) == bActive)
+		{
+			C.Out->SetBoolField(TEXT("active"), bActive);
+			return true;
+		}
+		FString Why;
+		if (!Me->CanStartDaily(Idx, &Why)) return C.Fail(Why.IsEmpty() ? FString(TEXT("现在做不了这个（面板开着，或者刚刚按过）")) : Why);
+		if (A == EPlanetActivity::Phone && !bActive && C.Has(TEXT("contact")))
+		{
+			const FString Who = C.Str(TEXT("contact"));
+			int32 Contact = Who.IsNumeric() ? FCString::Atoi(*Who) : INDEX_NONE;
+			for (int32 k = 0; k < PlanetDaily::NumContacts() && Contact == INDEX_NONE; ++k)
+			{
+				if (FString(PlanetDaily::ContactName(k)).Contains(Who)) Contact = k;
+			}
+			if (Contact < 0 || Contact >= PlanetDaily::NumContacts()) return C.Fail(FString::Printf(TEXT("没有联系人「%s」"), *Who));
+			Me->NextContact = Contact;
+		}
+		Me->UseDaily(Idx);
+		C.Out->SetBoolField(TEXT("active"), Me->Activity == A);
+		return true;
+	});
+	Add(TEXT("stop_activity"), G, TEXT(""), TEXT(""), TEXT("结束正在做的日常动作（挂电话、合上电脑、放下扫帚……）"), [](FCtx& C)
+	{
+		C.Me->StopActivity();
+		return true;
+	});
+	Add(TEXT("photo"), G, TEXT(""), TEXT("fov?"), TEXT("按一下快门：把当前画面（不带界面）存成 Saved/Photos 下的 PNG，返回文件路径。想用相机取景先 daily photo；fov=视角（15–100，仅相机模式下有效）"), [](FCtx& C)
+	{
+		if (C.Has(TEXT("fov"))) C.Me->PhotoFOV = FMath::Clamp(float(C.Num(TEXT("fov"), 70.0)), 15.f, 100.f);
+		C.Me->TakePhoto();
+		C.Out->SetStringField(TEXT("file"), C.Me->PendingPhoto);
+		C.Out->SetStringField(TEXT("note"), TEXT("文件在下一帧写入"));
+		return true;
+	});
+	Add(TEXT("screenshot"), G, TEXT(""), TEXT("hud?"), TEXT("截一张当前画面存到 Saved/Api，返回文件路径（下一帧写入）。hud=false 不带界面"), [](FCtx& C)
+	{
+		const FString Dir = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("Api"));
+		IFileManager::Get().MakeDirectory(*Dir, true);
+		const FString File = Dir / FString::Printf(TEXT("shot_%s_%03d.png"), *FDateTime::Now().ToString(TEXT("%Y%m%d_%H%M%S")), ++C.Api->ShotCounter);
+		AHUD* Hud = C.PC->GetHUD();
+		if (!C.Bool(TEXT("hud"), true) && Hud && Hud->bShowHUD)
+		{
+			// the interface is drawn by the HUD: switch it off for the frames the picture is taken in
+			Hud->bShowHUD = false;
+			FTimerHandle Timer;
+			C.World->GetTimerManager().SetTimer(Timer, FTimerDelegate::CreateWeakLambda(Hud, [Hud]() { Hud->bShowHUD = true; }), 0.25f, false);
+		}
+		FScreenshotRequest::RequestScreenshot(File, true, false);
+		C.Out->SetStringField(TEXT("file"), File);
+		return true;
+	});
+	Add(TEXT("say"), G, TEXT("text"), TEXT("text"), TEXT("在屏幕中间显示一句话（几秒后消失）"), [](FCtx& C)
+	{
+		const FString Text = C.Str(TEXT("text"));
+		if (Text.IsEmpty()) return C.Fail(TEXT("需要参数 text"));
+		C.Me->Toast(Text);
+		return true;
+	});
+
+	// Keyboard and mouse, for the things that only have a key (and to try out key bindings from a script)
+	Add(TEXT("key"), G, TEXT("key"), TEXT("key hold?"),
+		TEXT("模拟按一下键盘 / 鼠标键，和真的按键走同一条路：key=X（观察）、Z（打开 / 合上）、V、E、R、G、1–8、Tab、M、Esc、Space、Shift、LMB（左键）、RMB（右键）……；hold = 按住多少秒（默认 0.1）"), [](FCtx& C)
+	{
+		FString Name = C.Str(TEXT("key")).TrimStartAndEnd();
+		if (Name.IsEmpty()) return C.Fail(TEXT("需要参数 key，比如 key=X"));
+		static const TCHAR* Digits[] = { TEXT("Zero"), TEXT("One"), TEXT("Two"), TEXT("Three"), TEXT("Four"), TEXT("Five"), TEXT("Six"), TEXT("Seven"), TEXT("Eight"), TEXT("Nine") };
+		static const TCHAR* Alias[][2] = { { TEXT("esc"), TEXT("Escape") }, { TEXT("space"), TEXT("SpaceBar") }, { TEXT("shift"), TEXT("LeftShift") }, { TEXT("ctrl"), TEXT("LeftControl") },
+			{ TEXT("lmb"), TEXT("LeftMouseButton") }, { TEXT("rmb"), TEXT("RightMouseButton") }, { TEXT("左键"), TEXT("LeftMouseButton") }, { TEXT("右键"), TEXT("RightMouseButton") },
+			{ TEXT("enter"), TEXT("Enter") }, { TEXT("tab"), TEXT("Tab") } };
+		if (Name.Len() == 1 && FChar::IsDigit(Name[0])) Name = Digits[Name[0] - TEXT('0')];
+		else if (Name.Len() == 1) Name = Name.ToUpper();
+		else for (const auto& A : Alias) if (Name.Equals(A[0], ESearchCase::IgnoreCase)) { Name = A[1]; break; }
+		const FKey Key{ FName(*Name) };
+		if (!Key.IsValid()) return C.Fail(FString::Printf(TEXT("不认识的键「%s」（用 UE 的键名：X、Z、Escape、SpaceBar、LeftShift、LeftMouseButton……）"), *Name));
+		const float Hold = FMath::Clamp(float(C.Num(TEXT("hold"), 0.1)), 0.02f, 5.f);
+		C.PC->InputKey(FInputKeyEventArgs::CreateSimulated(Key, IE_Pressed, 1.f));
+		TWeakObjectPtr<APlayerController> WeakPC = C.PC;
+		FTimerHandle Handle;
+		C.World->GetTimerManager().SetTimer(Handle, [WeakPC, Key]()
+		{
+			if (WeakPC.IsValid()) WeakPC->InputKey(FInputKeyEventArgs::CreateSimulated(Key, IE_Released, 0.f));
+		}, Hold, false);
+		C.Out->SetStringField(TEXT("key"), Key.ToString());
+		C.Out->SetNumberField(TEXT("hold_s"), Rnd(Hold, 100));
+		return true;
+	});
+	Add(TEXT("mouse"), G, TEXT("dx dy"), TEXT("dx? dy?"),
+		TEXT("模拟移动鼠标：dx 向右、dy 向上（10 左右是一小段）。平时是转视角；观察举在眼前的小物件时是转动它"), [](FCtx& C)
+	{
+		// The look mapping negates Y, so "up" arrives as a negative value
+		C.Me->Look(FInputActionValue(FVector2D(C.Num(TEXT("dx"), 0.0), -C.Num(TEXT("dy"), 0.0))));
+		return true;
+	});
+	Add(TEXT("wheel"), G, TEXT("steps"), TEXT("steps"), TEXT("模拟滚轮：正数向前滚（拉近），负数向后。观察物件时调远近，拿着东西时调伸手的距离，平时是镜头缩放"), [](FCtx& C)
+	{
+		const int32 N = FMath::Clamp(FMath::RoundToInt32(float(C.Num(TEXT("steps"), 1.0))), -30, 30);
+		for (int32 i = 0; i < FMath::Abs(N); ++i) C.Me->Zoom(FInputActionValue(N > 0 ? 1.f : -1.f));
+		C.Out->SetNumberField(TEXT("steps"), N);
+		return true;
+	});
+
+	// ---------------------------------------------------------------- 传送塔和时间
+	G = TEXT("传送塔和时间");
+	Add(TEXT("waypoints"), G, TEXT(""), TEXT(""), TEXT("所有传送塔：id、名字、类型、点亮没有、位置和距离"), [](FCtx& C)
+	{
+		TArray<TSharedPtr<FJsonValue>> Arr;
+		for (APlanetWaypoint* W : C.Me->Waypoints)
+		{
+			if (!W) continue;
+			FJson E = NewJson();
+			E->SetStringField(TEXT("id"), W->GetId());
+			E->SetStringField(TEXT("name"), W->GetPlaceName());
+			E->SetStringField(TEXT("kind"), W->GetKind());
+			E->SetBoolField(TEXT("unlocked"), W->IsActive());
+			E->SetNumberField(TEXT("distance_m"), Rnd(FVector::Dist(W->GetActorLocation(), C.Me->GetActorLocation()) / 100.0, 10));
+			E->SetObjectField(TEXT("position"), PosJson(C.Planet, W->GetActorLocation()));
+			AddObj(Arr, E);
+		}
+		C.Out->SetArrayField(TEXT("waypoints"), Arr);
+		return true;
+	});
+	Add(TEXT("roads"), G, TEXT(""), TEXT(""), TEXT("路和桥：每条路从哪到哪、多长；每座桥多长、桥面多高、在哪（teleport target=bridge / road2 … 可以直接站上去）"), [](FCtx& C)
+	{
+		const TArray<APlanetWorld::FRoad>& Rds = C.Planet->GetRoads();
+		const TArray<APlanetWorld::FBridge>& Brs = C.Planet->GetBridges();
+		TArray<TSharedPtr<FJsonValue>> RoadArr, BridgeArr;
+		double Total = 0.0;
+		for (int32 i = 0; i < Rds.Num(); ++i)
+		{
+			const int32 Last = Rds[i].Dirs.Num() - 1;
+			FJson E = NewJson();
+			E->SetNumberField(TEXT("index"), i + 1);
+			E->SetStringField(TEXT("from"), Rds[i].From);
+			E->SetStringField(TEXT("to"), Rds[i].To);
+			E->SetNumberField(TEXT("length_m"), Last);
+			E->SetObjectField(TEXT("start"), PosJson(C.Planet, C.Planet->GetRoadPoint(i, 0)));
+			E->SetObjectField(TEXT("end"), PosJson(C.Planet, C.Planet->GetRoadPoint(i, Last)));
+			AddObj(RoadArr, E);
+			Total += Last;
+		}
+		for (int32 i = 0; i < Brs.Num(); ++i)
+		{
+			const APlanetWorld::FBridge& Br = Brs[i];
+			float High = 0.f;
+			for (int32 k = Br.First; k <= Br.Last; ++k) High = FMath::Max(High, Rds[Br.Road].Top[k]);
+			FJson E = NewJson();
+			E->SetNumberField(TEXT("index"), i + 1);
+			E->SetNumberField(TEXT("road"), Br.Road + 1);
+			E->SetNumberField(TEXT("length_m"), Rnd(Br.Length / 100.0, 10));
+			E->SetNumberField(TEXT("deck_height_m"), Rnd(High / 100.0, 100));
+			E->SetBoolField(TEXT("over_water"), Br.bOverWater);
+			E->SetObjectField(TEXT("position"), PosJson(C.Planet, C.Planet->GetRoadPoint(Br.Road, (Br.First + Br.Last) / 2)));
+			AddObj(BridgeArr, E);
+		}
+		C.Out->SetArrayField(TEXT("roads"), RoadArr);
+		C.Out->SetArrayField(TEXT("bridges"), BridgeArr);
+		C.Out->SetNumberField(TEXT("total_length_m"), Total);
+		return true;
+	});
+	Add(TEXT("waterways"), G, TEXT(""), TEXT("points?"), TEXT("水道：把所有海和湖连起来的人工河道，每条多长、两头和中间在哪（teleport target=waterway2 at=0.5 连船带过去）；points=true 再给出每条的中心线（每 2 米一个点）"), [](FCtx& C)
+	{
+		const TArray<APlanetWorld::FWaterway>& Ways = C.Planet->GetWaterways();
+		const FVector Ctr = C.Planet->GetPlanetCenter();
+		const float R = C.Planet->GetRadius();
+		const bool bPoints = C.Bool(TEXT("points"), false);
+		TArray<TSharedPtr<FJsonValue>> Arr;
+		double Total = 0.0;
+		for (int32 i = 0; i < Ways.Num(); ++i)
+		{
+			const TArray<FVector>& Ds = Ways[i].Dirs;
+			FJson E = NewJson();
+			E->SetNumberField(TEXT("index"), i + 1);
+			E->SetNumberField(TEXT("length_m"), Rnd(Ways[i].Length / 100.0, 10));
+			E->SetObjectField(TEXT("start"), PosJson(C.Planet, Ctr + Ds[0] * R));
+			E->SetObjectField(TEXT("middle"), PosJson(C.Planet, Ctr + Ds[Ds.Num() / 2] * R));
+			E->SetObjectField(TEXT("end"), PosJson(C.Planet, Ctr + Ds.Last() * R));
+			if (bPoints)
+			{
+				TArray<TSharedPtr<FJsonValue>> Pts;
+				for (const FVector& D : Ds)
+				{
+					const FVector W = Ctr + D * R;
+					Pts.Add(MakeShared<FJsonValueArray>(TArray<TSharedPtr<FJsonValue>>{ MakeShared<FJsonValueNumber>(Rnd(W.X, 10)), MakeShared<FJsonValueNumber>(Rnd(W.Y, 10)), MakeShared<FJsonValueNumber>(Rnd(W.Z, 10)) }));
+				}
+				E->SetArrayField(TEXT("points"), Pts);
+			}
+			AddObj(Arr, E);
+			Total += Ways[i].Length / 100.0;
+		}
+		C.Out->SetArrayField(TEXT("waterways"), Arr);
+		C.Out->SetNumberField(TEXT("total_length_m"), Rnd(Total, 1));
+		return true;
+	});
+	Add(TEXT("waypoint_unlock"), G, TEXT("target"), TEXT("target"), TEXT("点亮传送塔：target=塔的 id / 名字，或 all（全部）。会存档"), [](FCtx& C)
+	{
+		const FString T = C.Str(TEXT("target"));
+		const bool bAll = OneOf(T, { TEXT("all"), TEXT("全部") });
+		const int32 Idx = bAll ? INDEX_NONE : ResolveWaypoint(C, T);
+		if (!bAll && Idx == INDEX_NONE) return C.Fail(FString::Printf(TEXT("没有叫「%s」的传送塔（用 waypoints 看列表）"), *T));
+		int32 Lit = 0;
+		TArray<APlanetWaypoint*> All;
+		for (int32 i = 0; i < C.Me->Waypoints.Num(); ++i)
+		{
+			APlanetWaypoint* W = C.Me->Waypoints[i];
+			if (!W) continue;
+			All.Add(W);
+			if ((bAll || i == Idx) && !W->IsActive()) { W->SetActive(true, true); ++Lit; }
+		}
+		APlanetWaypoint::SaveUnlocked(All);
+		C.Out->SetNumberField(TEXT("newly_unlocked"), Lit);
+		return true;
+	});
+	Add(TEXT("map"), G, TEXT("open"), TEXT("open? select?"), TEXT("打开 / 关闭星图（不给 open 就切换）。select=传送塔的 id 或名字：打开星图并把星球转到那座塔"), [](FCtx& C)
+	{
+		const int32 Sel = C.Has(TEXT("select")) ? ResolveWaypoint(C, C.Str(TEXT("select"))) : INDEX_NONE;
+		if (C.Has(TEXT("select")) && Sel == INDEX_NONE) return C.Fail(FString::Printf(TEXT("没有叫「%s」的传送塔（用 waypoints 看列表）"), *C.Str(TEXT("select"))));
+		const bool bWant = Sel != INDEX_NONE || C.Bool(TEXT("open"), !C.Me->bMapOpen);
+		if (bWant != C.Me->bMapOpen) C.Me->ToggleMap();
+		if (Sel != INDEX_NONE) C.Me->SelectWaypoint(Sel, true);
+		C.Out->SetBoolField(TEXT("map_open"), C.Me->bMapOpen);
+		return true;
+	});
+	Add(TEXT("time"), G, TEXT(""), TEXT(""), TEXT("现在的时间：天空跟随哪座城市、当地时间、太阳高度、夜晚程度"), [](FCtx& C)
+	{
+		C.Out->SetObjectField(TEXT("time"), TimeJson(C));
+		return true;
+	});
+	Add(TEXT("style"), G, TEXT("name"), TEXT("name? ink? ink_width? bands? step? ambient? saturation? exposure?"),
+		TEXT("画风：name=toon（卡通：色块明暗 + 描边）或 real（写实），不给就切换，会存档。微调卡通画风（不存档）：ink 描边浓淡 0–1、ink_width 描边粗细、bands 色块强度 0–1、step 每级明暗差几档、ambient 阴影有多亮（天光强度）、saturation 色彩浓度、exposure 整体亮度（档）"), [](FCtx& C)
+	{
+		if (C.Has(TEXT("name")))
+		{
+			const FString Name = C.Str(TEXT("name"));
+			if (OneOf(Name, { TEXT("toon"), TEXT("cartoon"), TEXT("卡通"), TEXT("动画") })) C.Planet->SetToonStyle(true);
+			else if (OneOf(Name, { TEXT("real"), TEXT("realistic"), TEXT("写实") })) C.Planet->SetToonStyle(false);
+			else if (OneOf(Name, { TEXT("toggle"), TEXT("切换") })) C.Planet->SetToonStyle(!C.Planet->IsToonStyle());
+			else return C.Fail(FString::Printf(TEXT("没有画风「%s」（toon 卡通 / real 写实）"), *Name));
+		}
+		// every other number is a parameter of the cartoon pass, by its name in M_Toon (snake_case or as written)
+		bool bTuned = false;
+		FJson Params = NewJson();
+		for (const auto& Arg : C.Args->Values)
+		{
+			if (Arg.Key == TEXT("name")) continue;
+			double V = 0.0;
+			if (!Arg.Value.IsValid() || !Arg.Value->TryGetNumber(V))
+			{
+				if (!Arg.Value.IsValid() || !FCString::IsNumeric(*Arg.Value->AsString())) return C.Fail(FString::Printf(TEXT("%s 要给一个数"), *Arg.Key));
+				V = FCString::Atod(*Arg.Value->AsString());
+			}
+			FString Param;
+			bool bUp = true;
+			for (const TCHAR Ch : Arg.Key)
+			{
+				if (Ch == TEXT('_')) { bUp = true; continue; }
+				Param.AppendChar(bUp ? FChar::ToUpper(Ch) : Ch);
+				bUp = false;
+			}
+			if (!C.Planet->SetToonParam(*Param, float(V))) return C.Fail(FString::Printf(TEXT("卡通画风没有参数「%s」"), *Arg.Key));
+			Params->SetNumberField(Arg.Key, V);
+			bTuned = true;
+		}
+		if (!C.Has(TEXT("name")) && !bTuned) C.Planet->SetToonStyle(!C.Planet->IsToonStyle());
+		C.Out->SetStringField(TEXT("style"), C.Planet->IsToonStyle() ? TEXT("toon") : TEXT("real"));
+		if (bTuned) C.Out->SetObjectField(TEXT("tuned"), Params);
+		return true;
+	});
+
+	Add(TEXT("clock"), G, TEXT("city"), TEXT("city"), TEXT("让天空跟随某座城市的真实时间：city=城市英文名或中文名（见 cities），local = 这台电脑的时间。会存档"), [](FCtx& C)
+	{
+		const FString City = C.Str(TEXT("city"));
+		if (City.IsEmpty()) return C.Fail(TEXT("需要参数 city（用 cities 看列表，local = 本机时间）"));
+		int32 Idx = INDEX_NONE;
+		if (!OneOf(City, { TEXT("local"), TEXT("本机"), TEXT("本机时间") }))
+		{
+			Idx = PlanetClock::FindCity(City);
+			const TArray<FPlanetCity>& Cities = PlanetClock::Cities();
+			for (int32 i = 0; i < Cities.Num() && Idx == INDEX_NONE; ++i)
+			{
+				if (City.Equals(Cities[i].Key, ESearchCase::IgnoreCase) || City == Cities[i].Name) Idx = i;
+			}
+			if (Idx == INDEX_NONE) return C.Fail(FString::Printf(TEXT("没有城市「%s」（用 cities 看列表）"), *City));
+		}
+		C.Planet->SetClockCity(Idx);
+		C.Out->SetObjectField(TEXT("time"), TimeJson(C));
+		return true;
+	});
+	Add(TEXT("cities"), G, TEXT(""), TEXT(""), TEXT("世界时钟里的所有城市"), [](FCtx& C)
+	{
+		TArray<TSharedPtr<FJsonValue>> Arr;
+		const FDateTime Utc = FDateTime::UtcNow();
+		for (const FPlanetCity& City : PlanetClock::Cities())
+		{
+			FJson E = NewJson();
+			E->SetStringField(TEXT("key"), City.Key);
+			E->SetStringField(TEXT("name"), City.Name);
+			E->SetStringField(TEXT("region"), City.Region);
+			E->SetNumberField(TEXT("utc_offset_hours"), PlanetClock::UtcOffset(City, Utc));
+			E->SetStringField(TEXT("local_time"), PlanetClock::LocalTime(City, Utc).ToString(TEXT("%H:%M")));
+			AddObj(Arr, E);
+		}
+		C.Out->SetArrayField(TEXT("cities"), Arr);
+		return true;
+	});
+	Add(TEXT("fast_forward"), G, TEXT("on"), TEXT("on"), TEXT("开 / 关时间快进预览（等于按住 T）：一天在十几秒里过完；关掉后回到真实时间"), [](FCtx& C)
+	{
+		const bool bOn = C.Bool(TEXT("on"), true);
+		C.Planet->SetTimeFastForward(bOn);
+		C.Out->SetBoolField(TEXT("fast_forward"), bOn);
+		return true;
+	});
+
+	return List;
+}
+
+const FPlanetApi::FCommand* FPlanetApi::Find(const FString& Name)
+{
+	static const TMap<FString, FString> Aliases = {
+		{ TEXT("help"), TEXT("commands") }, { TEXT("goto"), TEXT("teleport") }, { TEXT("tp"), TEXT("teleport") }, { TEXT("drop"), TEXT("put_down") },
+		{ TEXT("grab"), TEXT("pickup") }, { TEXT("pick_up"), TEXT("pickup") }, { TEXT("activity"), TEXT("daily") }, { TEXT("look"), TEXT("turn") },
+		{ TEXT("stand_up"), TEXT("stand") }, { TEXT("get_in"), TEXT("enter") }, { TEXT("get_out"), TEXT("exit") }, { TEXT("list"), TEXT("objects") },
+	};
+	const FString* Alias = Aliases.Find(Name);
+	const FString& Key = Alias ? *Alias : Name;
+	for (const FCommand& Cmd : Commands()) if (Cmd.Name == Key) return &Cmd;
+	return nullptr;
+}
+
+TSharedRef<FJsonObject> FPlanetApi::Run(UPlanetApi* Api, const FString& Name, const TSharedPtr<FJsonObject>& Args)
+{
+	FJson Root = NewJson();
+	const FString Key = Name.TrimStartAndEnd().ToLower();
+	Root->SetStringField(TEXT("cmd"), Key);
+	const FCommand* Cmd = Find(Key);
+	if (!Cmd)
+	{
+		Root->SetBoolField(TEXT("ok"), false);
+		Root->SetStringField(TEXT("error"), FString::Printf(TEXT("没有「%s」这个指令（用 commands 看全部指令）"), *Key));
+		return Root;
+	}
+	Root->SetStringField(TEXT("cmd"), Cmd->Name);
+
+	FCtx C;
+	C.Api = Api;
+	C.Args = Args.IsValid() ? Args : TSharedPtr<FJsonObject>(MakeShared<FJsonObject>());
+	C.World = Api->GetGameInstance() ? Api->GetGameInstance()->GetWorld() : nullptr;
+	if (C.World)
+	{
+		C.PC = Cast<APlanetPlayerController>(C.World->GetFirstPlayerController());
+		C.Me = C.PC ? Cast<APlanetCharacter>(C.PC->GetPawn()) : nullptr;
+		C.Move = C.Me ? C.Me->GetPlanetMovement() : nullptr;
+		C.Planet = C.Move ? C.Move->GetPlanet() : nullptr;
+	}
+	if (Cmd->bNeedsPlayer && (!C.Me || !C.Planet || !C.PC))
+	{
+		Root->SetBoolField(TEXT("ok"), false);
+		Root->SetStringField(TEXT("error"), TEXT("游戏世界还没准备好（人物还没出生）。先进入游戏再调用"));
+		return Root;
+	}
+	Api->RefreshIds();
+	const FString Msg0 = C.Me ? C.Me->DailyMsg : FString(), Toast0 = C.Me ? C.Me->ToastText : FString();
+	const float MsgT0 = C.Me ? C.Me->DailyMsgTime : 0.f, ToastT0 = C.Me ? C.Me->ToastTime : 0.f;
+
+	const bool bOk = Cmd->Fn(C);
+	Root->SetBoolField(TEXT("ok"), bOk);
+	if (bOk) Root->SetObjectField(TEXT("result"), C.Out);
+	else Root->SetStringField(TEXT("error"), C.Error.IsEmpty() ? FString(TEXT("没有成功")) : C.Error);
+	if (C.Me)
+	{
+		// what the game said in reply ("拿起了苹果", "背包满了"...)
+		if (C.Me->DailyMsgTime > MsgT0 + 0.01f || C.Me->DailyMsg != Msg0) Root->SetStringField(TEXT("message"), C.Me->DailyMsg);
+		if (C.Me->ToastTime > ToastT0 + 0.01f || C.Me->ToastText != Toast0) Root->SetStringField(TEXT("toast"), C.Me->ToastText);
+	}
+	return Root;
+}
+
+FString FPlanetApi::DocsMarkdown()
+{
+	FString Md = TEXT("# TinyPlanet API 指令表\n\n")
+		TEXT("这份文档由游戏自动生成（`GET /api/docs`）。参数后面带 `?` 的是可选的。\n")
+		TEXT("`target` 可以填物件的 id（如 `prop12`、`tv1`）、名字或名字的一部分（如 `沙发`，重名时取离人物最近的）、")
+		TEXT("`focus`（准星对着的）、`held`（手里的）、`nearest`（最近的）。\n");
+	FString Group;
+	for (const FCommand& Cmd : Commands())
+	{
+		if (Cmd.Group != Group)
+		{
+			Group = Cmd.Group;
+			Md += FString::Printf(TEXT("\n## %s\n\n| 指令 | 参数 | 说明 |\n|---|---|---|\n"), *Group);
+		}
+		Md += FString::Printf(TEXT("| `%s` | %s | %s |\n"), *Cmd.Name, Cmd.Params.IsEmpty() ? TEXT("—") : *FString::Printf(TEXT("`%s`"), *Cmd.Params), *Cmd.Help.Replace(TEXT("|"), TEXT("\\|")));
+	}
+	return Md;
+}
+
+// ==========================================================================================
+// Keeping things going between calls
+// ==========================================================================================
+
+void APlanetCharacter::ApiTick(float DeltaSeconds)
+{
+	FPlanetApiDrive* D = ApiDrive.Get();
+	if (!D) return;
+	UCharacterMovementComponent* M = GetCharacterMovement();
+	const FVector Up = -M->GetGravityDirection();
+
+	if (D->DriveTime > 0.f)
+	{
+		D->DriveTime -= DeltaSeconds;
+		const bool bEnd = D->DriveTime <= 0.f || !DrivenCar;
+		if (DrivenCar)
+		{
+			DrivenCar->SetDriveInput(bEnd ? 0.f : D->Throttle, bEnd ? 0.f : D->Steer);
+			DrivenCar->SetHandbrake(!bEnd && D->bHandbrake);
+			DrivenCar->SetBoost(!bEnd && (D->bBoost || bSprinting));
+		}
+		if (bEnd) D->DriveTime = 0.f;
+	}
+
+	const bool bCanMove = Controller && !DrivenCar && !Seat.IsValid() && !Board.IsValid() && !IsPanelOpen();
+	if (D->MoveTime > 0.f)
+	{
+		D->MoveTime -= DeltaSeconds;
+		if (bCanMove)
+		{
+			const FVector GravDir = M->GetGravityDirection();
+			const FRotator Rel = APlanetPlayerController::GetGravityRelativeRotation(Controller->GetControlRotation(), GravDir);
+			const FQuat Yaw = APlanetPlayerController::GetGravityWorldRotation(FRotator(0.f, Rel.Yaw, 0.f), GravDir).Quaternion();
+			AddMovementInput(Yaw.GetForwardVector(), D->MoveIn.Y);
+			AddMovementInput(Yaw.GetRightVector(), D->MoveIn.X);
+		}
+		if (D->MoveTime <= 0.f && D->bMoveSprint) { SprintOff(); D->bMoveSprint = false; }
+	}
+	if (D->VertTime > 0.f)
+	{
+		D->VertTime -= DeltaSeconds;
+		if (bCanMove && IsFlyingMode())
+		{
+			VerticalInput = D->Vert;
+			AddMovementInput(Up, D->Vert);
+			// coming down close to the ground: land (like holding the descend key)
+			FHitResult Hit;
+			FCollisionQueryParams Params(SCENE_QUERY_STAT(PlanetApiLand), false, this);
+			if (D->Vert < -0.1f && GetWorld()->LineTraceSingleByChannel(Hit, GetActorLocation(), GetActorLocation() - Up * 160.f, ECC_Visibility, Params))
+			{
+				SetFlying(false);
+				D->VertTime = 0.f;
+			}
+		}
+		if (D->VertTime <= 0.f) VerticalInput = 0.f;
+	}
+
+	if (D->bWalking)
+	{
+		const FVector To = FVector::VectorPlaneProject(D->WalkTarget - GetActorLocation(), Up);
+		const float Dist = To.Size();
+		D->WalkTimeLeft -= DeltaSeconds;
+		if (!bCanMove) FPlanetApi::StopWalk(this, TEXT("cancelled"));
+		else if (Dist <= D->WalkRadius) FPlanetApi::StopWalk(this, TEXT("arrived"));
+		else if (D->WalkTimeLeft <= 0.f) FPlanetApi::StopWalk(this, TEXT("timeout"));
+		else
+		{
+			AddMovementInput(To / Dist, 1.f);
+			D->StuckTimer += DeltaSeconds;
+			if (D->StuckTimer >= 1.2f)
+			{
+				// hardly moved for more than a second: a wall, a table, the sea shore
+				if (FVector::Dist(GetActorLocation(), D->StuckFrom) < 25.f) FPlanetApi::StopWalk(this, TEXT("blocked"));
+				D->StuckFrom = GetActorLocation();
+				D->StuckTimer = 0.f;
+			}
+		}
+	}
+}

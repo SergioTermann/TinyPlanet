@@ -1,0 +1,273 @@
+#pragma once
+
+// Smooth-shaded shapes for the small props: lathed profiles (bottles, mugs, pots, vases), tubes swept along
+// a path (handles, rims, wire), UV spheres and rounded boxes. All feed FLowPolyMeshBuilder::AddTriN.
+
+#include "CoreMinimal.h"
+#include "LowPolyMeshBuilder.h"
+
+namespace PlanetShapes
+{
+	using B = FLowPolyMeshBuilder;
+
+	/**
+	 * Surface of revolution around +Z through Base. Profile points are (radius, height), bottom to top.
+	 * ColorFn(segment index) colours each band; caps close the ends when the radius there is > 0.
+	 */
+	inline void Lathe(B& M, const FVector& Base, const TArray<FVector2D>& Profile, int32 Sides, TFunctionRef<FLinearColor(int32)> ColorFn,
+		bool bCapBottom = true, bool bCapTop = true, const FQuat& Rot = FQuat::Identity)
+	{
+		const int32 N = Profile.Num();
+		if (N < 2) return;
+		auto P = [&](int32 i, int32 s)
+		{
+			const float a = 2.f * PI * s / Sides;
+			return Base + Rot.RotateVector(FVector(FMath::Cos(a) * Profile[i].X, FMath::Sin(a) * Profile[i].X, Profile[i].Y));
+		};
+		// Smooth normals per ring from the neighbouring profile slopes
+		auto Nrm = [&](int32 i, int32 s)
+		{
+			const FVector2D Prev = Profile[FMath::Max(i - 1, 0)], Next = Profile[FMath::Min(i + 1, N - 1)];
+			const FVector2D T = (Next - Prev).GetSafeNormal();
+			const FVector2D N2(T.Y, -T.X);   // outward when the profile goes up
+			const float a = 2.f * PI * s / Sides;
+			return Rot.RotateVector(FVector(FMath::Cos(a) * N2.X, FMath::Sin(a) * N2.X, N2.Y)).GetSafeNormal();
+		};
+		for (int32 i = 0; i + 1 < N; ++i)
+		{
+			const FLinearColor C = ColorFn(i);
+			// A sharp corner (step in radius at the same height) gets flat normals
+			for (int32 s = 0; s < Sides; ++s)
+			{
+				const FVector A = P(i, s), Bv = P(i, s + 1), Cv = P(i + 1, s + 1), D = P(i + 1, s);
+				FVector NA = Nrm(i, s), NB = Nrm(i, s + 1), NC = Nrm(i + 1, s + 1), ND = Nrm(i + 1, s);
+				if (FMath::Abs(Profile[i + 1].Y - Profile[i].Y) < 0.01f)
+				{
+					const FVector F = Rot.RotateVector(FVector(0.f, 0.f, Profile[i + 1].X < Profile[i].X ? 1.f : -1.f));
+					NA = NB = NC = ND = F;
+				}
+				M.AddTriN(A, Bv, Cv, NA, NB, NC, C);
+				M.AddTriN(A, Cv, D, NA, NC, ND, C);
+			}
+		}
+		const FVector Up = Rot.RotateVector(FVector::UpVector);
+		if (bCapBottom && Profile[0].X > 0.f)
+		{
+			const FVector Ctr = Base + Up * Profile[0].Y;
+			for (int32 s = 0; s < Sides; ++s) M.AddTriN(Ctr, P(0, s + 1), P(0, s), -Up, -Up, -Up, ColorFn(0));
+		}
+		if (bCapTop && Profile[N - 1].X > 0.f)
+		{
+			const FVector Ctr = Base + Up * Profile[N - 1].Y;
+			for (int32 s = 0; s < Sides; ++s) M.AddTriN(Ctr, P(N - 1, s), P(N - 1, s + 1), Up, Up, Up, ColorFn(N - 2));
+		}
+	}
+
+	inline void Lathe(B& M, const FVector& Base, const TArray<FVector2D>& Profile, int32 Sides, const FLinearColor& Col,
+		bool bCapBottom = true, bool bCapTop = true, const FQuat& Rot = FQuat::Identity)
+	{
+		Lathe(M, Base, Profile, Sides, [&](int32) { return Col; }, bCapBottom, bCapTop, Rot);
+	}
+
+	/** Round tube of Radius swept along a polyline (handles, wire, rims). bClosed joins the ends into a loop. */
+	inline void Tube(B& M, const TArray<FVector>& Path, float Radius, int32 Sides, const FLinearColor& Col, bool bClosed = false)
+	{
+		const int32 N = Path.Num();
+		if (N < 2) return;
+		TArray<FVector> Tan;
+		Tan.SetNum(N);
+		for (int32 i = 0; i < N; ++i)
+		{
+			const FVector Prev = bClosed ? Path[(i + N - 1) % N] : Path[FMath::Max(i - 1, 0)];
+			const FVector Next = bClosed ? Path[(i + 1) % N] : Path[FMath::Min(i + 1, N - 1)];
+			Tan[i] = (Next - Prev).GetSafeNormal();
+		}
+		// Parallel-transported frame so the tube doesn't twist
+		FVector Ref = FMath::Abs(Tan[0].Z) < 0.9f ? FVector::UpVector : FVector::ForwardVector;
+		TArray<FVector> U, V;
+		U.SetNum(N); V.SetNum(N);
+		U[0] = FVector::CrossProduct(Tan[0], Ref).GetSafeNormal();
+		V[0] = FVector::CrossProduct(Tan[0], U[0]);
+		for (int32 i = 1; i < N; ++i)
+		{
+			U[i] = FVector::VectorPlaneProject(U[i - 1], Tan[i]).GetSafeNormal();
+			if (U[i].IsNearlyZero()) U[i] = U[i - 1];
+			V[i] = FVector::CrossProduct(Tan[i], U[i]);
+		}
+		auto Ring = [&](int32 i, int32 s, FVector& OutP, FVector& OutN)
+		{
+			const float a = 2.f * PI * s / Sides;
+			OutN = U[i] * FMath::Cos(a) + V[i] * FMath::Sin(a);
+			OutP = Path[i] + OutN * Radius;
+		};
+		const int32 Segs = bClosed ? N : N - 1;
+		for (int32 i = 0; i < Segs; ++i)
+		{
+			const int32 j = (i + 1) % N;
+			for (int32 s = 0; s < Sides; ++s)
+			{
+				FVector A, NA, Bv, NB, C, NC, D, ND;
+				Ring(i, s, A, NA); Ring(i, s + 1, Bv, NB); Ring(j, s + 1, C, NC); Ring(j, s, D, ND);
+				M.AddTriN(A, Bv, C, NA, NB, NC, Col);
+				M.AddTriN(A, C, D, NA, NC, ND, Col);
+			}
+		}
+		if (!bClosed)
+		{
+			for (const int32 i : { 0, N - 1 })
+			{
+				const FVector F = i == 0 ? -Tan[0] : Tan[N - 1];
+				for (int32 s = 0; s < Sides; ++s)
+				{
+					FVector A, NA, Bv, NB;
+					Ring(i, s, A, NA); Ring(i, s + 1, Bv, NB);
+					M.AddTriN(Path[i], A, Bv, F, F, F, Col);
+				}
+			}
+		}
+	}
+
+	/** Points on an arc (for tube paths): centre, radius, plane axes, start/end angle in degrees. */
+	inline TArray<FVector> Arc(const FVector& C, float R, const FVector& AxisX, const FVector& AxisY, float A0, float A1, int32 Steps)
+	{
+		TArray<FVector> P;
+		for (int32 i = 0; i <= Steps; ++i)
+		{
+			const float a = FMath::DegreesToRadians(FMath::Lerp(A0, A1, float(i) / Steps));
+			P.Add(C + AxisX * (FMath::Cos(a) * R) + AxisY * (FMath::Sin(a) * R));
+		}
+		return P;
+	}
+
+	/** Smooth UV ellipsoid; ColorFn gets the unit direction of each face centre. */
+	inline void Sphere(B& M, const FVector& C, const FVector& R, int32 Rings, int32 Segs, TFunctionRef<FLinearColor(const FVector&)> ColorFn)
+	{
+		auto Dir = [&](int32 r, int32 s)
+		{
+			const float th = PI * r / Rings, ph = 2.f * PI * s / Segs;
+			return FVector(FMath::Sin(th) * FMath::Cos(ph), FMath::Sin(th) * FMath::Sin(ph), FMath::Cos(th));
+		};
+		auto Pt = [&](const FVector& D) { return C + D * R; };
+		auto Nm = [&](const FVector& D) { return FVector(D.X / R.X, D.Y / R.Y, D.Z / R.Z).GetSafeNormal(); };
+		for (int32 r = 0; r < Rings; ++r)
+		{
+			for (int32 s = 0; s < Segs; ++s)
+			{
+				const FVector A = Dir(r, s), Bv = Dir(r, s + 1), Cv = Dir(r + 1, s + 1), D = Dir(r + 1, s);
+				const FLinearColor Col = ColorFn((A + Bv + Cv + D).GetSafeNormal());
+				if (r > 0) M.AddTriN(Pt(A), Pt(Bv), Pt(Cv), Nm(A), Nm(Bv), Nm(Cv), Col);
+				if (r < Rings - 1) M.AddTriN(Pt(A), Pt(Cv), Pt(D), Nm(A), Nm(Cv), Nm(D), Col);
+			}
+		}
+	}
+
+	inline void Sphere(B& M, const FVector& C, const FVector& R, int32 Rings, int32 Segs, const FLinearColor& Col)
+	{
+		Sphere(M, C, R, Rings, Segs, [&](const FVector&) { return Col; });
+	}
+
+	/** Spherical triangle (corners are directions from C), subdivided so it follows the sphere. */
+	inline void SphereTri(B& M, const FVector& C, float R, const FVector& A, const FVector& Bv, const FVector& Cv, int32 N, const FLinearColor& Col)
+	{
+		auto P = [&](int32 i, int32 j) { return (A + (Bv - A) * (float(i) / N) + (Cv - A) * (float(j) / N)).GetSafeNormal(); };
+		for (int32 i = 0; i < N; ++i)
+		{
+			for (int32 j = 0; i + j < N; ++j)
+			{
+				const FVector a = P(i, j), b = P(i + 1, j), c = P(i, j + 1);
+				M.AddTriN(C + a * R, C + b * R, C + c * R, a, b, c, Col);
+				if (i + j < N - 1)
+				{
+					const FVector d = P(i + 1, j + 1);
+					M.AddTriN(C + b * R, C + d * R, C + c * R, b, d, c, Col);
+				}
+			}
+		}
+	}
+
+	/**
+	 * Football: 12 pentagon and 20 hexagon panels (a truncated icosahedron blown up to a sphere), each slightly
+	 * inset over a darker base so the stitched seams show between them.
+	 */
+	inline void Football(B& M, const FVector& C, float R, const FLinearColor& White, const FLinearColor& Black, const FLinearColor& Seam)
+	{
+		const float Phi = (1.f + FMath::Sqrt(5.f)) * 0.5f;
+		TArray<FVector> V;
+		for (int32 a = -1; a <= 1; a += 2) for (int32 b = -1; b <= 1; b += 2)
+		{
+			V.Add(FVector(0.f, a, b * Phi).GetSafeNormal());
+			V.Add(FVector(a, b * Phi, 0.f).GetSafeNormal());
+			V.Add(FVector(b * Phi, 0.f, a).GetSafeNormal());
+		}
+		auto Adj = [&](int32 i, int32 j) { return i != j && FVector::DotProduct(V[i], V[j]) > 0.4f; };
+		auto Panel = [&](TArray<FVector> Pts, const FLinearColor& Col)
+		{
+			FVector N = FVector::ZeroVector;
+			for (FVector& P : Pts) { P = P.GetSafeNormal(); N += P; }
+			N = N.GetSafeNormal();
+			const FVector X = (Pts[0] - N * FVector::DotProduct(Pts[0], N)).GetSafeNormal(), Y = FVector::CrossProduct(N, X);
+			Pts.Sort([&](const FVector& L, const FVector& Rr)
+			{
+				return FMath::Atan2(FVector::DotProduct(L, Y), FVector::DotProduct(L, X)) < FMath::Atan2(FVector::DotProduct(Rr, Y), FVector::DotProduct(Rr, X));
+			});
+			for (int32 k = 0; k < Pts.Num(); ++k)
+			{
+				const FVector Q0 = FMath::Lerp(N, Pts[k], 0.94f), Q1 = FMath::Lerp(N, Pts[(k + 1) % Pts.Num()], 0.94f);
+				SphereTri(M, C, R, N, Q0, Q1, 4, Col);
+			}
+		};
+		Sphere(M, C, FVector(R * 0.985f), 16, 28, Seam);
+		for (int32 i = 0; i < V.Num(); ++i)
+		{
+			TArray<FVector> Pts;
+			for (int32 j = 0; j < V.Num(); ++j) if (Adj(i, j)) Pts.Add(FMath::Lerp(V[i], V[j], 1.f / 3.f));
+			Panel(Pts, Black);
+			for (int32 j = i + 1; j < V.Num(); ++j) for (int32 k = j + 1; k < V.Num(); ++k)
+			{
+				if (!Adj(i, j) || !Adj(j, k) || !Adj(i, k)) continue;
+				Panel({ FMath::Lerp(V[i], V[j], 1.f / 3.f), FMath::Lerp(V[i], V[j], 2.f / 3.f), FMath::Lerp(V[j], V[k], 1.f / 3.f),
+					FMath::Lerp(V[j], V[k], 2.f / 3.f), FMath::Lerp(V[k], V[i], 1.f / 3.f), FMath::Lerp(V[k], V[i], 2.f / 3.f) }, White);
+			}
+		}
+	}
+
+	/** Box with chamfered edges (three overlapping boxes); Lo/Hi are the outer corners. */
+	template <typename TKit>
+	inline void RBox(TKit& K, B& M, const FVector& Lo, const FVector& Hi, float Bevel, const FLinearColor& Col)
+	{
+		const FVector b(Bevel);
+		K.Box(M, Lo + FVector(Bevel, Bevel, 0.f), Hi - FVector(Bevel, Bevel, 0.f), Col);
+		K.Box(M, Lo + FVector(0.f, Bevel, Bevel), Hi - FVector(0.f, Bevel, Bevel), Col);
+		K.Box(M, Lo + FVector(Bevel, 0.f, Bevel), Hi - FVector(Bevel, 0.f, Bevel), Col);
+	}
+
+	/** Flat polygon plate (rounded rectangle when Corner > 0) of thickness T, lying on Z = Z0. */
+	inline void RoundSlab(B& M, const FVector2D& Half, float Corner, float Z0, float T, int32 CornerSteps, const FLinearColor& Col, const FVector& Off = FVector::ZeroVector, const FQuat& Rot = FQuat::Identity)
+	{
+		TArray<FVector2D> Outline, Normals;
+		const FVector2D Ctrs[4] = { FVector2D(Half.X - Corner, Half.Y - Corner), FVector2D(-Half.X + Corner, Half.Y - Corner), FVector2D(-Half.X + Corner, -Half.Y + Corner), FVector2D(Half.X - Corner, -Half.Y + Corner) };
+		for (int32 c = 0; c < 4; ++c)
+		{
+			for (int32 k = 0; k <= CornerSteps; ++k)
+			{
+				const float a = FMath::DegreesToRadians(c * 90.f + 90.f * k / FMath::Max(CornerSteps, 1));
+				Outline.Add(Ctrs[c] + FVector2D(FMath::Cos(a), FMath::Sin(a)) * Corner);
+				Normals.Add(FVector2D(FMath::Cos(a), FMath::Sin(a)));
+			}
+		}
+		const int32 N = Outline.Num();
+		auto W = [&](const FVector2D& P, float Z) { return Off + Rot.RotateVector(FVector(P.X, P.Y, Z)); };
+		const FVector Up = Rot.RotateVector(FVector::UpVector);
+		const FVector Mid0 = W(FVector2D::ZeroVector, Z0), Mid1 = W(FVector2D::ZeroVector, Z0 + T);
+		for (int32 i = 0; i < N; ++i)
+		{
+			const FVector2D A = Outline[i], Bv = Outline[(i + 1) % N];
+			M.AddTriN(Mid1, W(A, Z0 + T), W(Bv, Z0 + T), Up, Up, Up, Col);
+			M.AddTriN(Mid0, W(Bv, Z0), W(A, Z0), -Up, -Up, -Up, Col);
+			const FVector UseA = Rot.RotateVector(FVector(Normals[i].X, Normals[i].Y, 0.f));
+			const FVector UseB = Rot.RotateVector(FVector(Normals[(i + 1) % N].X, Normals[(i + 1) % N].Y, 0.f));
+			M.AddTriN(W(A, Z0), W(Bv, Z0), W(Bv, Z0 + T), UseA, UseB, UseB, Col);
+			M.AddTriN(W(A, Z0), W(Bv, Z0 + T), W(A, Z0 + T), UseA, UseB, UseA, Col);
+		}
+	}
+}
