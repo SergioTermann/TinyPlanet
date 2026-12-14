@@ -458,9 +458,17 @@ private:
 
 	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> BodyParts;
 	UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> Flames;
+	// Glide wings (PlanetGlideWings.cpp): shoulder joints on the jetpack, wrist joints, and the feathered
+	// meshes in the order left arm, left hand, right arm, right hand
 	UPROPERTY(Transient) TObjectPtr<USceneComponent> WingL;
 	UPROPERTY(Transient) TObjectPtr<USceneComponent> WingR;
-	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> WingFeathers;
+	UPROPERTY(Transient) TObjectPtr<USceneComponent> WingHandL;
+	UPROPERTY(Transient) TObjectPtr<USceneComponent> WingHandR;
+	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> WingMeshes;
+	void BuildGlideWings(class UMaterialInterface* Lit);
+	void UpdateGlideWings(float DeltaSeconds, bool bGliding);
+	float LastWingYaw = 0.f;
+	float WingBank = 0.f;
 
 	float WalkPhase = 0.f;
 	float Swing = 0.f;

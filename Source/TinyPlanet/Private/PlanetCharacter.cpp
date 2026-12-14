@@ -129,21 +129,16 @@ APlanetCharacter::APlanetCharacter(const FObjectInitializer& ObjectInitializer)
 	Flames.Add(AddPart(TEXT("FlameL"), BodyPivot, Con, FVector(NozzleX, NozzleY, NozzleZ - 18.f), FVector(0.06f, 0.06f, 0.35f), FRotator(180, 0, 0)));
 	Flames.Add(AddPart(TEXT("FlameR"), BodyPivot, Con, FVector(NozzleX, -NozzleY, NozzleZ - 18.f), FVector(0.06f, 0.06f, 0.35f), FRotator(180, 0, 0)));
 
-	UStaticMesh* WingMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere"));
-	WingL = CreateDefaultSubobject<USceneComponent>(TEXT("GlideWingL"));
-	WingL->SetupAttachment(BodyPivot);
-	WingL->SetRelativeLocation(FVector(-18.f, 18.f, HumanBody::ShoulderZ + 8.f));
-	WingR = CreateDefaultSubobject<USceneComponent>(TEXT("GlideWingR"));
-	WingR->SetupAttachment(BodyPivot);
-	WingR->SetRelativeLocation(FVector(-18.f, -18.f, HumanBody::ShoulderZ + 8.f));
-	for (int32 Side : { -1, 1 }) for (int32 Feather = 0; Feather < 6; ++Feather)
-	{
-		const float T = Feather / 5.f;
-		const FVector Loc(-12.f - T * 34.f, Side * (22.f + T * 100.f), -T * 6.f);
-		const FVector Scale(0.07f, 0.2f - T * 0.05f, 0.32f - T * 0.08f);
-		UStaticMeshComponent* Part = AddPart(*FString::Printf(TEXT("GlideFeather_%d_%d"), Side, Feather), Side > 0 ? WingL : WingR, WingMesh, Loc, Scale, FRotator(0.f, Side * (8.f + T * 16.f), Side * -8.f));
-		WingFeathers.Add(Part);
-	}
+	// Glide wings: the shoulder joints sit on the top corners of the jetpack, the wrists at the end of the arm
+	// meshes; the meshes themselves are built in BeginPlay (PlanetGlideWings.cpp)
+	WingL = MakeJoint(TEXT("GlideWingL"), BodyPivot, FVector(-21.f, 11.f, HumanBody::ShoulderZ - 5.f));
+	WingR = MakeJoint(TEXT("GlideWingR"), BodyPivot, FVector(-21.f, -11.f, HumanBody::ShoulderZ - 5.f));
+	WingHandL = MakeJoint(TEXT("GlideWingHandL"), WingL, FVector(2.f, 55.f, 0.f));
+	WingHandR = MakeJoint(TEXT("GlideWingHandR"), WingR, FVector(2.f, -55.f, 0.f));
+	WingMeshes.Add(AddPart(TEXT("GlideWingArmL"), WingL, nullptr, FVector::ZeroVector, FVector::OneVector, FRotator::ZeroRotator));
+	WingMeshes.Add(AddPart(TEXT("GlideWingHandMeshL"), WingHandL, nullptr, FVector::ZeroVector, FVector::OneVector, FRotator::ZeroRotator));
+	WingMeshes.Add(AddPart(TEXT("GlideWingArmR"), WingR, nullptr, FVector::ZeroVector, FVector::OneVector, FRotator::ZeroRotator));
+	WingMeshes.Add(AddPart(TEXT("GlideWingHandMeshR"), WingHandR, nullptr, FVector::ZeroVector, FVector::OneVector, FRotator::ZeroRotator));
 }
 
 UStaticMeshComponent* APlanetCharacter::AddPart(const TCHAR* Name, USceneComponent* Parent, UStaticMesh* PartMesh, const FVector& Loc, const FVector& Scale, const FRotator& Rot)
@@ -187,6 +182,7 @@ void APlanetCharacter::BuildBody()
 	if (!Lit) Lit = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
 	UMaterialInterface* Glow = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_Glow.M_Glow"), nullptr, LOAD_NoWarn | LOAD_Quiet);
 	if (!Glow) Glow = Lit;
+	BuildGlideWings(Lit);
 	auto LoadOr = [Lit](const TCHAR* Path)
 	{
 		UMaterialInterface* M = LoadObject<UMaterialInterface>(nullptr, Path, nullptr, LOAD_NoWarn | LOAD_Quiet);
@@ -823,10 +819,7 @@ void APlanetCharacter::Tick(float DeltaSeconds)
 		const float VerticalSpeed = FVector::DotProduct(GlideVelocity, GlideUp);
 		M->Velocity = GlideHorizontal + GlideUp * FMath::Max(VerticalSpeed, -260.f);
 	}
-	const float WingAmount = FMath::SmoothStep(0.05f, 0.95f, GlideBlend);
-	const float WingFlutter = bGliding ? FMath::Sin(GetGameTimeSinceCreation() * 4.f) * 3.f : 0.f;
-	WingL->SetRelativeRotation(FMath::RInterpTo(WingL->GetRelativeRotation(), FRotator(0.f, 0.f, 70.f * WingAmount + WingFlutter), DeltaSeconds, 5.f));
-	WingR->SetRelativeRotation(FMath::RInterpTo(WingR->GetRelativeRotation(), FRotator(0.f, 0.f, -70.f * WingAmount - WingFlutter), DeltaSeconds, 5.f));
+	UpdateGlideWings(DeltaSeconds, bGliding);
 	const bool bAir = bFlying || M->IsFalling();
 
 	// Leg / arm swing
