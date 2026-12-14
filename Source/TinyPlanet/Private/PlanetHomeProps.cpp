@@ -55,7 +55,7 @@ FVector APlanetWorld::GetPropUp(const FVector& WorldPos) const
 	{
 		const FTransform HX = GetHouseXf();
 		const FVector L = HX.InverseTransformPosition(WorldPos);
-		if (L.X > -GX - 30.f && L.X < DX1 + 30.f && L.Y > -GY - 30.f && L.Y < FMath::Max(GY, DY1) + 30.f && L.Z > PoolFloor - 50.f && L.Z < RoofZ + 150.f)
+		if (L.X > -GX - 30.f && L.X < DX1 + 30.f && L.Y > -GY - 30.f && L.Y < FMath::Max(GY, DY1) + 30.f && L.Z > -190.f && L.Z < RoofZ + 150.f)
 		{
 			return HX.GetUnitAxis(EAxis::Z);
 		}
@@ -75,14 +75,6 @@ FVector APlanetWorld::GetPropUp(const FVector& WorldPos) const
 float APlanetWorld::GetWaterDepthAt(const FVector& WorldPos) const
 {
 	float Depth = Radius - (WorldPos - GetActorLocation()).Size();
-	if (bHasHome && HomeMesh)
-	{
-		const FVector L = GetHouseXf().InverseTransformPosition(WorldPos);
-		if (L.X > PX0 && L.X < PX1 && L.Y > PY0 && L.Y < PY1 && L.Z > PoolFloor - 30.f && L.Z < WaterZ + 80.f)
-		{
-			Depth = FMath::Max(Depth, WaterZ - L.Z);
-		}
-	}
 	return Depth;
 }
 
@@ -245,7 +237,11 @@ void APlanetWorld::SpawnHomeInteractables()
 		}
 		for (const float x : { 570.f, 690.f, 810.f })
 		{
-			Seat(FVector(x, 815.f, FT + 52.f), -90.f, EPlanetSeatPose::Recline, FVector(x, 655.f, FT), TEXT("泳池躺椅"), LoungerFocus, LoungerHalf);
+			Seat(FVector(x, 815.f, FT + 52.f), -90.f, EPlanetSeatPose::Recline, FVector(x, 655.f, FT), TEXT("沙滩躺椅"), LoungerFocus, LoungerHalf);
+		}
+		for (const float x : { 595.f, 735.f })
+		{
+			Seat(FVector(x, 505.f, FT + 52.f), -90.f, EPlanetSeatPose::Recline, FVector(x, 350.f, FT), TEXT("沙滩躺椅"), LoungerFocus, LoungerHalf);
 		}
 
 		// ==================================================================================
@@ -385,7 +381,6 @@ void APlanetWorld::SpawnHomeInteractables()
 		{ TEXT("遥控器"), TEXT("ABS 塑料、电池"), TEXT("电视遥控器。按 E 换台。"), 0.f, FLinearColor::White },
 		{ TEXT("靠垫"),   TEXT("棉麻、羽绒填充"), TEXT("沙发靠垫，软软的。"), 0.f, FLinearColor::White },
 		{ TEXT("沙滩球"), TEXT("PVC 充气"), TEXT("充满气的沙滩球，很轻，能浮在水上。"), 0.f, FLinearColor::White },
-		{ TEXT("小黄鸭"), TEXT("橡胶"), TEXT("泳池里的橡皮鸭，空心，会漂。"), 0.f, FLinearColor::White },
 		{ TEXT("足球"),   TEXT("PU 皮革"), TEXT("5 号标准足球。"), 0.f, FLinearColor::White },
 		{ TEXT("篮球"),   TEXT("合成皮革"), TEXT("7 号标准篮球，弹性很好。"), 0.f, FLinearColor::White },
 		{ TEXT("洒水壶"), TEXT("塑料、水"), TEXT("6 L 洒水壶，装了半壶水。"), 0.f, FLinearColor::White },
@@ -510,8 +505,6 @@ void APlanetWorld::SpawnHomeInteractables()
 		Prop(ChairMesh, TEXT("餐椅"), HX(FVector(-310.f, y, FT + 0.5f), 0.f), ChairSpec);
 		Prop(ChairMesh, TEXT("餐椅"), HX(FVector(-130.f, y, FT + 0.5f), 180.f), ChairSpec);
 	}
-	Prop(ChairMesh, TEXT("露台椅"), HX(FVector(100.f, 520.f, F2 + 3.5f), 0.f), ChairSpec);
-	Prop(ChairMesh, TEXT("露台椅"), HX(FVector(240.f, 520.f, F2 + 3.5f), 180.f), ChairSpec);
 
 	UStaticMesh* StoolMesh = MakeMesh([&](FKit& K, B& M)
 	{
@@ -954,7 +947,7 @@ void APlanetWorld::SpawnHomeInteractables()
 		TEXT("水果在岛台的碗里，吃掉之后过一会儿就会再有。") });
 	AddBook(B::VC(220, 180, 70), TEXT("小诗集"), HX(FVector(-83.f, UY1 - WT - 34.f, F2 + 50.5f), -20.f), {
 		TEXT("小小的星球，大大的天空。"),
-		TEXT("日落以后，泳池里的灯会亮起来，像一块蓝色的宝石。"),
+		TEXT("日落以后，海面会映出天空的颜色，码头灯光在水面上闪烁。"),
 		TEXT("沿着码头走到尽头，小船在等你。") });
 	AddBook(B::VC(120, 70, 140), TEXT("写字入门"), HX(FVector(270.f, -282.f, F2 + 100.5f), 95.f), {
 		TEXT("书房的白板、书桌上的笔记本、厨房的小黑板都可以写字。"),
@@ -1001,7 +994,7 @@ void APlanetWorld::SpawnHomeInteractables()
 		Prop(Cushion, TEXT("靠垫"), Xf * House, [](APlanetProp::FSpec& S) { S.Half = FVector(8.f, 21.f, 17.f); S.Mass = 0.45f; S.Bounce = 0.05f; S.Friction = 0.95f; S.Buoyancy = 3.f; });
 	}
 
-	// ---- Outside: pool, lawn, entrance
+	// ---- Outside: beach terrace, lawn, entrance
 	UStaticMesh* BeachBall = MakeMesh([&](FKit& K, B& M)
 	{
 		const FLinearColor Cols[6] = { B::VC(230, 50, 50), White, B::VC(40, 120, 220), White, B::VC(250, 200, 40), White };
@@ -1018,25 +1011,6 @@ void APlanetWorld::SpawnHomeInteractables()
 	{
 		S.bSphere = true; S.Radius = 22.f; S.Mass = 0.13f; S.Bounce = 0.75f; S.Friction = 0.5f; S.Buoyancy = 8.f;
 	});
-	UStaticMesh* Duck = MakeMesh([&](FKit& K, B& M)
-	{
-		const FLinearColor Yellow = B::VC(252, 212, 40), Beak = B::VC(244, 120, 30);
-		Sphere(M, FVector(-1.f, 0.f, -1.2f), FVector(8.f, 6.f, 4.8f), 10, 18, Yellow);
-		Sphere(M, FVector(-7.5f, 0.f, 1.2f), FVector(2.2f, 1.6f, 2.4f), 6, 10, Yellow);          // tail
-		for (const float s : { -1.f, 1.f }) Sphere(M, FVector(-1.5f, s * 5.6f, -0.3f), FVector(4.2f, 0.9f, 2.3f), 6, 10, Shade(Yellow, 0.92f));   // wings
-		Sphere(M, FVector(4.2f, 0.f, 5.2f), FVector(4.1f, 3.9f, 4.f), 10, 18, Yellow);
-		Sphere(M, FVector(8.f, 0.f, 4.3f), FVector(2.6f, 1.9f, 0.75f), 6, 12, Beak);
-		for (const float s : { -1.f, 1.f })
-		{
-			Sphere(M, FVector(6.7f, s * 2.4f, 6.6f), FVector(0.65f), 5, 8, B::VC(20, 20, 24));
-			Sphere(M, FVector(7.15f, s * 2.45f, 6.85f), FVector(0.2f), 3, 6, White);
-		}
-	});
-	Prop(Duck, TEXT("小黄鸭"), HX(FVector(720.f, 420.f, WaterZ + 4.f), 40.f), [](APlanetProp::FSpec& S)
-	{
-		S.Half = FVector(8.f, 6.f, 5.f); S.Mass = 0.06f; S.Buoyancy = 3.f; S.Bounce = 0.4f;
-	});
-
 	auto OnGround = [&](const FVector& HouseLocal, float Lift)
 	{
 		const FVector W = House.TransformPosition(HouseLocal);

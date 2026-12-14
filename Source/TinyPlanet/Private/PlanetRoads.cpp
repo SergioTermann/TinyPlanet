@@ -41,6 +41,7 @@ namespace PlanetRoadDetail
 	constexpr float PlazaR = 430.f;        // paved circle around a tower
 	constexpr float CellSize = 700.f;      // FindRoad's grid
 	constexpr float WaterCost = 1.4f;      // a metre of bridge is worth this many metres of road: cross a bay rather than drive all the way round it
+	constexpr float HomeBridgeAvoidRadius = 4200.f;
 	constexpr float BranchSink = 0.6f;     // a branch lies a hair lower, so it tucks under the road it joins
 
 	float ArcCm(const FVector& A, const FVector& B, float R)
@@ -111,14 +112,14 @@ bool APlanetWorld::RoadAtDir(const FVector& D, float MarginCm, float* OutTop, bo
 {
 	using namespace PlanetRoadDetail;
 	const FVector P = D * Radius;
-	const float Reach = RoadHalf + KerbW + MarginCm;
+	const float RoadReach = RoadHalf + KerbW + MarginCm;
 	if (Roads.Num() > 0)
 	{
 		const FIntVector K = CellOf(P, CellSize);
-		const int32 R = FMath::Max(1, FMath::CeilToInt((Reach + RoadStep) / CellSize));
+		const int32 R = FMath::Max(1, FMath::CeilToInt((RoadReach + RoadStep) / CellSize));
 		if (R > 1 || RoadNear.Contains(K))
 		{
-			float Best = Reach, Top = 0.f;
+			float Best = RoadReach, Top = 0.f;
 			bool bFound = false, bDeck = false;
 			for (int32 dz = -R; dz <= R; ++dz) for (int32 dy = -R; dy <= R; ++dy) for (int32 dx = -R; dx <= R; ++dx)
 			{
@@ -236,7 +237,7 @@ void APlanetWorld::BuildRoads(const TArray<FRoadStop>& Stops)
 		float X = 0.f, Y = 0.f, C = 1.f;
 		if (HomeLocal(D, X, Y))
 		{
-			// the villa's grounds (house, pool, garage, garden), except the two lanes out of the driveway
+			// the villa's grounds (house, terrace, garage, garden), except the two lanes out of the driveway
 			using namespace PlanetHomeDetail;
 			const bool bGrounds = X > -GX - 350.f && X < DX1 + 350.f && Y > SideY - 350.f && Y < DY1 + 350.f;
 			const bool bFront = X > GarX + 600.f && FMath::Abs(Y - GarY) < 330.f;
@@ -252,7 +253,9 @@ void APlanetWorld::BuildRoads(const TArray<FRoadStop>& Stops)
 		const float E = 260.f / Radius;
 		float H = HeightAt(D);
 		for (const FVector& O : { T1, -T1, T2, -T2 }) H = FMath::Min(H, HeightAt((D + O * E).GetSafeNormal()));
-		C *= H < WaterLine + 10.f ? WaterCost : H < PlateauH - 25.f ? 2.f : 1.f;
+			const bool bWater = H < WaterLine + 10.f;
+			if (bWater && HomeLocal(D, X, Y) && FMath::Sqrt(X * X + Y * Y) < HomeBridgeAvoidRadius) return -1.f;
+			C *= bWater ? WaterCost : H < PlateauH - 25.f ? 2.f : 1.f;
 		for (const FVector& K : Keep) if (FVector::DotProduct(D, K) > KeepCos) { C *= 30.f; break; }
 		for (const FRoadStop& S : Stops) if (FVector::DotProduct(D, S.Dir) > TowerCos) { C *= 8.f; break; }
 		bool bDeck = false;
@@ -322,10 +325,10 @@ void APlanetWorld::BuildRoads(const TArray<FRoadStop>& Stops)
 	auto NearestNode = [&](const FVector& D) -> int32
 	{
 		int32 Best = INDEX_NONE;
-		for (const float Reach : { Spacing * 1.5f, Spacing * 5.f })
+		for (const float SearchRadius : { Spacing * 1.5f, Spacing * 5.f })
 		{
 			float BestD = BIG_NUMBER;
-			ForNear(D, Reach, [&](int32 j, float Dist) { if (NC[j] > 0.f && Dist < BestD) { BestD = Dist; Best = j; } });
+			ForNear(D, SearchRadius, [&](int32 j, float Dist) { if (NC[j] > 0.f && Dist < BestD) { BestD = Dist; Best = j; } });
 			if (Best != INDEX_NONE) break;
 		}
 		return Best;

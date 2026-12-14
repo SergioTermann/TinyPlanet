@@ -73,14 +73,14 @@ void UPlanetMovementComponent::ApplyImpactPhysicsForces(const FHitResult& Impact
 		}
 	}
 
-	const float Mass = FMath::Max(C->GetMass(), 0.05f);
+	const float BodyMass = FMath::Max(C->GetMass(), 0.05f);
 	const float Want = FMath::Min(Into, MaxPushSpeed) * 1.05f;   // just ahead of you, so contact stays light
 	const float Have = FVector::DotProduct(C->GetPhysicsLinearVelocity(Impact.BoneName), Dir);
-	const float Dv = FMath::Clamp(Want - Have, 0.f, PushForce / Mass * PushDt);
+	const float Dv = FMath::Clamp(Want - Have, 0.f, PushForce / BodyMass * PushDt);
 	if (Dv <= 0.f) return;
 
 	// Through the centre of mass, so a shove slides things rather than flipping them from where the capsule touched
-	C->AddImpulse(Dir * (Dv * Mass), Impact.BoneName);
+	C->AddImpulse(Dir * (Dv * BodyMass), Impact.BoneName);
 }
 
 bool UPlanetMovementComponent::IsWalkable(const FHitResult& Hit) const

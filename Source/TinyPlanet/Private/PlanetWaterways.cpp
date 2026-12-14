@@ -175,7 +175,8 @@ void APlanetWorld::PlanWaterways()
 		for (int32 i = 0; i < N; ++i) if (Of[i] != INDEX_NONE) Sum[Of[i]] += ND[i];
 		OutPond.SetNumZeroed(Sizes.Num());
 		for (int32 b = 0; b < Sizes.Num(); ++b)
-			OutPond[b] = Sizes[b] < MinBodyNodes || (Sizes[b] < 60 && Arc(Sum[b].GetSafeNormal(), HomeD, Radius) < 7200.f);
+			// Keep tiny puddles, while connecting every real lake and sea, including small ones near the villa.
+			OutPond[b] = Sizes[b] < MinBodyNodes;
 	};
 	TArray<uint8> Pond;
 	IsPond(Body, Size, Pond);

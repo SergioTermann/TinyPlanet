@@ -28,6 +28,8 @@
 #include "InputActionValue.h"
 #include "InputKeyEventArgs.h"
 #include "Misc/Paths.h"
+#include "Misc/FileHelper.h"
+#include "Serialization/JsonSerializer.h"
 #include "UnrealClient.h"
 
 /** Things an API call asked to keep going for a while (see APlanetCharacter::ApiTick). */
@@ -175,6 +177,7 @@ void UPlanetApi::RefreshIds()
 		const FString Id = FString::Printf(TEXT("%s%d"), *Prefix, ++IdCounters.FindOrAdd(Prefix));
 		Ids.Add(I, Id);
 		ById.Add(Id, I);
+		if (!I->PersistentId.IsEmpty()) ById.Add(I->PersistentId, I);
 	}
 }
 
@@ -224,10 +227,98 @@ FVector FPlanetApi::DirFromLatLon(const APlanetWorld* P, double LatDeg, double L
 	return P->GetActorTransform().TransformVectorNoScale(L).GetSafeNormal();
 }
 
+namespace PlanetApiDetail
+{
+	static TArray<FString> Methods(APlanetInteractable* I, APlanetCharacter* Me)
+	{
+		TArray<FString> Names = { TEXT("object"), TEXT("memory_set"), TEXT("memory_get"), TEXT("memory_list"), TEXT("memory_delete") };
+		const auto* Prop = Cast<APlanetProp>(I);
+		const auto* Device = Cast<APlanetAppliance>(I);
+		const bool bMover = I->IsA<APlanetMover>();
+		if (Prop)
+		{
+			Names.Append({ TEXT("pickup"), TEXT("place"), TEXT("stash"), TEXT("respawn"), TEXT("upright"), TEXT("inspect") });
+			if (Prop->GetSpec().UseKind != EPlanetPropUse::None) Names.Add(TEXT("use"));
+			if (Prop->GetSpec().UseKind == EPlanetPropUse::Sit) Names.Add(TEXT("sit"));
+		}
+		else if (!bMover || !I->GetUsePrompt(Me).IsEmpty()) Names.Add(TEXT("use"));
+		if (bMover || (Prop && Prop->HasOpenParts())) Names.Append({ TEXT("open"), TEXT("close") });
+		if (Device || I->IsA<APlanetSwitch>()) Names.Append({ TEXT("turn_on"), TEXT("turn_off") });
+		if (Device || I->IsA<APlanetSwitch>() || bMover || (Prop && Prop->HasOpenParts())) Names.Add(TEXT("toggle"));
+		if (Device && Device->GetKind() == EPlanetApplianceKind::TV) Names.Add(TEXT("tv_channel"));
+		if (I->IsA<APlanetSeat>()) Names.Add(TEXT("sit"));
+		if (I->IsA<APlanetBoard>()) Names.Append({ TEXT("write"), TEXT("board_draw"), TEXT("board_text"), TEXT("board_clear") });
+		return Names;
+	}
+
+	enum class EMemoryOp { Get, List, Set, Delete };
+
+	static bool Memory(FPlanetApi::FCtx& C, APlanetInteractable* I, EMemoryOp Op)
+	{
+		if (I->PersistentId.IsEmpty()) return C.Fail(TEXT("物件尚未初始化"));
+		for (TActorIterator<APlanetInteractable> It(C.World); It; ++It)
+			if (*It != I && It->PersistentId == I->PersistentId) return C.Fail(TEXT("物件的长期编号重复，无法访问记忆"));
+		const FString Key = C.Str(TEXT("key"));
+		if (Op != EMemoryOp::List && (Key.TrimStartAndEnd().IsEmpty() || Key.Len() > 128))
+			return C.Fail(TEXT("需要非空 key，最多 128 字符"));
+		const FString Dir = FPaths::ProjectSavedDir() / TEXT("ObjectMemory");
+		const FString Path = Dir / (I->PersistentId + TEXT(".json"));
+		IFileManager& Files = IFileManager::Get();
+		TSharedPtr<FJsonObject> Data = NewJson();
+		FString Json;
+		if (Files.FileExists(*Path))
+		{
+			if (!FFileHelper::LoadFileToString(Json, *Path) ||
+				!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Json), Data) || !Data)
+				return C.Fail(TEXT("无法读取物件记忆，已保留原文件"));
+		}
+		C.Out->SetStringField(TEXT("persistent_id"), I->PersistentId);
+		if (Op == EMemoryOp::List)
+		{
+			C.Out->SetObjectField(TEXT("memory"), Data);
+			return true;
+		}
+		C.Out->SetStringField(TEXT("key"), Key);
+		if (Op == EMemoryOp::Get)
+		{
+			C.Out->SetBoolField(TEXT("found"), Data->HasField(Key));
+			if (Data->HasField(Key)) C.Out->SetField(TEXT("value"), Data->TryGetField(Key));
+			return true;
+		}
+		if (Op == EMemoryOp::Delete)
+		{
+			C.Out->SetBoolField(TEXT("deleted"), Data->HasField(Key));
+			if (!Data->HasField(Key)) return true;
+			Data->RemoveField(Key);
+		}
+		else
+		{
+			if (!C.Has(TEXT("value"))) return C.Fail(TEXT("需要 value"));
+			Data->SetField(Key, C.Args->TryGetField(TEXT("value")));
+		}
+		Json.Reset();
+		if (!FJsonSerializer::Serialize(Data.ToSharedRef(), TJsonWriterFactory<>::Create(&Json)) || Json.Len() > 65536)
+			return C.Fail(TEXT("单件物品记忆序列化失败或超过 65536 字符"));
+		if (!Files.MakeDirectory(*Dir, true)) return C.Fail(TEXT("无法创建物件记忆目录"));
+		const FString Temp = FPaths::CreateTempFilename(*Dir, TEXT("memory"));
+		if (!FFileHelper::SaveStringToFile(Json, *Temp, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM) ||
+			!Files.Move(*Path, *Temp, true))
+		{
+			Files.Delete(*Temp);
+			return C.Fail(TEXT("物件记忆保存失败"));
+		}
+		return true;
+	}
+}
+
 TSharedRef<FJsonObject> FPlanetApi::ThingJson(FCtx& C, APlanetInteractable* I, bool bDetail)
 {
 	FJson J = NewJson();
 	J->SetStringField(TEXT("id"), C.Api->IdOf(I));
+	J->SetStringField(TEXT("persistent_id"), I->PersistentId);
+	TArray<TSharedPtr<FJsonValue>> Actions;
+	for (const FString& Method : Methods(I, C.Me)) Actions.Add(MakeShared<FJsonValueString>(Method));
+	J->SetArrayField(TEXT("methods"), Actions);
 	J->SetStringField(TEXT("kind"), KindOf(I));
 	J->SetStringField(TEXT("name"), I->DisplayName);
 	const FVector Loc = ThingLocation(I);
@@ -866,6 +957,40 @@ const TArray<FPlanetApi::FCommand>& FPlanetApi::Commands()
 		if (!I) return false;
 		C.Out->SetObjectField(TEXT("object"), ThingJson(C, I, true));
 		return true;
+	});
+
+	Add(TEXT("memory_set"), G, TEXT("target key value"), TEXT("target key value"), TEXT("保存或覆盖一条物件记忆，value 支持 JSON，重启后保留"), [IsAny](FCtx& C)
+	{
+		auto* I = ResolveThing(C, C.Str(TEXT("target")), IsAny, TEXT("物件"));
+		return I && Memory(C, I, EMemoryOp::Set);
+	});
+	Add(TEXT("memory_get"), G, TEXT("target key"), TEXT("target key"), TEXT("读取物件记忆，返回 found 和命中时的 value"), [IsAny](FCtx& C)
+	{
+		auto* I = ResolveThing(C, C.Str(TEXT("target")), IsAny, TEXT("物件"));
+		return I && Memory(C, I, EMemoryOp::Get);
+	});
+	Add(TEXT("memory_list"), G, TEXT("target"), TEXT("target"), TEXT("返回此物件的全部记忆 memory"), [IsAny](FCtx& C)
+	{
+		auto* I = ResolveThing(C, C.Str(TEXT("target")), IsAny, TEXT("物件"));
+		return I && Memory(C, I, EMemoryOp::List);
+	});
+	Add(TEXT("memory_delete"), G, TEXT("target key"), TEXT("target key"), TEXT("删除一条记忆，返回 deleted"), [IsAny](FCtx& C)
+	{
+		auto* I = ResolveThing(C, C.Str(TEXT("target")), IsAny, TEXT("物件"));
+		return I && Memory(C, I, EMemoryOp::Delete);
+	});
+	Add(TEXT("invoke"), G, TEXT("target method"), TEXT("target method"), TEXT("调用物件 methods 中的动作，额外参数沿用原指令，如 method=tv_channel channel=2"), [IsAny](FCtx& C)
+	{
+		auto* I = ResolveThing(C, C.Str(TEXT("target")), IsAny, TEXT("物件"));
+		if (!I) return false;
+		const FString Method = C.Str(TEXT("method")).ToLower();
+		if (!Methods(I, C.Me).Contains(Method)) return C.Fail(TEXT("此物件不支持该方法，请查看 object 的 methods"));
+		const FCommand* Action = Find(Method);
+		if (!Action) return C.Fail(TEXT("方法未注册"));
+		C.Args = MakeShared<FJsonObject>(*C.Args);
+		C.Args->SetStringField(TEXT("target"), C.Api->IdOf(I));
+		C.Out->SetStringField(TEXT("method"), Method);
+		return Action->Fn(C);
 	});
 
 	Add(TEXT("skills"), G, TEXT(""), TEXT(""), TEXT("技能栏两页（动作 / 生活）上的每一项：现在能不能用，不能用的原因"), [](FCtx& C)

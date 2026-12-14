@@ -40,6 +40,9 @@ public:
 	virtual void SetOccupied(bool bOn) { bOccupied = bOn; }
 	bool IsOccupied() const { return bOccupied; }
 
+	// Capture identity at construction, before physics or player interaction can move this actor.
+	void InitIdentity(const FString& Name, const FTransform& Spawn);
+	FString PersistentId;
 	FString DisplayName;
 	UPROPERTY(Transient) TObjectPtr<APlanetWorld> Planet;
 

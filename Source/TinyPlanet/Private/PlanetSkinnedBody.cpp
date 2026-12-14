@@ -44,9 +44,9 @@ namespace
 	}
 }
 
-void APlanetCharacter::BuildSkinnedBody(USkeletalMesh* Mesh)
+void APlanetCharacter::BuildSkinnedBody(USkeletalMesh* BodyAsset)
 {
-	if (!Mesh || !VisualRoot) return;
+	if (!BodyAsset || !VisualRoot) return;
 	SkinMesh = NewObject<UPoseableMeshComponent>(this, MakeUniqueObjectName(this, UPoseableMeshComponent::StaticClass(), TEXT("SkinMesh")));
 	SkinMesh->SetupAttachment(VisualRoot);
 	// The imported mesh faces +Y; the character faces +X
@@ -56,7 +56,7 @@ void APlanetCharacter::BuildSkinnedBody(USkeletalMesh* Mesh)
 	SkinMesh->CanCharacterStepUpOn = ECB_No;
 	SkinMesh->LightingChannels.bChannel1 = true;   // also lit by the villa's interior fill lights
 	SkinMesh->SetBoundsScale(3.f);                 // the pose leaves the bind-pose bounds (lying down, swimming flat)
-	SkinMesh->SetSkinnedAssetAndUpdate(Mesh);
+	SkinMesh->SetSkinnedAssetAndUpdate(BodyAsset);
 	SkinMesh->RegisterComponent();
 
 	// Per-instance materials, so the game can tint them (hair colour) and fill their shadows by day
@@ -80,7 +80,7 @@ void APlanetCharacter::BuildSkinnedBody(USkeletalMesh* Mesh)
 		SkinAmbient.Add(Base.Contains(TEXT("Eyes")) ? 0.12f : Base.Contains(TEXT("Teeth")) ? 0.15f : Base.Contains(TEXT("Skin")) ? 0.13f : 0.03f);
 	}
 
-	const FReferenceSkeleton& Ref = Mesh->GetRefSkeleton();
+	const FReferenceSkeleton& Ref = BodyAsset->GetRefSkeleton();
 	const int32 N = Ref.GetNum();
 	TSharedPtr<FPlanetSkinRig> R = MakeShared<FPlanetSkinRig>();
 	R->MeshRel = FTransform(SkinMesh->GetRelativeRotation());

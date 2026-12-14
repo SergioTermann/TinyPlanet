@@ -118,7 +118,8 @@ public:
 	/** Distance (cm, along the surface) from this direction to the nearest waterway's centre line; huge when none is near. */
 	float WaterwayDistance(const FVector& UnitDir) const;
 	/** Half the width of a waterway's navigable bed and of the whole cut, banks included (cm). */
-	static constexpr float WaterwayBedHalf = 320.f, WaterwayCutHalf = 900.f;
+	static constexpr float WaterwayBedHalf = 320.f;
+	static constexpr float WaterwayCutHalf = 900.f;
 
 	FVector GetPlanetCenter() const { return GetActorLocation(); }
 	float GetRadius() const { return Radius; }
@@ -130,7 +131,7 @@ public:
 	// ---------- Villa interaction (see PlanetHomeProps.cpp) ----------
 	/** Sky light factor for props at a position: ~0.2 inside the villa, 0.3 in the garage, 1 outside. */
 	float GetIndoorSkyOcclusion(const FVector& WorldPos) const;
-	/** How far below the sea or pool surface a point is (cm; negative = above the water). */
+	/** How far below the sea surface a point is (cm; negative = above the water). */
 	float GetWaterDepthAt(const FVector& WorldPos) const;
 
 	/** "Down" for loose props: the villa / garage floors are flat planes, so inside them gravity follows the building's up axis, elsewhere it is radial. */
@@ -251,7 +252,6 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> FoliageMID;
 	UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> HomeGlass;
 	UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> HomeGlow;
-	UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> HomeWater;
 	UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> GarageMesh;      // garage, driveway and car
 	UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> GarageGlass;
 	UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> GarageGlow;
@@ -405,8 +405,8 @@ private:
 	bool bToonStyle = true;
 	bool bStyleLoaded = false;
 	/** Grading of the cartoon look (the realistic one has its own fixed values). */
-	struct FToonGrade { float Saturation = 1.3f, Contrast = 1.0f, Exposure = 0.1f, Occlusion = 0.3f, Bloom = 0.85f, Vignette = 0.12f, Toe = 0.55f, Slope = 0.88f,
-		Ambient = 1.2f, Sun = 1.f, NightExposure = -0.8f, NightAmbient = 0.8f; } ToonGrade;
+	struct FToonGrade { float Saturation = 1.3f, Contrast = 1.0f, Exposure = 0.1f, Occlusion = 0.22f, Bloom = 0.85f, Vignette = 0.08f, Toe = 0.55f, Slope = 0.88f,
+		Ambient = 0.55f, Sun = 3.5f, NightExposure = -0.65f, NightAmbient = 0.22f; } ToonGrade;
 	float* FindToonGrade(FName Name);
 	/** Loads the saved look and the cartoon pass, then applies it. */
 	void SetupStyle();

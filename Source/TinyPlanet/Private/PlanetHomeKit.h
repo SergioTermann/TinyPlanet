@@ -27,10 +27,9 @@ namespace PlanetHomeDetail
 	constexpr int32 StSteps = 17;
 	constexpr float StRise = (F2 - FT) / StSteps, StRun = 28.f;
 	constexpr float StY1 = StY0 + StSteps * StRun;   // -84
-	// Pool deck (front-right) and pool, aligned to the 70 cm deck tile grid
+	// Beach terrace (front-right), aligned to the 70 cm deck tile grid
 	constexpr float DX0 = GX, DX1 = 1100.f, DY0 = 60.f, DY1 = 900.f;
 	constexpr float PX0 = 540.f, PX1 = 960.f, PY0 = 200.f, PY1 = 690.f;
-	constexpr float PoolFloor = -110.f, WaterZ = FT - 12.f;
 	// Entrance
 	constexpr float DoorY0 = -350.f, DoorY1 = -190.f, EntryY = -270.f;
 	constexpr float PathStartX = GX + 260.f;
@@ -85,7 +84,7 @@ namespace PlanetHomeDetail
 
 	struct FKit
 	{
-		B Body, Glass, Glow, Water;
+		B Body, Glass, Glow;
 		B Green;   // garden plants: section 0 bark (vertex colour), section 1 leaf cards
 		TArray<FTransform> Coll;
 		FRandomStream Rng{ 4242 };
@@ -102,7 +101,6 @@ namespace PlanetHomeDetail
 		FLinearColor Stone    = B::VC(130, 128, 124);
 		FLinearColor Tile     = B::VC(214, 208, 196);
 		FLinearColor TileAlt  = B::VC(200, 194, 182);
-		FLinearColor PoolBlue = B::VC(120, 196, 220);
 		FLinearColor White    = B::VC(244, 244, 240);
 		FLinearColor Fabric   = B::VC(128, 134, 142);
 		FLinearColor Leaf     = B::VC(70, 140, 58);
@@ -282,7 +280,7 @@ namespace PlanetHomeDetail
 			Box(Body, FVector(BX - 2.f, Y - 22.f, Z + 49.f), FVector(BX + 2.f, Y + 22.f, Z + 92.f), Walnut);
 		}
 
-		/** Pool/terrace lounger lying along Y, head end at +Y. */
+		/** Beach terrace lounger lying along Y, head end at +Y. */
 		void Lounger(float X, float Y0, float Z)
 		{
 			const float Y1 = Y0 + 190.f;

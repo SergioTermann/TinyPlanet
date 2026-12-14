@@ -147,10 +147,10 @@ void APlanetCharacter::BuildDaily()
 		Fn(K, K.Body);
 		return K.Body.Build(this, MakeUniqueObjectName(this, UStaticMesh::StaticClass(), *FString::Printf(TEXT("SM_Daily%d"), MeshN++)), VertexMat, false);
 	};
-	auto Comp = [&](UStaticMesh* Mesh, UMaterialInterface* Mat, USceneComponent* Parent)
+	auto Comp = [&](UStaticMesh* PartMesh, UMaterialInterface* Mat, USceneComponent* Parent)
 	{
 		UStaticMeshComponent* C = NewObject<UStaticMeshComponent>(this);
-		C->SetStaticMesh(Mesh);
+		C->SetStaticMesh(PartMesh);
 		C->SetMaterial(0, Mat);
 		C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		C->SetCanEverAffectNavigation(false);

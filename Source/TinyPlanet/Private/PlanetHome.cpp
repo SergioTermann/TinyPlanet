@@ -1,6 +1,6 @@
-// The player's home: a modern two-storey villa (~200 m2) with a rooftop terrace and a pool,
+// The player's home: a modern two-storey villa (~200 m2) with a rooftop terrace and a beach terrace,
 // built in code like the rest of the planet. One vertex-coloured mesh for the building, one for
-// glass, one for warm light sources, one for the pool water, plus hidden box instances for collision.
+// glass, one for warm light sources, plus hidden box instances for collision.
 //
 // Floor area: ground floor 15 x 8 m = 120 m2, upper floor 10 x 8 m = 80 m2,
 // plus a 5 x 8 m roof terrace above the living room.
@@ -40,8 +40,6 @@ void APlanetWorld::CreateHomeComponents()
 	HomeGlass->SetCastShadow(false);   // let interior light shine out of the windows
 	HomeGlow = NewSM(TEXT("HomeGlow"), HomeMesh);
 	HomeGlow->SetCastShadow(false);
-	HomeWater = NewSM(TEXT("HomeWater"), HomeMesh);
-	HomeWater->SetCastShadow(false);
 	GarageMesh = NewSM(TEXT("Garage"), HomeMesh);
 	GarageGlass = NewSM(TEXT("GarageGlass"), GarageMesh);
 	GarageGlass->SetCastShadow(false);
@@ -184,7 +182,7 @@ bool APlanetWorld::IsHomeGround(const FVector& D) const
 	float X, Y;
 	if (!HomeLocal(D, X, Y)) return false;
 	if (X > -GX - 40.f && X < PathStartX && Y > -GY - 40.f && Y < GY + 40.f) return true;   // villa + entrance
-	if (X > DX0 - 10.f && X < DX1 + 30.f && Y > DY0 - 20.f && Y < DY1 + 30.f) return true;  // pool deck
+	if (X > DX0 - 10.f && X < DX1 + 30.f && Y > DY0 - 20.f && Y < DY1 + 30.f) return true;  // beach terrace
 	if (X > GarX - GarDepth - 40.f && X < GarX + 720.f && Y > GarY - GarHalfW - 40.f && Y < GarY + GarHalfW + 40.f) return true; // garage + driveway
 	return IsOnHomePath(D, 0.6f);
 }
@@ -244,7 +242,7 @@ void APlanetWorld::BuildHome()
 		{ DoorY0, DoorY1, FT, FT + 250.f, true },                // entrance (doors stand open)
 		{ -690.f, -450.f, FT + 100.f, FT + 240.f },              // kitchen
 		{ -60.f, 250.f, FT, FT + 290.f },                        // living room glass wall...
-		{ 250.f, 400.f, FT, FT + 290.f, true },                  // ...with one slider open to the pool deck
+		{ 250.f, 400.f, FT, FT + 290.f, true },                  // ...with one slider open to the terrace
 		{ 400.f, 700.f, FT, FT + 290.f } };
 	const TArray<FOpening> GBack = { { -540.f, -110.f, FT + 150.f, FT + 300.f }, { 100.f, 400.f, FT + 90.f, FT + 260.f } };
 	const TArray<FOpening> GLeft = { { -200.f, 200.f, FT + 100.f, FT + 240.f } };
@@ -549,48 +547,50 @@ void APlanetWorld::BuildHome()
 		K.Box(Body, FVector(EX1 + 144.f, -150.f, 110.f), FVector(EX1 + 145.f, -142.f, 118.f), K.Steel);
 	}
 
-	// ---------------- Outside: pool deck ----------------
+	// ---------------- Outside: resort terrace ----------------
 	{
 		const float DZ = -140.f;
-		K.Box(Body, FVector(DX0, DY0, DZ), FVector(PX0, DY1, FT - 1.f), K.Stone, true);
-		K.Box(Body, FVector(PX1, DY0, DZ), FVector(DX1, DY1, FT - 1.f), K.Stone, true);
-		K.Box(Body, FVector(PX0, DY0, DZ), FVector(PX1, PY0, FT - 1.f), K.Stone, true);
-		K.Box(Body, FVector(PX0, PY1, DZ), FVector(PX1, DY1, FT - 1.f), K.Stone, true);
+		K.Box(Body, FVector(DX0, DY0, DZ), FVector(DX1, DY1, FT - 1.f), K.Stone, true);
 		int32 i = 0;
 		for (float x = DX0; x < DX1 - 1.f; x += 70.f)
 		{
 			for (float y = DY0; y < DY1 - 1.f; y += 70.f, ++i)
 			{
-				if (x >= PX0 && x < PX1 && y >= PY0 && y < PY1) continue;
-				K.Box(Body, FVector(x + 1.f, y + 1.f, FT - 1.f), FVector(x + 69.f, y + 69.f, FT), ((i + int32(x / 70.f)) % 2) ? K.Tile : K.TileAlt);
+				const bool bSandInset = x >= PX0 && x < PX1 && y >= PY0 && y < PY1;
+				const FLinearColor Tile = bSandInset
+					? ((i % 3) ? B::VC(232, 207, 158) : B::VC(240, 218, 174))
+					: (((i + int32(x / 70.f)) % 2) ? K.Tile : K.TileAlt);
+				K.Box(Body, FVector(x + 1.f, y + 1.f, FT - 1.f), FVector(x + 69.f, y + 69.f, FT), Tile);
 			}
 		}
-		// Coping, liner, floor, steps, underwater lights, water
+		// Pale stone edging around the sandy sunbathing court.
 		K.Box(Body, FVector(PX0 - 14.f, PY0 - 14.f, FT), FVector(PX1 + 14.f, PY0, FT + 3.f), K.White);
 		K.Box(Body, FVector(PX0 - 14.f, PY1, FT), FVector(PX1 + 14.f, PY1 + 14.f, FT + 3.f), K.White);
 		K.Box(Body, FVector(PX0 - 14.f, PY0, FT), FVector(PX0, PY1, FT + 3.f), K.White);
 		K.Box(Body, FVector(PX1, PY0, FT), FVector(PX1 + 14.f, PY1, FT + 3.f), K.White);
-		K.Box(Body, FVector(PX0, PY0, PoolFloor - 20.f), FVector(PX1, PY1, PoolFloor), K.PoolBlue, true);
-		K.Box(Body, FVector(PX0, PY0, PoolFloor), FVector(PX1, PY0 + 2.f, FT - 2.f), K.PoolBlue);
-		K.Box(Body, FVector(PX0, PY1 - 2.f, PoolFloor), FVector(PX1, PY1, FT - 2.f), K.PoolBlue);
-		K.Box(Body, FVector(PX0, PY0, PoolFloor), FVector(PX0 + 2.f, PY1, FT - 2.f), K.PoolBlue);
-		K.Box(Body, FVector(PX1 - 2.f, PY0, PoolFloor), FVector(PX1, PY1, FT - 2.f), K.PoolBlue);
-		for (int32 s = 0; s < 3; ++s)
-		{
-			const float x0 = PX1 - 40.f * (s + 1);
-			K.Box(Body, FVector(x0, PY0, PoolFloor), FVector(PX1, PY0 + 160.f, FT - 30.f - 40.f * s), K.White, true);
-		}
-		for (const float y : { PY0 + 2.f, PY1 - 3.f })
-		{
-			K.Box(K.Glow, FVector(PX0 + 60.f, y, -70.f), FVector(PX1 - 160.f, y + 1.f, -62.f), K.Plain);
-		}
-		K.Box(K.Water, FVector(PX0, PY0, WaterZ - 1.f), FVector(PX1, PY1, WaterZ), K.Plain);
-		// Loungers, umbrella, towel
+		// Loungers and towels on the sandy inset, with striped parasols and small side tables.
 		for (const float x : { 570.f, 690.f, 810.f }) K.Lounger(x, 700.f, FT);
-		K.Box(Body, FVector(684.f, 712.f, FT + 37.f), FVector(696.f, 780.f, FT + 39.f), B::VC(240, 120, 90));
-		K.Box(Body, FVector(927.f, 797.f, FT), FVector(933.f, 803.f, FT + 230.f), K.Steel);
-		K.Body.AddFrustum(FVector(930.f, 800.f, FT + 200.f), 140.f, 0.f, 42.f, 8, B::VC(244, 240, 228), K.Rng, 0.f, true);
-		K.Body.AddFrustum(FVector(930.f, 800.f, FT), 30.f, 26.f, 8.f, 8, K.Frame, K.Rng);
+		K.Lounger(595.f, 390.f, FT);
+		K.Lounger(735.f, 390.f, FT);
+		K.Box(Body, FVector(684.f, 712.f, FT + 37.f), FVector(696.f, 780.f, FT + 39.f), B::VC(238, 110, 78));
+		K.Box(Body, FVector(586.f, 405.f, FT + 37.f), FVector(598.f, 475.f, FT + 39.f), B::VC(62, 150, 174));
+		auto Parasol = [&](float X, float Y, float Radius, const FLinearColor& A, const FLinearColor& C)
+		{
+			K.Box(Body, FVector(X - 3.f, Y - 3.f, FT), FVector(X + 3.f, Y + 3.f, FT + 208.f), K.Steel);
+			const FVector Center(X, Y, FT + 202.f);
+			for (int32 Panel = 0; Panel < 10; ++Panel)
+			{
+				const float A0 = 2.f * PI * Panel / 10.f, A1 = 2.f * PI * (Panel + 1.f) / 10.f;
+				const FVector P0 = Center + FVector(FMath::Cos(A0) * Radius, FMath::Sin(A0) * Radius, -25.f);
+				const FVector P1 = Center + FVector(FMath::Cos(A1) * Radius, FMath::Sin(A1) * Radius, -25.f);
+				K.Body.AddTri(Center, P0, P1, Panel % 2 ? A : C, Center + FVector(0, 0, -1.f));
+			}
+			K.Body.AddFrustum(FVector(X, Y, FT), 30.f, 26.f, 8.f, 8, K.Frame, K.Rng);
+		};
+		Parasol(930.f, 800.f, 140.f, B::VC(238, 92, 68), B::VC(250, 226, 178));
+		Parasol(675.f, 500.f, 125.f, B::VC(56, 154, 184), B::VC(248, 230, 190));
+		K.Body.AddFrustum(FVector(872.f, 452.f, FT), 4.f, 4.f, 36.f, 8, K.Frame, K.Rng);
+		K.Box(Body, FVector(846.f, 426.f, FT + 36.f), FVector(898.f, 478.f, FT + 42.f), K.Oak, true);
 		// Low hedge around the deck
 		for (float y = DY0 + 20.f; y < DY1 + 20.f; y += 42.f)
 		{
@@ -627,6 +627,41 @@ void APlanetWorld::BuildHome()
 		}
 	}
 
+	// A pair of tall palms frame the resort terrace.
+	{
+		auto AddPalm = [&](float X, float Y)
+		{
+			const FVector Base(X, Y, -72.f);
+			K.Green.SetSection(0);
+			FVector Crown = Base;
+			for (int32 Segment = 0; Segment < 6; ++Segment)
+			{
+				const float H = 58.f;
+				const FVector Axis = FVector(0.08f, 0.f, 1.f).GetSafeNormal();
+				const FQuat Tilt = FQuat::FindBetweenNormals(FVector::UpVector, Axis);
+				const float R0 = FMath::Lerp(18.f, 10.f, Segment / 6.f);
+				K.Green.AddFrustum(Crown, R0, R0 - 1.2f, H, 8,
+					Segment % 2 ? B::VC(126, 86, 52) : B::VC(148, 103, 61), K.Rng, 0.025f, true, Tilt);
+				Crown += Axis * H;
+			}
+			K.Green.SetSection(1);
+			const FVector LeafCenter = Crown - FVector(0, 0, 55.f);
+			const FVector LeafRadii(260.f, 260.f, 180.f);
+			for (int32 Leaf = 0; Leaf < 10; ++Leaf)
+			{
+				const float A = 2.f * PI * Leaf / 10.f;
+				const FVector Radial(FMath::Cos(A), FMath::Sin(A), 0.f);
+				const FVector Along = (Radial * 0.82f + FVector(0, 0, -0.58f)).GetSafeNormal();
+				const FVector Across = FVector::CrossProduct(Along, FVector::UpVector).GetSafeNormal();
+				const FLinearColor LeafBase = B::VC(42, 112, 62);
+				const FLinearColor LeafTip = Leaf % 3 == 0 ? B::VC(120, 158, 70) : B::VC(70, 142, 68);
+				PlanetFlora::Card(K.Green, Crown, Along, Across, 235.f, 28.f, 2, LeafCenter, LeafRadii,
+					LeafBase, LeafTip, 0.f, 1.f, 0.2f);
+			}
+		};
+		AddPalm(1220.f, 140.f);
+		AddPalm(1220.f, 1010.f);
+	}
 
 	// ---------------- Garage, driveway and car ----------------
 	// Built in their own frame (origin on the ground in front of the garage door), tilted so the
@@ -841,7 +876,6 @@ void APlanetWorld::BuildHome()
 	// ---------------- Build ----------------
 	UMaterialInterface* VertexMat = LoadMat(TEXT("/Game/Materials/M_Terrain.M_Terrain"), TEXT("/Engine/EngineDebugMaterials/VertexColorMaterial.VertexColorMaterial"));
 	UMaterialInterface* LitMat = LoadMat(TEXT("/Game/Materials/M_Lit.M_Lit"), TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
-	UMaterialInterface* WaterMat = LoadMat(TEXT("/Game/Materials/M_Water.M_Water"), TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
 	auto Uniq = [this](const TCHAR* N) { return MakeUniqueObjectName(this, UStaticMesh::StaticClass(), N); };
 
 	// Translucent glass, so you can see out of (and into) the house
@@ -851,10 +885,6 @@ void APlanetWorld::BuildHome()
 	HomeGlowMID = MakeLitMID(LitMat, FLinearColor(1.f, 0.78f, 0.45f), 0.6f, 0.f, FLinearColor::Black);
 	ZoneGlowMID.Reset();
 	for (int32 z = 0; z < 4; ++z) ZoneGlowMID.Add(MakeLitMID(LitMat, FLinearColor(1.f, 0.78f, 0.45f), 0.6f, 0.f, FLinearColor::Black));
-	UMaterialInstanceDynamic* PoolMID = UMaterialInstanceDynamic::Create(WaterMat, this);
-	PoolMID->SetVectorParameterValue(TEXT("Color"), FLinearColor(0.02f, 0.32f, 0.48f));
-	PoolMID->SetVectorParameterValue(TEXT("ShallowColor"), FLinearColor(0.25f, 0.75f, 0.85f));
-	PoolMID->SetVectorParameterValue(TEXT("FoamColor"), FLinearColor(0.3f, 0.78f, 0.88f));
 
 	// Interior surfaces go into their own mesh: sky light damped (there is no GI to occlude it),
 	// lit by the fill lights. Window glass is split by facing so only the outside glows at night.
@@ -899,8 +929,6 @@ void APlanetWorld::BuildHome()
 		HomeGlow->SetStaticMesh(Rest.Build(this, Uniq(TEXT("SM_VillaGlow")), LitMat, false));
 	}
 	HomeGlow->SetMaterial(0, HomeGlowMID);
-	HomeWater->SetStaticMesh(K.Water.Build(this, Uniq(TEXT("SM_VillaPool")), WaterMat, false));
-	HomeWater->SetMaterial(0, PoolMID);
 	HomeMesh->SetRelativeTransform(FTransform(FRotationMatrix::MakeFromXZ(HomeF, HomeDir).ToQuat(), HomeOrigin));
 	B GarIn, GarOut, GGlassIn, GGlassOut;
 	SplitTris(G.Body, GarIn, GarOut, [](const FVector& C, const FVector&) { return InGarage(C); });

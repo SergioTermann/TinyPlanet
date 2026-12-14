@@ -257,7 +257,8 @@ namespace PlanetFlora
 			{
 				const float A = Phase + 2.f * PI * k / Count + R.FRandRange(-0.2f, 0.2f);
 				const FVector Dir = FVector(FMath::Cos(A), FMath::Sin(A), FMath::Lerp(-0.28f, 0.45f, T) + R.FRandRange(-0.08f, 0.08f)).GetSafeNormal();
-				Branches.Add({ FVector(0, 0, Z + R.FRandRange(-10.f, 10.f)), Dir, L * R.FRandRange(0.85f, 1.1f), T });
+				const float BranchLength = L * R.FRandRange(0.85f, 1.1f);
+				Branches.Add({ FVector(0, 0, Z + R.FRandRange(-10.f, 10.f)), Dir, BranchLength, T });
 			}
 		}
 		for (const FBranch& Br : Branches)

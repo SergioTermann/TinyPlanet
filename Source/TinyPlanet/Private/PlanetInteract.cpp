@@ -101,6 +101,14 @@ APlanetInteractable::APlanetInteractable()
 	PrimaryActorTick.bCanEverTick = false;
 }
 
+void APlanetInteractable::InitIdentity(const FString& Name, const FTransform& Spawn)
+{
+	DisplayName = Name;
+	const FVector P = Spawn.GetLocation();
+	const FString Key = FString::Printf(TEXT("%s/%s/%.1f/%.1f/%.1f"), *GetClass()->GetName(), *Name, P.X, P.Y, P.Z);
+	PersistentId = TEXT("obj_") + FGuid::NewDeterministicGuid(Key).ToString(EGuidFormats::DigitsLower);
+}
+
 FVector APlanetInteractable::UpAt(const FVector& WorldPos) const
 {
 	return Planet ? Planet->GetPropUp(WorldPos) : FVector::UpVector;
@@ -159,7 +167,7 @@ void APlanetProp::Init(APlanetWorld* InPlanet, const FSpec& InSpec, const FTrans
 {
 	Planet = InPlanet;
 	Spec = InSpec;
-	DisplayName = Spec.Name;
+	InitIdentity(Spec.Name, Xf);
 	HomeXf = Xf;
 
 	UShapeComponent* Shape = nullptr;
@@ -648,7 +656,7 @@ void APlanetMover::Init(APlanetWorld* InPlanet, const FTransform& Pivot, UStatic
 	const FString& Name, bool bStartOpen, float Seconds, bool bDirectUse)
 {
 	Planet = InPlanet;
-	DisplayName = Name;
+	InitIdentity(Name, Pivot);
 	Closed = ClosedRel;
 	Opened = OpenRel;
 	Duration = FMath::Max(0.1f, Seconds);
@@ -693,7 +701,7 @@ void APlanetSwitch::Init(APlanetWorld* InPlanet, const FTransform& Xf, UStaticMe
 	const TArray<int32>& InLights, APlanetMover* InDoor, const FString& Name)
 {
 	Planet = InPlanet;
-	DisplayName = Name;
+	InitIdentity(Name, Xf);
 	Lights = InLights;
 	Door = InDoor;
 	USceneComponent* R = MakeRoot(this, Xf);
@@ -750,7 +758,7 @@ void APlanetAppliance::Init(APlanetWorld* InPlanet, EPlanetApplianceKind InKind,
 {
 	Planet = InPlanet;
 	Kind = InKind;
-	DisplayName = Name;
+	InitIdentity(Name, Xf);
 	ScreenSize = Size;
 	bOn = bStartOn;
 	USceneComponent* R = MakeRoot(this, Xf);
@@ -983,7 +991,7 @@ void APlanetSeat::Init(APlanetWorld* InPlanet, const FTransform& Hip, EPlanetSea
 	const FVector& FocusCenter, const FVector& FocusHalf)
 {
 	Planet = InPlanet;
-	DisplayName = Name;
+	InitIdentity(Name, Hip);
 	Pose = InPose;
 	Exit = InExit;
 	HipXf = Hip;
@@ -1024,7 +1032,7 @@ void APlanetBoard::Init(APlanetWorld* InPlanet, const FSpec& InSpec, const FTran
 {
 	Planet = InPlanet;
 	Spec = InSpec;
-	DisplayName = Spec.Name;
+	InitIdentity(Spec.Name, Surface);
 	SurfaceXf = FTransform(Surface.GetRotation(), Surface.GetLocation());
 	USceneComponent* R = MakeRoot(this, SurfaceXf);
 

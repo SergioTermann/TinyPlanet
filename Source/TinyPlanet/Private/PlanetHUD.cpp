@@ -7,6 +7,7 @@
 #include "PlanetFont.h"
 #include "PlanetDaily.h"
 #include "PlanetWaypoint.h"
+#include "PlanetInteract.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Engine/Texture2D.h"
 #include "EngineUtils.h"
@@ -43,7 +44,7 @@ namespace
 
 	const FLinearColor Accent(0.45f, 0.85f, 1.f);
 	const FLinearColor Soft(0.9f, 0.92f, 0.95f, 0.92f);
-	const FLinearColor Key(1.f, 0.85f, 0.4f);
+	const FLinearColor HighlightKey(1.f, 0.85f, 0.4f);
 }
 
 APlanetWorld* APlanetHUD::FindPlanet() const
@@ -114,7 +115,7 @@ void APlanetHUD::DrawHUD()
 	if (!bBusy)
 	{
 		Text(TEXT("WASD 移动 · 鼠标 视角 · 滚轮 缩放（推到最近 = 第一人称）· V 切换人称 · Shift 冲刺"), X, Y, 10.5f, Soft); Y += Line;
-		Text(TEXT("空格 跳（空中或水中再按 = 喷气背包）· F 飞行 · 按住 T 预览一天 · Tab 世界时钟 · M 星图传送 · H 回家 · B 去码头 · P 画风（卡通 / 写实）"), X, Y, 10.5f, Soft); Y += Line;
+		Text(TEXT("空格 跳（空中按住 = 展翼滑翔；水中 = 喷气背包）· F 悬停飞行 · 按住 T 预览一天 · Tab 世界时钟 · M 星图传送 · H 回家 · B 去码头 · P 画风（卡通 / 写实）"), X, Y, 10.5f, Soft); Y += Line;
 		Text(TEXT("E 使用 / 上下车 · 左键 拿起·放下 · 右键 扔 · 按住 R + 鼠标 转动手里的东西 · Esc 退出当前操作"), X, Y, 10.5f, Soft); Y += Line;
 		Text(TEXT("X 观察（小东西举到眼前、切到第一人称，鼠标转着看，滚轮拉近）· Z 打开 / 合上（箱盖、书、瓶盖、切水果……）"), X, Y, 10.5f, Soft); Y += Line;
 		Text(TEXT("技能栏 1–8：冲刺 · 拾取 · 收进背包 · 取出 · 放下 · 丢掉 · 跳跃 · 使用 · G 切换到生活（打电话、拍照、喝咖啡……）"), X, Y, 10.5f, Soft); Y += Line;
@@ -173,6 +174,7 @@ void APlanetHUD::DrawHUD()
 		}
 	}
 	DrawPhotoThumb(C);
+	if (Planet && !C->IsClockPanelOpen() && !C->GetBoard()) DrawMiniMap(Planet, C);
 	if (C->IsClockPanelOpen() && Planet) DrawClockPanel(Planet, C);
 	else ClockHits.Reset();
 
@@ -199,7 +201,7 @@ void APlanetHUD::DrawPrompt(const APlanetCharacter* C)
 	if (!C->GetDrivenVehicle() && !C->IsSeated() && !C->IsInspectingInHand())
 	{
 		const float R = (F ? 5.f : 2.5f) * S;
-		const FLinearColor Col = F ? Key : FLinearColor(1.f, 1.f, 1.f, 0.7f);
+		const FLinearColor Col = F ? HighlightKey : FLinearColor(1.f, 1.f, 1.f, 0.7f);
 		FCanvasNGonItem Dot(FVector2D(CX, CY), FVector2D(R + 1.5f * S, R + 1.5f * S), 16, FLinearColor(0.f, 0.f, 0.f, 0.45f));
 		Canvas->DrawItem(Dot);
 		FCanvasNGonItem Dot2(FVector2D(CX, CY), FVector2D(R, R), 16, Col);
@@ -268,7 +270,7 @@ void APlanetHUD::DrawPrompt(const APlanetCharacter* C)
 	for (int32 i = 0; i < Lines.Num(); ++i)
 	{
 		const bool bTitle = i == 0 && Lines.Num() > 1;
-		Text(Lines[i], CX, BY + i * LH, bTitle ? 12.5f : 12.f, bTitle ? Accent : Key, bTitle, true);
+		Text(Lines[i], CX, BY + i * LH, bTitle ? 12.5f : 12.f, bTitle ? Accent : HighlightKey, bTitle, true);
 	}
 }
 
@@ -296,7 +298,7 @@ void APlanetHUD::DrawWriting(const APlanetCharacter* C)
 		Rect(X0 + 8.f * S, PY, 24.f * S, 24.f * S, FLinearColor(Spec.Paper.R, Spec.Paper.G, Spec.Paper.B, 1.f));
 		FCanvasNGonItem Dot(FVector2D(X0 + 20.f * S, PY + 12.f * S), FVector2D(8.f * S, 8.f * S), 16, FLinearColor(Ink.R, Ink.G, Ink.B, 1.f));
 		Canvas->DrawItem(Dot);
-		if (i == B->Ink) Frame(X0 + 4.f * S, PY - 4.f * S, Cell - 8.f * S, 32.f * S, Key, 2.f);
+		if (i == B->Ink) Frame(X0 + 4.f * S, PY - 4.f * S, Cell - 8.f * S, 32.f * S, HighlightKey, 2.f);
 		Text(FString::Printf(TEXT("%d %s"), i + 1, Spec.InkNames.IsValidIndex(i) ? *Spec.InkNames[i] : TEXT("")), X0 + 38.f * S, PY + 3.f * S, 10.5f, Soft);
 	}
 	Text(FString::Printf(TEXT("笔粗 %.1f mm%s"), Spec.PenWidth * B->WidthScale / Spec.PixelsPerCm * 10.f, C->IsErasing() ? TEXT(" · 橡皮擦") : TEXT("")),
@@ -361,7 +363,7 @@ void APlanetHUD::DrawClockPanel(APlanetWorld* Planet, const APlanetCharacter* C)
 		const float BX = PX + PW - Sz.X - 48.f * S, BY = PY + 16.f * S, BW = Sz.X + 24.f * S, BH = 28.f * S;
 		const bool bCur = Planet->GetClockCity() == INDEX_NONE;
 		Rect(BX, BY, BW, BH, bCur ? FLinearColor(0.1f, 0.35f, 0.6f, 0.9f) : Hover(BX, BY, BW, BH) ? FLinearColor(0.2f, 0.25f, 0.35f, 0.9f) : FLinearColor(0.1f, 0.12f, 0.18f, 0.9f));
-		if (C->GetClockPanelSelection() == -1) Frame(BX, BY, BW, BH, Key, 1.5f);
+		if (C->GetClockPanelSelection() == -1) Frame(BX, BY, BW, BH, HighlightKey, 1.5f);
 		Text(Label, BX + 12.f * S, BY + 5.f * S, 11.5f, FLinearColor::White);
 		ClockHits.Add({ FBox2D(FVector2D(BX, BY), FVector2D(BX + BW, BY + BH)), -1 });
 	}
@@ -382,7 +384,7 @@ void APlanetHUD::DrawClockPanel(APlanetWorld* Planet, const APlanetCharacter* C)
 			const bool bCur = Planet->GetClockCity() == i;
 			const bool bHover = Hover(EX, EY, EW, EH);
 			if (bCur || bHover) Rect(EX, EY, EW, EH, bCur ? FLinearColor(0.1f, 0.35f, 0.6f, 0.9f) : FLinearColor(0.2f, 0.25f, 0.35f, 0.8f));
-			if (C->GetClockPanelSelection() == i) Frame(EX, EY, EW, EH, Key, 1.5f);
+			if (C->GetClockPanelSelection() == i) Frame(EX, EY, EW, EH, HighlightKey, 1.5f);
 			float Elev = 0.f, Az = 0.f;
 			PlanetClock::SunPosition(Utc, City.Lat, City.Lon, Elev, Az);
 			const FLinearColor DotCol = Elev > 0.f ? FLinearColor(1.f, 0.82f, 0.25f) : Elev > -6.f ? FLinearColor(1.f, 0.5f, 0.3f) : FLinearColor(0.35f, 0.42f, 0.8f);
@@ -451,7 +453,7 @@ void APlanetHUD::DrawDailyBar(const APlanetCharacter* C)
 			Rect(X0 - 12.f * S + t * (TW + 2.f * S), TY, TW, TH, bOn ? FLinearColor(0.1f, 0.2f, 0.32f, 0.85f) : FLinearColor(0.01f, 0.02f, 0.04f, 0.45f));
 			Text(t == 0 ? TEXT("动作") : TEXT("生活"), X0 - 12.f * S + t * (TW + 2.f * S) + TW * 0.5f, TY + 2.f * S, 10.5f, bOn ? FLinearColor::White : FLinearColor(0.6f, 0.62f, 0.66f), bOn, true);
 		}
-		Text(TEXT("[G] 切换"), X0 - 12.f * S + 2.f * (TW + 2.f * S) + 6.f * S, TY + 3.f * S, 9.5f, Key);
+		Text(TEXT("[G] 切换"), X0 - 12.f * S + 2.f * (TW + 2.f * S) + 6.f * S, TY + 3.f * S, 9.5f, HighlightKey);
 	}
 
 	for (int32 i = 0; i < Num; ++i)
@@ -486,7 +488,7 @@ void APlanetHUD::DrawDailyBar(const APlanetCharacter* C)
 		if (bActive) Frame(X - 3.f * S, Y0 - 3.f * S, Sz + 6.f * S, Sz + 6.f * S, FLinearColor(FCol.R, FCol.G, FCol.B, 0.5f), 1.f * S);
 
 		Rect(X + 2.f * S, Y0 + 2.f * S, 13.f * S, 14.f * S, FLinearColor(0.f, 0.f, 0.f, 0.6f));
-		Text(FString::FromInt(i + 1), X + 8.5f * S, Y0 + 1.5f * S, 9.f, Key, true, true);
+		Text(FString::FromInt(i + 1), X + 8.5f * S, Y0 + 1.5f * S, 9.f, HighlightKey, true, true);
 		Text(Short, X + Sz * 0.5f, Y0 + Sz + 4.f * S, 10.f, bAvail ? Soft : FLinearColor(0.6f, 0.62f, 0.66f), bActive, true);
 	}
 
@@ -842,23 +844,23 @@ void APlanetHUD::DrawItemCard(const APlanetCharacter* C)
 	float Y = Y0 + 8.f * S;
 	const FLinearColor Dim(0.72f, 0.76f, 0.82f);
 
-	TArray<TPair<FString, FLinearColor>> Tags;
-	if (M > PlanetActions::MaxLiftMass) Tags.Add({ TEXT("太重 · 搬不动，只能推"), FLinearColor(1.f, 0.42f, 0.36f) });
-	else if (M >= 6.f) Tags.Add({ TEXT("很沉 · 双手抱，走得慢"), FLinearColor(1.f, 0.68f, 0.35f) });
-	else if (P->GetHoldRadius() < 9.f && M < 1.5f) Tags.Add({ TEXT("单手拿"), FLinearColor(0.5f, 0.9f, 0.55f) });
-	else Tags.Add({ TEXT("双手拿"), FLinearColor(0.75f, 0.85f, 1.f) });
-	Tags.Add(P->GetVolumeLiters() > PlanetActions::BackpackMaxVolume ? TPair<FString, FLinearColor>(TEXT("太大，进不了背包"), FLinearColor(1.f, 0.55f, 0.45f))
+	TArray<TPair<FString, FLinearColor>> InfoTags;
+	if (M > PlanetActions::MaxLiftMass) InfoTags.Add({ TEXT("太重 · 搬不动，只能推"), FLinearColor(1.f, 0.42f, 0.36f) });
+	else if (M >= 6.f) InfoTags.Add({ TEXT("很沉 · 双手抱，走得慢"), FLinearColor(1.f, 0.68f, 0.35f) });
+	else if (P->GetHoldRadius() < 9.f && M < 1.5f) InfoTags.Add({ TEXT("单手拿"), FLinearColor(0.5f, 0.9f, 0.55f) });
+	else InfoTags.Add({ TEXT("双手拿"), FLinearColor(0.75f, 0.85f, 1.f) });
+	InfoTags.Add(P->GetVolumeLiters() > PlanetActions::BackpackMaxVolume ? TPair<FString, FLinearColor>(TEXT("太大，进不了背包"), FLinearColor(1.f, 0.55f, 0.45f))
 		: M > PlanetActions::BackpackMaxMass ? TPair<FString, FLinearColor>(TEXT("太重，进不了背包"), FLinearColor(1.f, 0.55f, 0.45f))
 		: TPair<FString, FLinearColor>(TEXT("可放进背包"), FLinearColor(1.f, 0.8f, 0.4f)));
-	if (P->IsFragile()) Tags.Add({ TEXT("易碎"), FLinearColor(1.f, 0.45f, 0.6f) });
-	if (Sp.Buoyancy > 1.f) Tags.Add({ TEXT("能浮在水上"), FLinearColor(0.5f, 0.8f, 1.f) });
-	if (P->HasOpenParts()) Tags.Add({ P->IsOpen() ? FString(TEXT("已打开")) : FString::Printf(TEXT("能打开 · Z %s"), *Sp.OpenVerb), FLinearColor(0.55f, 0.95f, 0.8f) });
+	if (P->IsFragile()) InfoTags.Add({ TEXT("易碎"), FLinearColor(1.f, 0.45f, 0.6f) });
+	if (Sp.Buoyancy > 1.f) InfoTags.Add({ TEXT("能浮在水上"), FLinearColor(0.5f, 0.8f, 1.f) });
+	if (P->HasOpenParts()) InfoTags.Add({ P->IsOpen() ? FString(TEXT("已打开")) : FString::Printf(TEXT("能打开 · Z %s"), *Sp.OpenVerb), FLinearColor(0.55f, 0.95f, 0.8f) });
 
 	// Rows the tags will take, and what is inside once it is open
 	int32 TagRows = 1;
 	{
 		float TX = 12.f * S;
-		for (const TPair<FString, FLinearColor>& T : Tags)
+		for (const TPair<FString, FLinearColor>& T : InfoTags)
 		{
 			const float TW = Measure(T.Key, 9.f).X;
 			if (TX + TW + 12.f * S > W - 6.f * S) { TX = 12.f * S; ++TagRows; }
@@ -887,7 +889,7 @@ void APlanetHUD::DrawItemCard(const APlanetCharacter* C)
 	Text(FString::Printf(TEXT("尺寸  %.0f × %.0f × %.0f cm  ·  %.1f L"), D.X, D.Y, D.Z, P->GetVolumeLiters()), X + 12.f * S, Y, 10.f, Dim);
 	Y += 21.f * S;
 	float TX = X + 12.f * S;
-	for (const TPair<FString, FLinearColor>& T : Tags)
+	for (const TPair<FString, FLinearColor>& T : InfoTags)
 	{
 		const FVector2D TS = Measure(T.Key, 9.f);
 		if (TX + TS.X + 12.f * S > X + W - 6.f * S) { TX = X + 12.f * S; Y += 19.f * S; }
@@ -1037,6 +1039,85 @@ void APlanetHUD::Diamond(const FVector2D& P, float R, const FLinearColor& Fill, 
 	Canvas->DrawItem(Inner);
 }
 
+void APlanetHUD::DrawMiniMap(APlanetWorld* Planet, const APlanetCharacter* C)
+{
+	if (!Planet || !C || !Canvas) return;
+	const float Size = 182.f * S;
+	const float Cell = 8.f * S;
+	const int32 N = 21;
+	const float MapX = 20.f * S;
+	const float MapY = Canvas->ClipY - Size - 24.f * S;
+	const FVector Center = Planet->GetPlanetCenter();
+	const FVector Up = (C->GetActorLocation() - Center).GetSafeNormal();
+	FVector North = FVector::VectorPlaneProject(Planet->GetActorUpVector(), Up).GetSafeNormal();
+	if (North.IsNearlyZero()) North = FVector::VectorPlaneProject(Planet->GetActorForwardVector(), Up).GetSafeNormal();
+	const FVector East = FVector::CrossProduct(North, Up).GetSafeNormal();
+	if (North.IsNearlyZero() || East.IsNearlyZero()) return;
+	const FVector Forward = FVector::VectorPlaneProject(C->GetActorForwardVector(), Up).GetSafeNormal();
+	const float Range = 6000.f;
+	const FVector2D MapCenter(MapX + Size * 0.5f, MapY + Size * 0.5f);
+	auto ToMap = [&](const FVector& P)
+	{
+		const FVector D = P - C->GetActorLocation();
+		return MapCenter + FVector2D(FVector::DotProduct(D, East), -FVector::DotProduct(D, North)) * (Size * 0.88f / (2.f * Range));
+	};
+
+	Rect(MapX - 5.f * S, MapY - 5.f * S, Size + 10.f * S, Size + 10.f * S, FLinearColor(0.015f, 0.035f, 0.055f, 0.88f));
+	Rect(MapX, MapY, Size, Size, FLinearColor(0.08f, 0.31f, 0.39f, 0.96f));
+
+	// Sample the nearby surface as small terrain tiles. The planet is compact, so a fixed 21x21 grid
+	// gives a clear shoreline without introducing a separate map asset or a full screen projection.
+	for (int32 Y = 0; Y < N; ++Y)	for (int32 X = 0; X < N; ++X)
+	{
+		const float DX = ((X + 0.5f) / N - 0.5f) * Range * 2.f;
+		const float DY = (0.5f - (Y + 0.5f) / N) * Range * 2.f;
+		const FVector Dir = (Up * Planet->GetRadius() + East * DX + North * DY).GetSafeNormal();
+		const float H = Planet->GetGroundHeight(Center + Dir * Planet->GetRadius());
+		if (H < 0.f) continue;
+		const float T = FMath::Clamp(H / 1000.f, 0.f, 1.f);
+		const FLinearColor Ground = FMath::Lerp(FLinearColor(0.48f, 0.59f, 0.36f), FLinearColor(0.68f, 0.68f, 0.47f), T);
+		const float Pad = 0.35f * S;
+		Rect(MapX + X * Cell + Pad, MapY + Y * Cell + Pad, Cell - Pad * 2.f, Cell - Pad * 2.f, Ground);
+	}
+
+	// Roads are already sampled by the planet generator. Draw a sparse line along them.
+	for (const APlanetWorld::FRoad& Road : Planet->GetRoads())
+	{
+		FVector2D Previous = FVector2D::ZeroVector;
+		bool bHavePrevious = false;
+		for (int32 I = 0; I < Road.Dirs.Num(); I += 6)
+		{
+			const FVector2D P = ToMap(Center + Road.Dirs[I] * (Planet->GetRadius() + (Road.Top.IsValidIndex(I) ? Road.Top[I] : 0.f)));
+			if (FMath::Abs(P.X - MapCenter.X) < Size * 0.5f && FMath::Abs(P.Y - MapCenter.Y) < Size * 0.5f && bHavePrevious)
+				Canvas->K2_DrawLine(Previous, P, 2.f * S, FLinearColor(0.87f, 0.79f, 0.58f, 0.95f));
+			Previous = P;
+			bHavePrevious = true;
+		}
+	}
+
+	// Mark nearby teleport towers so the small map also gives a useful sense of direction.
+	for (const APlanetWaypoint* W : C->Waypoints)
+	{
+		if (!W) continue;
+		const FVector2D P = ToMap(W->GetActorLocation());
+		if (FMath::Abs(P.X - MapCenter.X) > Size * 0.5f || FMath::Abs(P.Y - MapCenter.Y) > Size * 0.5f) continue;
+		FCanvasNGonItem Dot(P, FVector2D(3.2f * S), 4, W->IsActive() ? FLinearColor(0.3f, 0.87f, 1.f) : FLinearColor(0.78f, 0.83f, 0.84f));
+		Dot.BlendMode = SE_BLEND_Translucent;
+		Canvas->DrawItem(Dot);
+	}
+
+	// A fixed north-up compass, with the player arrow indicating their facing direction.
+	const FVector2D Arrow(FVector::DotProduct(Forward, East), -FVector::DotProduct(Forward, North));
+	const FVector2D Tip = MapCenter + Arrow * 8.f * S;
+	const FVector2D Side(-Arrow.Y, Arrow.X);
+	FCanvasTriangleItem PlayerArrow(Tip, MapCenter - Arrow * 6.f * S + Side * 5.f * S, MapCenter - Arrow * 6.f * S - Side * 5.f * S, Canvas->DefaultTexture ? Canvas->DefaultTexture->GetResource() : nullptr);
+	PlayerArrow.SetColor(FLinearColor(1.f, 0.56f, 0.25f));
+	PlayerArrow.BlendMode = SE_BLEND_Translucent;
+	Canvas->DrawItem(PlayerArrow);
+	Frame(MapX, MapY, Size, Size, FLinearColor(0.75f, 0.86f, 0.83f, 0.75f), 1.25f * S);
+	Text(TEXT("N"), MapCenter.X, MapY + 4.f * S, 9.f, FLinearColor(0.9f, 0.94f, 0.89f), true, true);
+}
+
 void APlanetHUD::DrawFade(const APlanetCharacter* C)
 {
 	if (!C || C->GetTeleportFade() <= 0.f) return;
@@ -1113,7 +1194,7 @@ void APlanetHUD::DrawMap(APlanetWorld* Planet, const APlanetCharacter* C)
 			FCanvasNGonItem Dot(Pt, FVector2D(2.5f * S, 2.5f * S), 8, Al(Edge));
 			Canvas->DrawItem(Dot);
 		}
-		Text(W->GetPlaceName(), Pt.X, Pt.Y + R + 4.f * S, bSel ? 12.f : 10.5f, Al(bSel ? Key : W->IsActive() ? FLinearColor::White : Grey), bSel, true);
+		Text(W->GetPlaceName(), Pt.X, Pt.Y + R + 4.f * S, bSel ? 12.f : 10.5f, Al(bSel ? HighlightKey : W->IsActive() ? FLinearColor::White : Grey), bSel, true);
 		MapHits.Add({ FBox2D(Pt - FVector2D(16.f * S), Pt + FVector2D(16.f * S)), i, 0 });
 	}
 	// You (an arrow pointing the way you face)
@@ -1148,7 +1229,7 @@ void APlanetHUD::DrawMap(APlanetWorld* Planet, const APlanetCharacter* C)
 		const float EX = LX + 8.f * S, EY = LY + 46.f * S + i * RowH, EW = LW - 16.f * S, EH = RowH - 4.f * S;
 		const bool bSel = C->MapSel == i;
 		if (bSel || In(EX, EY, EW, EH)) Rect(EX, EY, EW, EH, Al(bSel ? FLinearColor(0.1f, 0.3f, 0.5f, 0.85f) : FLinearColor(0.2f, 0.25f, 0.35f, 0.7f)));
-		if (bSel) Frame(EX, EY, EW, EH, Al(Key), 1.5f);
+		if (bSel) Frame(EX, EY, EW, EH, Al(HighlightKey), 1.5f);
 		Diamond(FVector2D(EX + 18.f * S, EY + EH * 0.5f), 6.f * S, Al(W->IsActive() ? LitCol : DarkCol), Al(Edge));
 		Text(W->GetPlaceName(), EX + 36.f * S, EY + 4.f * S, 12.f, Al(W->IsActive() ? FLinearColor::White : Grey), true);
 		const FString Sub = W->IsActive() ? FString::Printf(TEXT("%s · %s"), *W->GetKind(), *DistText(W)) : FString::Printf(TEXT("未点亮 · %s"), *DistText(W));

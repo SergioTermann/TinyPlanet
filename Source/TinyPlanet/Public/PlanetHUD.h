@@ -44,6 +44,7 @@ private:
 	void DrawWatch(const APlanetCharacter* C, APlanetWorld* Planet);
 	APlanetWorld* FindPlanet() const;
 	void DrawMap(APlanetWorld* Planet, const APlanetCharacter* C);
+	void DrawMiniMap(APlanetWorld* Planet, const APlanetCharacter* C);
 	void DrawFade(const APlanetCharacter* C);
 	void Diamond(const FVector2D& C, float R, const FLinearColor& Fill, const FLinearColor& Edge);
 

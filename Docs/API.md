@@ -10,8 +10,13 @@
 | `commands` | — | 列出所有指令、参数和说明 |
 | `state` | — | 人物当前状态：位置、姿态、手里和背包里的东西、准星对着什么、正在做的动作、时间 |
 | `objects` | `name? kind? near? limit? detail?` | 列出能交互的东西。name=名字里包含的字；kind=prop/mover/switch/tv/lamp/faucet/seat/board；near=只看多少米以内；limit=最多几条（默认 300，按距离排序）；detail=true 带位置和详细属性 |
-| `object` | `target` | 一件东西的详细信息（位置、重量、尺寸、状态、能做什么）。target 可以是 id、名字、focus（准星对着的）、held（手里的）、nearest |
+| `object` | `target` | 详细信息，返回跨重启稳定的 persistent_id 和可调用的 methods。target 可以是 id、名字、focus、held、nearest |
 | `skills` | — | 技能栏两页（动作 / 生活）上的每一项：现在能不能用，不能用的原因 |
+| `invoke` | `target method` | 调用物件 methods 中的动作，附加参数沿用原指令 |
+| `memory_delete` | `target key` | 删除一条记忆 |
+| `memory_list` | `target` | 读取物件的全部记忆 |
+| `memory_get` | `target key` | 读取一条记忆，返回 found 和 value |
+| `memory_set` | `target key value` | 保存物件 JSON 记忆，重启后保留 |
 
 ## 移动
 

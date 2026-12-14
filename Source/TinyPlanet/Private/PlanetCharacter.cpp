@@ -128,13 +128,29 @@ APlanetCharacter::APlanetCharacter(const FObjectInitializer& ObjectInitializer)
 	using namespace HumanBody;
 	Flames.Add(AddPart(TEXT("FlameL"), BodyPivot, Con, FVector(NozzleX, NozzleY, NozzleZ - 18.f), FVector(0.06f, 0.06f, 0.35f), FRotator(180, 0, 0)));
 	Flames.Add(AddPart(TEXT("FlameR"), BodyPivot, Con, FVector(NozzleX, -NozzleY, NozzleZ - 18.f), FVector(0.06f, 0.06f, 0.35f), FRotator(180, 0, 0)));
+
+	UStaticMesh* WingMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+	WingL = CreateDefaultSubobject<USceneComponent>(TEXT("GlideWingL"));
+	WingL->SetupAttachment(BodyPivot);
+	WingL->SetRelativeLocation(FVector(-18.f, 18.f, HumanBody::ShoulderZ + 8.f));
+	WingR = CreateDefaultSubobject<USceneComponent>(TEXT("GlideWingR"));
+	WingR->SetupAttachment(BodyPivot);
+	WingR->SetRelativeLocation(FVector(-18.f, -18.f, HumanBody::ShoulderZ + 8.f));
+	for (int32 Side : { -1, 1 }) for (int32 Feather = 0; Feather < 6; ++Feather)
+	{
+		const float T = Feather / 5.f;
+		const FVector Loc(-12.f - T * 34.f, Side * (22.f + T * 100.f), -T * 6.f);
+		const FVector Scale(0.07f, 0.2f - T * 0.05f, 0.32f - T * 0.08f);
+		UStaticMeshComponent* Part = AddPart(*FString::Printf(TEXT("GlideFeather_%d_%d"), Side, Feather), Side > 0 ? WingL : WingR, WingMesh, Loc, Scale, FRotator(0.f, Side * (8.f + T * 16.f), Side * -8.f));
+		WingFeathers.Add(Part);
+	}
 }
 
-UStaticMeshComponent* APlanetCharacter::AddPart(const TCHAR* Name, USceneComponent* Parent, UStaticMesh* Mesh, const FVector& Loc, const FVector& Scale, const FRotator& Rot)
+UStaticMeshComponent* APlanetCharacter::AddPart(const TCHAR* Name, USceneComponent* Parent, UStaticMesh* PartMesh, const FVector& Loc, const FVector& Scale, const FRotator& Rot)
 {
 	UStaticMeshComponent* C = CreateDefaultSubobject<UStaticMeshComponent>(Name);
 	C->SetupAttachment(Parent);
-	C->SetStaticMesh(Mesh);
+	C->SetStaticMesh(PartMesh);
 	C->SetRelativeLocation(Loc);
 	C->SetRelativeRotation(Rot);
 	C->SetRelativeScale3D(Scale);
@@ -202,9 +218,9 @@ void APlanetCharacter::BuildBody()
 		SkinMID->SetVectorParameterValue(TEXT("Subsurface"), FLinearColor(0.85f, 0.24f, 0.13f));
 	}
 	Mats[int32(EMat::Hair)]       = MakeMID(HairMat, FLinearColor(0.022f, 0.017f, 0.014f), 0.4f, 0.f);
-	Mats[int32(EMat::Jacket)]     = MakeMID(Cloth, FLinearColor(0.78f, 0.21f, 0.035f), 0.82f, 0.f);
-	Mats[int32(EMat::JacketDark)] = MakeMID(Cloth, FLinearColor(0.04f, 0.043f, 0.05f), 0.78f, 0.f);
-	Mats[int32(EMat::Pants)]      = MakeMID(Cloth, FLinearColor(0.035f, 0.05f, 0.095f), 0.86f, 0.f);
+	Mats[int32(EMat::Jacket)]     = MakeMID(Cloth, FLinearColor(0.12f, 0.32f, 0.48f), 0.76f, 0.f);
+	Mats[int32(EMat::JacketDark)] = MakeMID(Cloth, FLinearColor(0.025f, 0.045f, 0.075f), 0.7f, 0.f);
+	Mats[int32(EMat::Pants)]      = MakeMID(Cloth, FLinearColor(0.045f, 0.075f, 0.14f), 0.8f, 0.f);
 	Mats[int32(EMat::Boot)]       = MakeMID(Lit, FLinearColor(0.11f, 0.06f, 0.032f), 0.5f, 0.f);
 	Mats[int32(EMat::Sole)]       = MakeMID(Lit, FLinearColor(0.55f, 0.53f, 0.50f), 0.85f, 0.f);
 	Mats[int32(EMat::Gear)]       = MakeMID(Lit, FLinearColor(0.05f, 0.055f, 0.06f), 0.5f, 0.2f);
@@ -492,8 +508,7 @@ void APlanetCharacter::JumpPressed()
 	if (IsFlyingMode()) return;
 	if (GetCharacterMovement()->IsFalling())
 	{
-		SetFlying(true);   // jump again in mid-air and hold to fire the jetpack
-		bJetpackHold = true;
+		bGlideHold = true;
 		return;
 	}
 	Jump();
@@ -503,9 +518,10 @@ void APlanetCharacter::JumpReleased()
 {
 	if (DrivenCar) { DrivenCar->SetHandbrake(false); return; }
 	StopJumping();
-	// Letting go of Space cuts the jetpack: fall back down (F is the toggle for hovering flight)
+	// Releasing Space folds the wings and resumes falling.
 	if (bJetpackHold && IsFlyingMode()) SetFlying(false);
 	bJetpackHold = false;
+	bGlideHold = false;
 }
 
 void APlanetCharacter::ToggleFly()
@@ -794,6 +810,23 @@ void APlanetCharacter::Tick(float DeltaSeconds)
 	const FVector Horizontal = FVector::VectorPlaneProject(Vel, Up);
 	const float GroundSpeed = Horizontal.Size();
 	const bool bFlying = IsFlyingMode();
+	const bool bGliding = bGlideHold && M->IsFalling() && !bSwimming;
+	GlideBlend = FMath::FInterpTo(GlideBlend, bGliding ? 1.f : 0.f, DeltaSeconds, bGliding ? 5.f : 3.f);
+	M->GravityScale = FMath::Lerp(1.7f, 0.18f, GlideBlend);
+	if (bGliding)
+	{
+		const FVector GlideUp = -M->GetGravityDirection();
+		FVector GlideVelocity = M->Velocity;
+		FVector GlideForward = FVector::VectorPlaneProject(GetActorForwardVector(), GlideUp).GetSafeNormal();
+		FVector GlideHorizontal = FVector::VectorPlaneProject(GlideVelocity, GlideUp) + GlideForward * 520.f * DeltaSeconds;
+		GlideHorizontal = GlideHorizontal.GetClampedToMaxSize(1250.f);
+		const float VerticalSpeed = FVector::DotProduct(GlideVelocity, GlideUp);
+		M->Velocity = GlideHorizontal + GlideUp * FMath::Max(VerticalSpeed, -260.f);
+	}
+	const float WingAmount = FMath::SmoothStep(0.05f, 0.95f, GlideBlend);
+	const float WingFlutter = bGliding ? FMath::Sin(GetGameTimeSinceCreation() * 4.f) * 3.f : 0.f;
+	WingL->SetRelativeRotation(FMath::RInterpTo(WingL->GetRelativeRotation(), FRotator(0.f, 0.f, 70.f * WingAmount + WingFlutter), DeltaSeconds, 5.f));
+	WingR->SetRelativeRotation(FMath::RInterpTo(WingR->GetRelativeRotation(), FRotator(0.f, 0.f, -70.f * WingAmount - WingFlutter), DeltaSeconds, 5.f));
 	const bool bAir = bFlying || M->IsFalling();
 
 	// Leg / arm swing
@@ -868,7 +901,7 @@ void APlanetCharacter::Tick(float DeltaSeconds)
 	PoseDaily(DeltaSeconds);
 
 	// Jetpack flames
-	const bool bThrust = bFlying || (M->IsFalling() && Vel.Dot(Up) > 200.f);
+	const bool bThrust = (bFlying || (M->IsFalling() && Vel.Dot(Up) > 200.f)) && !bGliding;
 	for (UStaticMeshComponent* F : Flames)
 	{
 		F->SetVisibility(bThrust);

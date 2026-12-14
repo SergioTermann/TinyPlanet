@@ -458,6 +458,9 @@ private:
 
 	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> BodyParts;
 	UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> Flames;
+	UPROPERTY(Transient) TObjectPtr<USceneComponent> WingL;
+	UPROPERTY(Transient) TObjectPtr<USceneComponent> WingR;
+	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> WingFeathers;
 
 	float WalkPhase = 0.f;
 	float Swing = 0.f;
@@ -467,6 +470,8 @@ private:
 	bool bSprinting = false;
 	/** Flight started by a mid-air jump: lasts only while Space is held. */
 	bool bJetpackHold = false;
+	bool bGlideHold = false;
+	float GlideBlend = 0.f;
 	bool bWantsFly = false;
 
 	// Swimming (see PlanetSwim.cpp): in water deeper than about chest height the explorer floats at the

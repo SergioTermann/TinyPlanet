@@ -107,7 +107,7 @@ APlanetWorld::APlanetWorld()
 	FillLight->SetupAttachment(SunPivot);
 	FillLight->SetMobility(EComponentMobility::Movable);
 	FillLight->SetRelativeRotation(FRotator(-90.f, 0.f, 0.f));
-	FillLight->Intensity = 1.2f;
+	FillLight->Intensity = 0.35f;
 	FillLight->LightColor = FColor(140, 165, 255);
 	FillLight->CastShadows = false;
 	FillLight->bAtmosphereSunLight = false;
@@ -227,13 +227,27 @@ void APlanetWorld::EnsureGeneratedComponents()
 
 float APlanetWorld::HeightAt(const FVector& D) const
 {
-	const float H = RawHeightAt(D);
-	if (WaterCells.Num() == 0) return H;
-	const float W = WaterwayDistance(D);
-	if (W >= WaterwayCutHalf) return H;
-	// A flat bed deep enough for the boat, then banks rising back to the land
-	constexpr float Bed = -175.f;
-	return FMath::Min(H, FMath::Lerp(Bed, H, FMath::SmoothStep(WaterwayBedHalf, WaterwayCutHalf, W)));
+	float H = RawHeightAt(D);
+	if (WaterCells.Num() > 0)
+	{
+		const float W = WaterwayDistance(D);
+		if (W < WaterwayCutHalf)
+		{
+			// A flat bed deep enough for the boat, then banks rising back to the land.
+			constexpr float Bed = -175.f;
+			H = FMath::Min(H, FMath::Lerp(Bed, H, FMath::SmoothStep(WaterwayBedHalf, WaterwayCutHalf, W)));
+		}
+	}
+	// Flatten the full house approach, including any points outside the waterway cut.
+	float X = 0.f, Y = 0.f;
+	if (HomeLocal(D, X, Y))
+	{
+		const float Distance = FMath::Sqrt(X * X + Y * Y);
+		if (Distance < 2200.f) return RawHeightAt(HomeDir);
+		const float FlatBlend = 1.f - FMath::SmoothStep(2200.f, 3600.f, Distance);
+		H = FMath::Lerp(H, RawHeightAt(HomeDir), FlatBlend);
+	}
+	return H;
 }
 
 float APlanetWorld::RawHeightAt(const FVector& D) const
@@ -241,14 +255,15 @@ float APlanetWorld::RawHeightAt(const FVector& D) const
 	using namespace PlanetNoise;
 	const FVector Off = OffsetForSeed(Seed);
 
-	const float C = Fbm(D * 1.7f + Off, 5) * 1.9f + 0.10f;              // continents
+	const float C = Fbm(D * 1.7f + Off, 5) * 1.9f + 0.1f;
+	const float Detail = Fbm(D * 12.f + Off * 0.31f, 2);
 
-	// Flat land: every continent is an even plateau a little above sea level, joined to the
-	// sea floor by a gentle beach. No mountains, no bumps.
-	const float Plateau = 450.f / 2600.f;                                // 4.5 m in design units
-	const float SeaFloor = FMath::Min(C, 0.f) * 0.55f;
-	const float H = FMath::Lerp(SeaFloor, Plateau, FMath::SmoothStep(-0.02f, 0.14f, C));
-	return H * TerrainHeight;
+	// Broad, level plains with a few low undulations. Continental basins stay below
+	// sea level, leaving water along the coasts and in shallow inland lowlands.
+	const float Land = FMath::SmoothStep(-0.16f, 0.12f, C);
+	const float SeaFloor = FMath::Min(C, 0.f) * 0.22f;
+	const float Plain = FMath::Lerp(SeaFloor, 0.45f, Land);
+	return (Plain + Detail * 0.01f) * TerrainHeight;
 }
 
 float APlanetWorld::SlopeAt(const FVector& D) const
@@ -268,15 +283,15 @@ FLinearColor APlanetWorld::ColorAt(const FVector& D, float H, float Slope) const
 	const float V = Fbm(D * 9.f + Off, 2);           // patchiness
 	const float V2 = Fbm(D * 40.f + Off, 2);         // small-scale
 
-	const FLinearColor Deep   = SRGB(30, 62, 84);
-	const FLinearColor Sea    = SRGB(110, 150, 128);
-	const FLinearColor Sand   = SRGB(228, 210, 158);
-	const FLinearColor Grass1 = SRGB(72, 118, 46);
-	const FLinearColor Grass2 = SRGB(48, 92, 40);
-	const FLinearColor Dry    = SRGB(170, 160, 88);
-	const FLinearColor Rock   = SRGB(132, 120, 108);
-	const FLinearColor Rock2  = SRGB(92, 86, 84);
-	const FLinearColor Snow   = SRGB(240, 244, 250);
+	const FLinearColor Deep   = SRGB(16, 50, 82);
+	const FLinearColor Sea    = SRGB(74, 138, 157);
+	const FLinearColor Sand   = SRGB(220, 196, 143);
+	const FLinearColor Grass1 = SRGB(88, 139, 57);
+	const FLinearColor Grass2 = SRGB(47, 99, 56);
+	const FLinearColor Dry    = SRGB(166, 151, 91);
+	const FLinearColor Rock   = SRGB(135, 129, 119);
+	const FLinearColor Rock2  = SRGB(82, 91, 99);
+	const FLinearColor Snow   = SRGB(235, 243, 248);
 
 	FLinearColor Col;
 	const float Hm = NormH(H) / 100.f; // design-unit meters
@@ -785,7 +800,8 @@ void APlanetWorld::BuildOcean()
 {
 	TArray<FVector> Verts, Dirs;
 	TArray<int32> Tris;
-	BuildCubeSphere(96, [this](const FVector& D) { return D * Radius; }, Verts, Tris, Dirs);
+	// Match the terrain resolution closely enough to render the narrow channels between seas.
+	BuildCubeSphere(192, [this](const FVector& D) { return D * Radius; }, Verts, Tris, Dirs);
 
 	// Vertex colour carries the seabed under each water vertex so the material can tell a shoreline
 	// from a swimmer: R = shore mask (foam allowed), G = 0 shallow -> 1 deep (colour and clarity).
@@ -858,7 +874,6 @@ void APlanetWorld::ScatterProps()
 
 	FRandomStream R(Seed + 5);
 	const FVector SpawnDir = FindSpawnDirection();
-	FindHomeSite(SpawnDir);
 	FindDockSite();
 	auto Meters = [this](float M) { return M * 100.f / Radius; };              // meters -> radians on the surface
 	const float ClearCos = FMath::Cos(Meters(8.f));                            // clearing around the spawn point
@@ -1148,7 +1163,7 @@ void APlanetWorld::UpdateExposure()
 	if (FoliageMID)
 	{
 		// same idea for leaves: fills the shadows the leaf cards cast on each other
-		FoliageMID->SetScalarParameterValue(TEXT("Ambient"), 0.45f * Day);
+		FoliageMID->SetScalarParameterValue(TEXT("Ambient"), 0.28f * Day);
 	}
 	// The sky light captures the sky from where it stands. Left at the planet's centre it sees only the inside
 	// of the ground (black), so it follows the player and looks at the sky they are under.
@@ -1316,6 +1331,8 @@ void APlanetWorld::UpdateStarBrightness()
 void APlanetWorld::Generate()
 {
 	EnsureGeneratedComponents();
+	bHasHome = false;
+	bHasDock = false;
 
 	// Atmosphere scaled down to a tiny planet (units are km)
 	const float RadiusKm = Radius / 100000.f;
@@ -1338,6 +1355,7 @@ void APlanetWorld::Generate()
 
 	BuildMeshLibrary();
 	PlanWaterways();
+	FindHomeSite(FindSpawnDirection());
 	BuildTerrain();
 	BuildOcean();
 	BuildGasGiant();
