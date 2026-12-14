@@ -878,13 +878,13 @@ void APlanetHUD::DrawItemCard(const APlanetCharacter* C)
 	Text(Sp.MaterialName.IsEmpty() ? FString(TEXT("—")) : Sp.MaterialName, X + 12.f * S, Y, 10.f, Dim);
 	Y += 19.f * S;
 	// Weight on a log scale (50 g .. 20 kg)
-	const FString WT = M < 1.f ? FString::Printf(TEXT("%.0f g"), M * 1000.f) : FString::Printf(TEXT("%.1f kg"), M);
+	const FString WeightText = M < 1.f ? FString::Printf(TEXT("%.0f g"), M * 1000.f) : FString::Printf(TEXT("%.1f kg"), M);
 	Text(TEXT("重量"), X + 12.f * S, Y, 10.f, Dim);
 	const float F = FMath::Clamp(FMath::Loge(M / 0.05f) / FMath::Loge(20.f / 0.05f), 0.02f, 1.f);
 	const float BX = X + 46.f * S, BW = W - 46.f * S - 70.f * S;
 	Rect(BX, Y + 4.f * S, BW, 7.f * S, FLinearColor(0.06f, 0.08f, 0.11f, 0.95f));
 	Rect(BX, Y + 4.f * S, BW * F, 7.f * S, FMath::Lerp(FLinearColor(0.45f, 0.85f, 0.5f), FLinearColor(1.f, 0.4f, 0.32f), FMath::Clamp((M - 1.f) / 12.f, 0.f, 1.f)));
-	Text(WT, BX + BW + 6.f * S, Y - 1.f * S, 11.f, FLinearColor::White, true);
+	Text(WeightText, BX + BW + 6.f * S, Y - 1.f * S, 11.f, FLinearColor::White, true);
 	Y += 19.f * S;
 	Text(FString::Printf(TEXT("尺寸  %.0f × %.0f × %.0f cm  ·  %.1f L"), D.X, D.Y, D.Z, P->GetVolumeLiters()), X + 12.f * S, Y, 10.f, Dim);
 	Y += 21.f * S;

@@ -291,7 +291,7 @@ void APlanetWorld::PlanWaterways()
 	Waterways.Sort([](const FWaterway& A, const FWaterway& B) { return A.Length > B.Length; });
 
 	// ---- Segments, filed by every cell they come within reach of ----
-	const float Reach = WaterwayCutHalf + 10.f;
+	const float SegReach = WaterwayCutHalf + 10.f;
 	for (const FWaterway& W : Waterways)
 	{
 		for (int32 k = 0; k + 1 < W.Dirs.Num(); ++k)
@@ -299,11 +299,11 @@ void APlanetWorld::PlanWaterways()
 			const int32 s = WaterSegA.Add(W.Dirs[k]);
 			WaterSegB.Add(W.Dirs[k + 1]);
 			const FVector A = W.Dirs[k] * Radius, B = W.Dirs[k + 1] * Radius;
-			const FIntVector Lo = WCell(A.ComponentMin(B) - FVector(Reach)), Hi = WCell(A.ComponentMax(B) + FVector(Reach));
+			const FIntVector Lo = WCell(A.ComponentMin(B) - FVector(SegReach)), Hi = WCell(A.ComponentMax(B) + FVector(SegReach));
 			for (int32 z = Lo.Z; z <= Hi.Z; ++z) for (int32 y = Lo.Y; y <= Hi.Y; ++y) for (int32 x = Lo.X; x <= Hi.X; ++x)
 			{
 				const FVector CellMid = (FVector(x, y, z) + 0.5f) * SegCell;
-				if (FMath::PointDistToSegment(CellMid, A, B) <= Reach + SegCell * 0.87f) WaterCells.FindOrAdd(FIntVector(x, y, z)).Add(s);
+				if (FMath::PointDistToSegment(CellMid, A, B) <= SegReach + SegCell * 0.87f) WaterCells.FindOrAdd(FIntVector(x, y, z)).Add(s);
 			}
 		}
 	}
