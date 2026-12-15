@@ -253,6 +253,7 @@ private:
 	void SpawnPlane();   // PlanetPlane.cpp
 	UPROPERTY(Transient) TObjectPtr<APlanetSkyDeck> SkyDeck;
 	void SpawnSkyDeck();   // PlanetSkyDeck.cpp
+	void SpawnInfoScreen();   // PlanetInfoScreen.cpp: Beijing time and weather by the front door
 	bool bHasDock = false;
 	FVector DockT = FVector::ZeroVector;
 	float DockS0 = 0.f, DockS1 = 0.f, BoatS = 0.f, BoatLat = 0.f;

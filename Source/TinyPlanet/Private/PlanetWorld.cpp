@@ -1437,11 +1437,10 @@ void APlanetWorld::LoadClockCity()
 {
 	if (bClockLoaded) return;
 	bClockLoaded = true;
-	FString Key;
-	if (GConfig && GConfig->GetString(TEXT("TinyPlanet.Clock"), TEXT("City"), Key, GGameUserSettingsIni))
-	{
-		ClockCity = PlanetClock::FindCity(Key);
-	}
+	// Beijing time unless another city (or "Local" = this device's own clock) was picked in the clock panel
+	FString Key = TEXT("Beijing");
+	if (GConfig) GConfig->GetString(TEXT("TinyPlanet.Clock"), TEXT("City"), Key, GGameUserSettingsIni);
+	ClockCity = PlanetClock::FindCity(Key);
 }
 
 void APlanetWorld::SetClockCity(int32 CityIndex)
@@ -1563,6 +1562,7 @@ void APlanetWorld::BeginPlay()
 	SpawnPlane();
 	SpawnSkyDeck();
 	SpawnHomeInteractables();
+	SpawnInfoScreen();
 }
 
 void APlanetWorld::Tick(float DeltaSeconds)
