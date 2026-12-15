@@ -244,7 +244,14 @@ UStaticMesh* FLowPolyMeshBuilder::Build(UObject* Outer, FName Name, const TArray
 	if (Bad > 0) UE_LOG(LogTemp, Warning, TEXT("TinyPlanet: %s dropped %d of %d triangles with NaN data"), *Name.ToString(), Bad, Tris.Num());
 
 	UStaticMesh* Mesh = NewObject<UStaticMesh>(Outer, Name, RF_Transient);
-	for (int32 k = 0; k < NumSlots; ++k) Mesh->GetStaticMaterials().Add(FStaticMaterial(Materials.IsValidIndex(k) ? Materials[k] : nullptr, Slots[k], Slots[k]));
+	for (int32 k = 0; k < NumSlots; ++k)
+	{
+#if WITH_EDITORONLY_DATA
+		Mesh->GetStaticMaterials().Add(FStaticMaterial(Materials.IsValidIndex(k) ? Materials[k] : nullptr, Slots[k], Slots[k]));
+#else
+		Mesh->GetStaticMaterials().Add(FStaticMaterial(Materials.IsValidIndex(k) ? Materials[k] : nullptr, Slots[k]));   // (no imported slot name in a cooked game)
+#endif
+	}
 
 	UStaticMesh::FBuildMeshDescriptionsParams Params;
 	Params.bFastBuild = true;

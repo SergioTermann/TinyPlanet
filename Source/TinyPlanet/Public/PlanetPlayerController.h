@@ -4,6 +4,8 @@
 #include "GameFramework/PlayerController.h"
 #include "PlanetPlayerController.generated.h"
 
+class APlanetInteractable;
+
 /** Keeps the camera horizon aligned with the local gravity while walking around a sphere. */
 UCLASS()
 class TINYPLANET_API APlanetPlayerController : public APlayerController
@@ -31,8 +33,13 @@ public:
 		FVector2D Half = FVector2D::ZeroVector;   // pills (Radius == 0)
 		bool bHold = true;        // false: press + release on the touch (a tap)
 		bool bAccent = false;
+		bool bChip = false;       // an action of the "nearby" list
+		bool bLabel = false;      // just text (a name in the "nearby" list), not a button
+		bool bPin = false;        // aim the action at Target (may be none: a vehicle)
+		TWeakObjectPtr<APlanetInteractable> Target;
 		bool Hit(const FVector2D& P, float Slop) const
 		{
+			if (bLabel) return false;
 			if (Radius > 0.f) return FVector2D::Distance(P, Center) <= Radius + Slop;
 			return FMath::Abs(P.X - Center.X) <= Half.X + Slop && FMath::Abs(P.Y - Center.Y) <= Half.Y + Slop;
 		}

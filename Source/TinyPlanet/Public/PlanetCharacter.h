@@ -67,6 +67,10 @@ public:
 	void Toast(const FString& Message);
 
 	APlanetInteractable* GetFocus() const { return Focus.Get(); }
+	/** Usable things within reach, best first (touch UI: they show up without aiming at them). */
+	void GatherNearby(TArray<APlanetInteractable*>& Out, int32 MaxCount) const;
+	/** Touch UI: the next action goes to this thing (nullptr = to nothing: a vehicle), for a moment. */
+	void PinFocus(APlanetInteractable* Target);
 	APlanetProp* GetHeld() const { return Held.Get(); }
 	APlanetBoard* GetBoard() const { return Board.Get(); }
 	bool IsSeated() const { return Seat.IsValid(); }
@@ -181,6 +185,8 @@ private:
 
 	UPROPERTY(VisibleAnywhere, Category = "Interaction") TObjectPtr<UPhysicsHandleComponent> Handle;
 	TWeakObjectPtr<APlanetInteractable> Focus;
+	TWeakObjectPtr<APlanetInteractable> PinnedFocus;
+	double PinnedUntil = 0.0;
 	TWeakObjectPtr<APlanetProp> Held;
 	float HoldDist = 30.f;
 	FQuat HoldRot = FQuat::Identity;

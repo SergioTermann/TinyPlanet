@@ -60,6 +60,8 @@ private:
 	TArray<FBarHit> BarHits;
 	/** Touch screen: the stick, the buttons (PlanetTouch.cpp). */
 	void DrawTouch(const APlanetCharacter* C);
+	// The game mark (a small ringed planet) centred at X,Y, Size across; PlanetTouch.cpp
+	void DrawLogoMark(float X, float Y, float Size);
 	bool bTouch = false;
 	float SafeL = 0.f, SafeR = 0.f;
 

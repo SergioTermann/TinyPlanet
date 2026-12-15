@@ -24,7 +24,7 @@
 namespace
 {
 	// Runtime UFont wrapping Slate's default composite font (CJK fallback), so Chinese text renders
-	FSlateFontInfo UIFont(float Size, bool bBold)
+	FSlateFontInfo HudFont(float Size, bool bBold)
 	{
 		return PlanetFont::Get(Size, bBold);
 	}
@@ -56,7 +56,7 @@ APlanetWorld* APlanetHUD::FindPlanet() const
 
 void APlanetHUD::Text(const FString& Str, float X, float Y, float Size, const FLinearColor& Color, bool bBold, bool bCentre)
 {
-	FCanvasTextItem Item(FVector2D(X, Y), FText::FromString(Str), UIFont(Size * S, bBold), Color);
+	FCanvasTextItem Item(FVector2D(X, Y), FText::FromString(Str), HudFont(Size * S, bBold), Color);
 	Item.bCentreX = bCentre;
 	Item.EnableShadow(FLinearColor(0.f, 0.f, 0.f, 0.75f));
 	Canvas->DrawItem(Item);
@@ -66,7 +66,7 @@ FVector2D APlanetHUD::Measure(const FString& Str, float Size, bool bBold) const
 {
 	if (!FSlateApplication::IsInitialized()) return FVector2D(Str.Len() * Size * S, Size * S * 1.4f);
 	const TSharedRef<FSlateFontMeasure> M = FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
-	return M->Measure(Str, UIFont(Size * S, bBold));
+	return M->Measure(Str, HudFont(Size * S, bBold));
 }
 
 void APlanetHUD::Rect(float X, float Y, float W, float H, const FLinearColor& Color)
@@ -121,7 +121,13 @@ void APlanetHUD::DrawHUD()
 		DrawTouch(C);
 		return;
 	}
-	Text(TEXT("TINY PLANET"), X, Y, 13.f, Accent, true);
+	{
+		// the game mark: a little ringed planet, then the name
+		const float Mark = 20.f * S;
+		const FVector2D TSz = Measure(TEXT("TINY PLANET"), 13.f, true);
+		DrawLogoMark(X + Mark * 0.5f, Y + TSz.Y * 0.5f, Mark);
+		Text(TEXT("TINY PLANET"), X + Mark + 6.f * S, Y, 13.f, Accent, true);
+	}
 	Y += Line * 1.15f;
 	if (!bBusy && !bTouch)
 	{
@@ -238,6 +244,9 @@ void APlanetHUD::DrawPrompt(const APlanetCharacter* C)
 		Canvas->DrawItem(Dot2);
 	}
 
+	// Touch screens get tappable actions in the "nearby" list instead of key hints (PlanetTouch.cpp)
+	if (bTouch) return;
+
 	TArray<FString> Lines;
 	const APlanetProp* Look = C->GetInspected();
 	if (Look)
@@ -313,12 +322,14 @@ void APlanetHUD::DrawWriting(const APlanetCharacter* C)
 
 	if (B->IsTyped())
 	{
+		if (bTouch) return;   // on a phone the text box sits up here itself
 		// The text box below has the keys; up here just how the text fits
 		const FString Info = FString::Printf(TEXT("%s · %d 字 · 字高 %.1f cm · %d 行%s"), *B->DisplayName, B->GetTypedText().Len(), B->GetFittedTextCm(), B->GetDrawnLines(),
 			B->IsTextOverflowing() ? TEXT(" · 写不下了，后面的放不上去") : TEXT(""));
 		const FVector2D IS = Measure(Info, 12.f);
-		Rect(CX - IS.X * 0.5f - 14.f * S, 14.f * S, IS.X + 28.f * S, IS.Y + 10.f * S, FLinearColor(0.02f, 0.04f, 0.08f, 0.6f));
-		Text(Info, CX, 19.f * S, 12.f, B->IsTextOverflowing() ? FLinearColor(1.f, 0.6f, 0.4f) : Soft, false, true);
+		const float Top = bTouch ? Canvas->ClipY * 0.1f : 14.f * S;   // under the "返回" button on a phone
+		Rect(CX - IS.X * 0.5f - 14.f * S, Top, IS.X + 28.f * S, IS.Y + 10.f * S, FLinearColor(0.02f, 0.04f, 0.08f, 0.6f));
+		Text(Info, CX, Top + 5.f * S, 12.f, B->IsTextOverflowing() ? FLinearColor(1.f, 0.6f, 0.4f) : Soft, false, true);
 		return;
 	}
 
@@ -761,7 +772,7 @@ void APlanetHUD::DrawPhotoThumb(const APlanetCharacter* C)
 	FCanvasTileItem Tile(FVector2D(X, Y), C->PhotoThumb->GetResource(), FVector2D(TW, TH), FLinearColor(1.f, 1.f, 1.f, A));
 	Tile.BlendMode = SE_BLEND_Translucent;
 	Canvas->DrawItem(Tile);
-	FCanvasTextItem Cap(FVector2D(X + TW * 0.5f, Y + TH + 4.f * S), FText::FromString(FString::Printf(TEXT("已保存 %s"), *C->LastPhotoName)), UIFont(9.5f * S, false), FLinearColor(0.15f, 0.15f, 0.18f, A));
+	FCanvasTextItem Cap(FVector2D(X + TW * 0.5f, Y + TH + 4.f * S), FText::FromString(FString::Printf(TEXT("已保存 %s"), *C->LastPhotoName)), HudFont(9.5f * S, false), FLinearColor(0.15f, 0.15f, 0.18f, A));
 	Cap.bCentreX = true;
 	Canvas->DrawItem(Cap);
 }

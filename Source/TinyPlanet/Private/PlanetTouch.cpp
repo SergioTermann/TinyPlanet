@@ -12,12 +12,14 @@
 #include "PlanetCharacter.h"
 #include "PlanetHUD.h"
 #include "PlanetVehicle.h"
+#include "PlanetInteract.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/Canvas.h"
 #include "CanvasItem.h"
 #include "RenderUtils.h"
 #include "InputKeyEventArgs.h"
+#include "InputActionValue.h"
 #include "GameFramework/InputSettings.h"
 #include "GenericPlatform/GenericApplication.h"
 #include "GenericPlatform/IInputInterface.h"
@@ -110,6 +112,8 @@ void APlanetPlayerController::LayoutTouch()
 		FDisplayMetrics::RebuildDisplayMetrics(DM);
 		const float DW = FMath::Max(1, DM.PrimaryDisplayWidth);
 		SafeInsets = FVector2D(DM.TitleSafePaddingSize.X / DW * VW, DM.TitleSafePaddingSize.Z / DW * VW);
+		UE_LOG(LogTemp, Log, TEXT("[TPTouch] viewport %dx%d display %dx%d safe pad %s -> insets %s"),
+			VW, VH, DM.PrimaryDisplayWidth, DM.PrimaryDisplayHeight, *DM.TitleSafePaddingSize.ToString(), *SafeInsets.ToString());
 	}
 
 	const float W = VW, H = VH, U = H / 100.f;
@@ -126,7 +130,7 @@ void APlanetPlayerController::LayoutTouch()
 	auto Pill = [&](FName Id, const FString& Label, const FKey& Key, float X, float Y, float HalfW, bool bAccent = false)
 	{
 		FTouchButton B;
-		B.Id = Id; B.Label = Label; B.Key = Key; B.Center = FVector2D(X, Y); B.Half = FVector2D(HalfW * U, 3.4f * U); B.bAccent = bAccent;
+		B.Id = Id; B.Label = Label; B.Key = Key; B.Center = FVector2D(X, Y); B.Half = FVector2D(HalfW * U, 3.0f * U); B.bAccent = bAccent;
 		TouchButtons.Add(B);
 	};
 
@@ -187,6 +191,7 @@ void APlanetPlayerController::LayoutTouch()
 	}
 	if (bBoard)
 	{
+		if (C->GetBoard()->IsTyped()) return;   // typing: the text box has the keys, "返回" / 写完 end it
 		const TCHAR* Pens[] = { TEXT("笔 1"), TEXT("笔 2"), TEXT("笔 3"), TEXT("笔 4") };
 		const FKey PenKeys[] = { EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four };
 		for (int32 i = 0; i < 4; ++i) Pill(FName(*FString::Printf(TEXT("Pen%d"), i)), Pens[i], PenKeys[i], RX - 8.f * U, (24.f + i * 9.f) * U, 6.f);
@@ -202,6 +207,81 @@ void APlanetPlayerController::LayoutTouch()
 
 	const APlanetVehicle* V = C ? C->GetDrivenVehicle() : nullptr;
 	const FString Noun = V ? V->GetNoun() : FString();
+
+	// ---- Nearby: what is in reach and what you can do with it, without aiming ----
+	if (C && !V && !C->IsSeated())
+	{
+		const float X0 = W * 0.63f;
+		const float RowH = 8.4f * U;
+		float Y = H * 0.36f;
+		int32 Row = 0;
+		auto Name = [&](const FString& Text)
+		{
+			FTouchButton B;
+			B.Id = FName(*FString::Printf(TEXT("Name%d"), Row)); B.Label = Text; B.bLabel = true;
+			B.Center = FVector2D(X0 - 1.6f * U, Y);
+			TouchButtons.Add(B);
+		};
+		float X = X0;
+		auto Chip = [&](const TCHAR* Id, const FString& Label, const FKey& Key, APlanetInteractable* Target, bool bPin, bool bPrimary)
+		{
+			if (Label.IsEmpty()) return;
+			const float Half = 1.1f * Label.Len() + 2.2f;
+			FTouchButton B;
+			B.Id = FName(*FString::Printf(TEXT("%s%d"), Id, Row)); B.Label = Label; B.Key = Key;
+			B.Center = FVector2D(X + Half * U, Y); B.Half = FVector2D(Half * U, 3.2f * U);
+			B.bChip = true; B.bAccent = bPrimary; B.bPin = bPin; B.Target = Target;
+			TouchButtons.Add(B);
+			X += (2.f * Half + 1.2f) * U;
+		};
+		auto NextRow = [&]() { Y += RowH; X = X0; ++Row; };
+
+		if (APlanetProp* Look = C->GetInspected())
+		{
+			Name(Look->DisplayName);
+			Chip(TEXT("Done"), TEXT("看完了"), EKeys::X, nullptr, false, true);
+			if (C->IsInspectingInHand())
+			{
+				Chip(TEXT("Use"), Look->GetUsePrompt(C), EKeys::E, nullptr, false, false);
+				Chip(TEXT("Open"), Look->GetOpenPrompt(), EKeys::Z, Look, true, false);
+				Chip(TEXT("Drop"), TEXT("放下"), EKeys::LeftMouseButton, nullptr, false, false);
+			}
+			NextRow();
+		}
+		else if (APlanetProp* Held = C->GetHeld())
+		{
+			Name(Held->DisplayName);
+			Chip(TEXT("Use"), Held->GetUsePrompt(C), EKeys::E, nullptr, false, true);
+			Chip(TEXT("Drop"), TEXT("放下"), EKeys::LeftMouseButton, nullptr, false, false);
+			Chip(TEXT("Throw"), TEXT("扔"), EKeys::RightMouseButton, nullptr, false, false);
+			Chip(TEXT("Look"), TEXT("观察"), EKeys::X, nullptr, false, false);
+			Chip(TEXT("Open"), Held->GetOpenPrompt(), EKeys::Z, Held, true, false);
+			NextRow();
+		}
+		else
+		{
+			TArray<APlanetInteractable*> Near;
+			C->GatherNearby(Near, 3);
+			for (APlanetInteractable* I : Near)
+			{
+				APlanetProp* P = Cast<APlanetProp>(I);
+				Name(I->DisplayName);
+				Chip(TEXT("Use"), I->GetUsePrompt(C), EKeys::E, I, true, true);
+				if (P && P->CanCarry()) Chip(TEXT("Grab"), TEXT("拿起"), EKeys::LeftMouseButton, I, true, I->GetUsePrompt(C).IsEmpty());
+				if (P) Chip(TEXT("Open"), P->GetOpenPrompt(), EKeys::Z, I, true, false);
+				if (P) Chip(TEXT("Look"), TEXT("观察"), EKeys::X, I, true, false);
+				NextRow();
+			}
+			if (const APlanetVehicle* Car = C->GetEnterableVehicle())
+			{
+				const FString N = Car->GetNoun();
+				Name(N == TEXT("boat") ? TEXT("小船") : N == TEXT("plane") ? TEXT("飞机") : TEXT("汽车"));
+				Chip(TEXT("Drive"), N == TEXT("boat") ? TEXT("开船") : N == TEXT("plane") ? TEXT("开飞机") : TEXT("驾驶"), EKeys::E, nullptr, true, true);
+				NextRow();
+			}
+		}
+	}
+
 	const bool bPlane = Noun == TEXT("plane"), bBoat = Noun == TEXT("boat");
 	FString JumpLabel = TEXT("跳"), UseLabel = TEXT("用"), DashLabel = TEXT("冲");
 	if (V)
@@ -212,14 +292,13 @@ void APlanetPlayerController::LayoutTouch()
 	}
 	else if (C && C->IsSeated()) JumpLabel = TEXT("起身");
 	Round("Jump", JumpLabel, EKeys::SpaceBar, RX - 13.f * U, H - 17.f * U, 10.f, true);
-	Round("Use", UseLabel, EKeys::E, RX - 33.f * U, H - 10.f * U, 7.f);
+	if (V) Round("Use", UseLabel, EKeys::E, RX - 33.f * U, H - 10.f * U, 7.f);   // on foot the "nearby" list has the actions
 	Round("Dash", DashLabel, EKeys::LeftShift, RX - 11.f * U, H - 40.f * U, 6.5f);
 	const bool bDown = bPlane || (C && !V && (C->IsFlyingMode() || C->bJetting || C->GlideBlend > 0.3f));
 	if (bDown) Round("Down", bPlane ? TEXT("俯冲") : TEXT("降"), EKeys::LeftControl, RX - 29.f * U, H - 30.f * U, 6.5f);
 	if (!V)
 	{
 		Round("Fly", C && C->IsFlyingMode() ? TEXT("落地") : TEXT("飞"), EKeys::F, RX - 47.f * U, H - 21.f * U, 5.5f);
-		if (C && C->GetHeld()) Round("Throw", TEXT("扔"), EKeys::RightMouseButton, RX - 44.f * U, H - 37.f * U, 5.5f);
 	}
 }
 
@@ -232,8 +311,20 @@ void APlanetPlayerController::TouchLook(const FVector2D& Delta)
 	const UInputSettings* IS = GetDefault<UInputSettings>();
 	const float Scale = IS && IS->bEnableLegacyInputScales ? 2.5f : 1.f;
 	const float K = 190.f / VW / Scale;
-	SendAxis(EKeys::MouseX, Delta.X * K);
-	SendAxis(EKeys::MouseY, -Delta.Y * K);   // the mouse's Y axis points up
+	// Straight into the character's look handler with the value the mouse mapping would produce
+	// (the mapping negates the mouse's upward Y, so a finger moving down gives +Y here). Simulated
+	// MouseX/MouseY events don't work for this: UPlayerInput smooths mouse axes by their sample
+	// rate, and with no real mouse on a phone the synthetic deltas are smoothed away to nothing.
+	const FVector2D Value(Delta.X * K, Delta.Y * K);
+	if (APlanetCharacter* C = Cast<APlanetCharacter>(GetPawn()))
+	{
+		C->Look(FInputActionValue(Value));
+	}
+	else
+	{
+		AddYawInput(Value.X);
+		AddPitchInput(Value.Y);
+	}
 }
 
 bool APlanetPlayerController::InputTouch(const FInputDeviceId DeviceId, uint32 Handle, ETouchType::Type Type, const FVector2D& Loc,
@@ -267,6 +358,10 @@ bool APlanetPlayerController::InputTouch(const FInputDeviceId DeviceId, uint32 H
 			F.Button = B.Id;
 			F.Key = B.Key;
 			Fingers.Add(Handle, F);
+			if (B.bPin)
+			{
+				if (APlanetCharacter* PC = Cast<APlanetCharacter>(GetPawn())) PC->PinFocus(B.Target.Get());
+			}
 			if (F.Key.IsValid()) SendKey(F.Key, IE_Pressed);
 			return true;
 		}
@@ -383,12 +478,7 @@ bool APlanetPlayerController::InputTouch(const FInputDeviceId DeviceId, uint32 H
 			SendKey(EKeys::LeftMouseButton, IE_Released);
 			break;
 		case EFinger::Look:
-			// A quick tap = a left click (pick up / put down, the shutter in photo mode)
-			if (!F->bMoved && FPlatformTime::Seconds() - F->T0 < 0.3)
-			{
-				SendKey(EKeys::LeftMouseButton, IE_Pressed);
-				SendKey(EKeys::LeftMouseButton, IE_Released);
-			}
+			// No tap-to-click on the view: picking up and putting down are buttons of the "nearby" list
 			PinchDist = 0.f;
 			break;
 		}
@@ -402,6 +492,10 @@ void APlanetPlayerController::PlayerTick(float DeltaTime)
 {
 	if (IsTouchUI())
 	{
+#if PLATFORM_IOS || PLATFORM_ANDROID
+		// Development builds draw renderer warnings in red over the HUD; keep the phone screen clean
+		GAreScreenMessagesEnabled = false;
+#endif
 		LayoutTouch();
 
 		// The stick, every frame like a real gamepad
@@ -424,85 +518,333 @@ void APlanetPlayerController::PlayerTick(float DeltaTime)
 
 // ---------------------------------------------------------------- HUD
 
+// ---- Touch controls: frosted glass, vector icons ----------------------------------------------------
+
+namespace TouchArt
+{
+	// sRGB in, the canvas's linear colour out
+	static FLinearColor Col(uint8 R, uint8 G, uint8 B, float A)
+	{
+		FLinearColor L = FLinearColor(FColor(R, G, B));
+		L.A = A;
+		return L;
+	}
+
+	// An outline point with its outward normal, so a shape can be grown, shrunk or feathered exactly
+	struct FTouchEdge { FVector2D P, N; };
+
+	// Rounded rectangle (a circle when HalfW == HalfH == Corner), counter-clockwise from the right
+	static void RoundRect(const FVector2D& C, float HalfW, float HalfH, float Corner, TArray<FTouchEdge>& Out)
+	{
+		Out.Reset();
+		Corner = FMath::Min(Corner, FMath::Min(HalfW, HalfH));
+		const int32 Seg = FMath::Clamp(FMath::RoundToInt(Corner * 0.6f), 8, 24);
+		const FVector2D Centres[4] = {
+			FVector2D(C.X + HalfW - Corner, C.Y + HalfH - Corner), FVector2D(C.X - HalfW + Corner, C.Y + HalfH - Corner),
+			FVector2D(C.X - HalfW + Corner, C.Y - HalfH + Corner), FVector2D(C.X + HalfW - Corner, C.Y - HalfH + Corner) };
+		for (int32 q = 0; q < 4; ++q)
+		{
+			for (int32 i = 0; i <= Seg; ++i)
+			{
+				const float A = (q * 0.5f + 0.5f * i / Seg) * PI;
+				const FVector2D N(FMath::Cos(A), FMath::Sin(A));
+				Out.Add({ Centres[q] + N * Corner, N });
+			}
+		}
+	}
+
+	struct FPainter
+	{
+		UCanvas* Canvas;
+		TArray<FCanvasUVTri> Tris;
+
+		void Tri(const FVector2D& A, const FVector2D& B, const FVector2D& C, const FLinearColor& CA, const FLinearColor& CB, const FLinearColor& CC)
+		{
+			FCanvasUVTri T;
+			T.V0_Pos = A; T.V1_Pos = B; T.V2_Pos = C;
+			T.V0_Color = CA; T.V1_Color = CB; T.V2_Color = CC;
+			Tris.Add(T);
+		}
+		void Flush()
+		{
+			if (Tris.Num() == 0) return;
+			FCanvasTriangleItem Item(Tris, GWhiteTexture);
+			Item.BlendMode = SE_BLEND_Translucent;
+			Canvas->DrawItem(Item);
+			Tris.Reset();
+		}
+		// Fill with a vertical gradient (Top -> Bottom) and a feathered 1 px edge
+		void Fill(const TArray<FTouchEdge>& E, const FVector2D& C, float HalfH, const FLinearColor& Top, const FLinearColor& Bottom, float Grow = 0.f)
+		{
+			auto At = [&](float Y) { return FMath::Lerp(Top, Bottom, FMath::Clamp((Y - (C.Y - HalfH)) / FMath::Max(2.f * HalfH, 1.f), 0.f, 1.f)); };
+			const FLinearColor Mid = At(C.Y);
+			for (int32 i = 0; i < E.Num(); ++i)
+			{
+				const FTouchEdge& A = E[i]; const FTouchEdge& B = E[(i + 1) % E.Num()];
+				const FVector2D PA = A.P + A.N * Grow, PB = B.P + B.N * Grow;
+				Tri(C, PA, PB, Mid, At(PA.Y), At(PB.Y));
+				// feather: 1 px fade to transparent
+				FLinearColor CA = At(PA.Y), CB = At(PB.Y), ZA = CA, ZB = CB; ZA.A = 0.f; ZB.A = 0.f;
+				const FVector2D QA = PA + A.N * 1.2f, QB = PB + B.N * 1.2f;
+				Tri(PA, QA, QB, CA, ZA, ZB);
+				Tri(PA, QB, PB, CA, ZB, CB);
+			}
+		}
+		// A band between two offsets of the outline, colour In -> Out across it
+		void Band(const TArray<FTouchEdge>& E, float D0, float D1, const FLinearColor& In, const FLinearColor& Out, float MinY = -1e9f, float MaxY = 1e9f)
+		{
+			for (int32 i = 0; i < E.Num(); ++i)
+			{
+				const FTouchEdge& A = E[i]; const FTouchEdge& B = E[(i + 1) % E.Num()];
+				if (A.P.Y < MinY || A.P.Y > MaxY || B.P.Y < MinY || B.P.Y > MaxY) continue;
+				const FVector2D A0 = A.P + A.N * D0, A1 = A.P + A.N * D1, B0 = B.P + B.N * D0, B1 = B.P + B.N * D1;
+				Tri(A0, A1, B1, In, Out, Out);
+				Tri(A0, B1, B0, In, Out, In);
+			}
+		}
+		// A hairline: solid core with soft sides
+		void Stroke(const TArray<FTouchEdge>& E, float Width, const FLinearColor& Color, float MinY = -1e9f, float MaxY = 1e9f)
+		{
+			FLinearColor Z = Color; Z.A = 0.f;
+			const float H = Width * 0.5f;
+			Band(E, -H, H * 0.f, Color, Color, MinY, MaxY);
+			Band(E, 0.f, H, Color, Color, MinY, MaxY);
+			Band(E, H, H + 1.f, Color, Z, MinY, MaxY);
+			Band(E, -H, -H - 1.f, Color, Z, MinY, MaxY);
+		}
+		// Soft drop shadow under a shape
+		void Shadow(const TArray<FTouchEdge>& E, const FVector2D& Offset, float Blur, float Alpha)
+		{
+			TArray<FTouchEdge> Moved = E;
+			for (FTouchEdge& M : Moved) M.P += Offset;
+			const FLinearColor In(0.f, 0.f, 0.f, Alpha), Out(0.f, 0.f, 0.f, 0.f);
+			Band(Moved, -Blur * 0.5f, Blur, In, Out);
+		}
+		// A round-capped thick polyline (icons)
+		void Line(const TArray<FVector2D>& P, float W, const FLinearColor& Color)
+		{
+			const float H = W * 0.5f;
+			for (int32 i = 0; i + 1 < P.Num(); ++i)
+			{
+				const FVector2D D = (P[i + 1] - P[i]).GetSafeNormal();
+				const FVector2D N(-D.Y, D.X);
+				Tri(P[i] + N * H, P[i + 1] + N * H, P[i + 1] - N * H, Color, Color, Color);
+				Tri(P[i] + N * H, P[i + 1] - N * H, P[i] - N * H, Color, Color, Color);
+			}
+			for (const FVector2D& Q : P) Dot(Q, H, Color, 10);
+		}
+		void Dot(const FVector2D& C, float R, const FLinearColor& Color, int32 N = 20)
+		{
+			for (int32 i = 0; i < N; ++i)
+			{
+				const float A0 = 2.f * PI * i / N, A1 = 2.f * PI * (i + 1) / N;
+				Tri(C, C + FVector2D(FMath::Cos(A0), FMath::Sin(A0)) * R, C + FVector2D(FMath::Cos(A1), FMath::Sin(A1)) * R, Color, Color, Color);
+			}
+		}
+		void Arc(const FVector2D& C, float R, float A0, float A1, float W, const FLinearColor& Color)
+		{
+			TArray<FVector2D> P;
+			const int32 N = 16;
+			for (int32 i = 0; i <= N; ++i)
+			{
+				const float A = FMath::Lerp(A0, A1, float(i) / N);
+				P.Add(C + FVector2D(FMath::Cos(A), FMath::Sin(A)) * R);
+			}
+			Line(P, W, Color);
+		}
+	};
+
+	// Vector icons in a box of half-size S around C; false if the button has no icon (label only)
+	static bool Icon(FPainter& P, FName Id, const FString& Label, const FVector2D& C, float S, const FLinearColor& Col)
+	{
+		const float W = FMath::Max(2.f, S * 0.2f);
+		auto V = [&](float X, float Y) { return C + FVector2D(X, Y) * S; };
+		auto Chevron = [&](float Y, bool bUp) { const float D = bUp ? 1.f : -1.f; P.Line({ V(-0.62f, Y + 0.34f * D), V(0.f, Y - 0.3f * D), V(0.62f, Y + 0.34f * D) }, W, Col); };
+		if (Id == "Jump")
+		{
+			if (Label == TEXT("手刹") || Label == TEXT("熄火"))
+			{
+				P.Arc(C, S * 0.72f, PI * 0.72f, PI * 2.28f, W, Col);   // a stop ring
+				P.Line({ V(0.f, -0.95f), V(0.f, -0.15f) }, W, Col);
+				return true;
+			}
+			if (Label == TEXT("起身")) { Chevron(0.05f, true); P.Line({ V(-0.62f, 0.62f), V(0.62f, 0.62f) }, W, Col); return true; }
+			Chevron(-0.28f, true); Chevron(0.32f, true);           // jump / climb
+			return true;
+		}
+		if (Id == "Down") { Chevron(-0.28f, false); Chevron(0.32f, false); return true; }
+		if (Id == "Dash")
+		{
+			P.Line({ V(-0.7f, -0.62f), V(-0.08f, 0.f), V(-0.7f, 0.62f) }, W, Col);
+			P.Line({ V(0.f, -0.62f), V(0.62f, 0.f), V(0.f, 0.62f) }, W, Col);
+			return true;
+		}
+		if (Id == "Fly")
+		{
+			if (Label == TEXT("落地")) { Chevron(-0.05f, false); P.Line({ V(-0.7f, 0.62f), V(0.7f, 0.62f) }, W, Col); return true; }
+			// a bird in flight: two wings, an M
+			P.Line({ V(-0.95f, 0.05f), V(-0.68f, -0.32f), V(-0.4f, -0.38f), V(-0.16f, -0.12f), V(0.f, 0.2f) }, W, Col);
+			P.Line({ V(0.f, 0.2f), V(0.16f, -0.12f), V(0.4f, -0.38f), V(0.68f, -0.32f), V(0.95f, 0.05f) }, W, Col);
+			return true;
+		}
+		if (Id == "Use")
+		{
+			if (Label.StartsWith(TEXT("下")))
+			{
+				// out of the door: a bracket and an arrow leaving it
+				P.Line({ V(-0.05f, -0.72f), V(-0.72f, -0.72f), V(-0.72f, 0.72f), V(-0.05f, 0.72f) }, W, Col);
+				P.Line({ V(-0.25f, 0.f), V(0.78f, 0.f) }, W, Col);
+				P.Line({ V(0.42f, -0.36f), V(0.78f, 0.f), V(0.42f, 0.36f) }, W, Col);
+				return true;
+			}
+			// a hand reaching: an open ring around a dot
+			P.Arc(C, S * 0.72f, 0.f, 2.f * PI, W, Col);
+			P.Dot(C, S * 0.24f, Col);
+			return true;
+		}
+		if (Id == "Throw")
+		{
+			P.Arc(V(0.f, 0.6f), S * 0.85f, PI * 1.05f, PI * 1.85f, W, Col);
+			const FVector2D Tip = V(0.f, 0.6f) + FVector2D(FMath::Cos(PI * 1.85f), FMath::Sin(PI * 1.85f)) * S * 0.85f;
+			P.Line({ Tip + FVector2D(-0.42f, -0.12f) * S, Tip, Tip + FVector2D(-0.02f, 0.42f) * S }, W, Col);
+			return true;
+		}
+		if (Id == "Prev") { Chevron(0.f, true); return true; }
+		if (Id == "Next") { Chevron(0.f, false); return true; }
+		if (Id == "Enter") { P.Line({ V(-0.62f, 0.02f), V(-0.15f, 0.48f), V(0.66f, -0.45f) }, W, Col); return true; }
+		if (Id == "Shutter") { P.Arc(C, S * 0.7f, 0.f, 2.f * PI, W, Col); P.Dot(C, S * 0.42f, Col); return true; }
+		return false;
+	}
+}
+
 void APlanetHUD::DrawTouch(const APlanetCharacter* C)
 {
+	using namespace TouchArt;
 	const APlanetPlayerController* PC = Cast<APlanetPlayerController>(PlayerOwner);
 	if (!PC || !bTouch || !Canvas) return;
 	const float U = Canvas->ClipY / 100.f;
+	FPainter P{ Canvas };
+	TArray<FTouchEdge> E;
 
-	auto Circle = [&](const FVector2D& P, float Rad, const FLinearColor& Fill, const FLinearColor& Ring, float Thick)
-	{
-		if (Fill.A > 0.f)
-		{
-			// a triangle fan in the fill colour
-			TArray<FCanvasUVTri> Tris;
-			const int32 N = 40;
-			for (int32 i = 0; i < N; ++i)
-			{
-				const float A0 = 2.f * PI * i / N, A1 = 2.f * PI * (i + 1) / N;
-				FCanvasUVTri T;
-				T.V0_Pos = P;
-				T.V1_Pos = P + FVector2D(FMath::Cos(A0), FMath::Sin(A0)) * Rad;
-				T.V2_Pos = P + FVector2D(FMath::Cos(A1), FMath::Sin(A1)) * Rad;
-				T.V0_Color = T.V1_Color = T.V2_Color = Fill;
-				Tris.Add(T);
-			}
-			FCanvasTriangleItem Disc(Tris, GWhiteTexture);
-			Disc.BlendMode = SE_BLEND_Translucent;
-			Canvas->DrawItem(Disc);
-		}
-		if (Ring.A > 0.f)
-		{
-			const int32 N = 48;
-			for (int32 i = 0; i < N; ++i)
-			{
-				const float A0 = 2.f * PI * i / N, A1 = 2.f * PI * (i + 1) / N;
-				DrawLine(P.X + FMath::Cos(A0) * Rad, P.Y + FMath::Sin(A0) * Rad, P.X + FMath::Cos(A1) * Rad, P.Y + FMath::Sin(A1) * Rad, Ring, Thick);
-			}
-		}
-	};
+	// Flat and quiet: see-through dark discs, a thin white ring, white glyphs
+	const FLinearColor Base = Col(0, 0, 0, 0.30f), BaseDown = Col(255, 255, 255, 0.30f);
+	const FLinearColor Ring = Col(255, 255, 255, 0.55f), RingDown = Col(255, 255, 255, 0.95f);
+	const FLinearColor Ink = Col(255, 255, 255, 0.96f), Dark = Col(22, 26, 34, 1.f);
+	const FLinearColor ChipLight = Col(255, 255, 255, 0.92f), ChipLightDown = Col(214, 220, 230, 0.95f);
 
 	// ---- The stick ----
 	if (!(C && (C->IsClockPanelOpen() || C->GetBoard() || C->IsPhotoMode())))
 	{
 		FVector2D O, K;
 		float Rad = 0.f;
-		if (PC->GetStick(O, K, Rad))
+		const bool bHeld = PC->GetStick(O, K, Rad);
+		if (!bHeld) O = K = FVector2D(SafeL + 24.f * U, Canvas->ClipY - 24.f * U);
+		const float A = bHeld ? 1.f : 0.65f;
+		RoundRect(O, Rad, Rad, Rad, E);
+		P.Fill(E, O, Rad, Col(0, 0, 0, 0.16f * A), Col(0, 0, 0, 0.16f * A));
+		P.Stroke(E, 1.5f * S, Col(255, 255, 255, 0.42f * A));
+		for (int32 i = 0; i < 4; ++i)
 		{
-			Circle(O, Rad, FLinearColor(0.f, 0.f, 0.f, 0.22f), FLinearColor(1.f, 1.f, 1.f, 0.55f), 2.f * S);
-			Circle(K, Rad * 0.42f, FLinearColor(1.f, 1.f, 1.f, 0.45f), FLinearColor(1.f, 1.f, 1.f, 0.8f), 2.f * S);
+			const FVector2D D(FMath::Cos(i * HALF_PI), FMath::Sin(i * HALF_PI));
+			const FVector2D T(-D.Y, D.X);
+			const FVector2D Tip = O + D * Rad * 0.84f;
+			P.Line({ Tip - D * 2.4f * S + T * 2.8f * S, Tip, Tip - D * 2.4f * S - T * 2.8f * S }, 1.6f * S, Col(255, 255, 255, 0.45f * A));
 		}
-		else
-		{
-			// Where to put the thumb
-			const FVector2D Home(SafeL + 24.f * U, Canvas->ClipY - 24.f * U);
-			Circle(Home, Rad, FLinearColor(0.f, 0.f, 0.f, 0.12f), FLinearColor(1.f, 1.f, 1.f, 0.28f), 1.5f * S);
-			Circle(Home, Rad * 0.42f, FLinearColor(1.f, 1.f, 1.f, 0.16f), FLinearColor(1.f, 1.f, 1.f, 0.35f), 1.5f * S);
-		}
+		const float KR = Rad * 0.38f;
+		RoundRect(K, KR, KR, KR, E);
+		P.Fill(E, K, KR, Col(255, 255, 255, 0.55f * A), Col(255, 255, 255, 0.55f * A));
+		P.Stroke(E, 1.5f * S, Col(255, 255, 255, 0.85f * A));
+		P.Flush();
 	}
 
-	// ---- Buttons ----
+	// ---- Buttons, names and the actions next to them ----
 	const TArray<APlanetPlayerController::FTouchButton>& Buttons = PC->GetTouchButtons();
 	for (int32 i = 0; i < Buttons.Num(); ++i)
 	{
 		const APlanetPlayerController::FTouchButton& B = Buttons[i];
-		const bool bDown = PC->IsTouchButtonDown(i);
-		const FLinearColor Fill = bDown ? FLinearColor(1.f, 1.f, 1.f, 0.42f)
-			: B.bAccent ? FLinearColor(0.12f, 0.32f, 0.55f, 0.5f) : FLinearColor(0.02f, 0.04f, 0.08f, 0.42f);
-		const FLinearColor Ring(1.f, 1.f, 1.f, bDown ? 0.95f : 0.6f);
-		const float Size = B.Radius > 0.f ? FMath::Clamp(B.Radius / S * (B.Label.Len() > 2 ? 0.3f : 0.42f), 12.f, 24.f) : 14.f;
-		if (B.Radius > 0.f)
+		if (B.bLabel)
 		{
-			Circle(B.Center, B.Radius, Fill, Ring, 2.f * S);
+			// a dark strip behind the row (the name and its actions), so it reads on a bright floor
+			const float NameW = Measure(B.Label, 12.5f, true).X;
+			float Right = B.Center.X;
+			float HalfH = 3.2f * U;
+			for (int32 j = i + 1; j < Buttons.Num() && Buttons[j].bChip && FMath::IsNearlyEqual(Buttons[j].Center.Y, B.Center.Y, 1.f); ++j)
+			{
+				Right = Buttons[j].Center.X + Buttons[j].Half.X;
+				HalfH = Buttons[j].Half.Y;
+			}
+			const float Left = B.Center.X - NameW - 2.4f * U;
+			const float StripH = HalfH + 0.7f * U;
+			RoundRect(FVector2D((Left + Right + 0.7f * U) * 0.5f, B.Center.Y), (Right + 0.7f * U - Left) * 0.5f, StripH, StripH, E);
+			P.Fill(E, B.Center, StripH, Col(0, 0, 0, 0.42f), Col(0, 0, 0, 0.42f));
+			P.Flush();
+			// a name in the nearby list: right-aligned, ending just before its first action
+			const float Size = 12.5f;
+			const FVector2D Sz = Measure(B.Label, Size, true);
+			Text(B.Label, B.Center.X - Sz.X + 1.f * S, B.Center.Y - Sz.Y * 0.5f + 1.f * S, Size, Col(0, 0, 0, 0.6f), true);
+			Text(B.Label, B.Center.X - Sz.X, B.Center.Y - Sz.Y * 0.5f, Size, Ink, true);
+			continue;
+		}
+		const bool bDown = PC->IsTouchButtonDown(i);
+		const bool bRound = B.Radius > 0.f;
+		const float HalfW = bRound ? B.Radius : B.Half.X;
+		const float HalfH = bRound ? B.Radius : B.Half.Y;
+		RoundRect(B.Center, HalfW, HalfH, HalfH, E);
+
+		FLinearColor TextCol = Ink;
+		if (B.bChip && B.bAccent)
+		{
+			// the main thing to do with it: a light chip
+			P.Fill(E, B.Center, HalfH, bDown ? ChipLightDown : ChipLight, bDown ? ChipLightDown : ChipLight);
+			TextCol = Dark;
 		}
 		else
 		{
-			Rect(B.Center.X - B.Half.X, B.Center.Y - B.Half.Y, B.Half.X * 2.f, B.Half.Y * 2.f, Fill);
-			Frame(B.Center.X - B.Half.X, B.Center.Y - B.Half.Y, B.Half.X * 2.f, B.Half.Y * 2.f, Ring, 1.5f * S);
+			const FLinearColor F = bDown ? BaseDown : (B.bAccent ? Col(255, 255, 255, 0.14f) : Base);
+			P.Fill(E, B.Center, HalfH, F, F);
+			P.Stroke(E, (bRound ? 1.6f : 1.2f) * S, bDown ? RingDown : Ring);
 		}
+
+		if (bRound && Icon(P, B.Id, B.Label, B.Center, HalfW * 0.36f, Ink))
+		{
+			P.Flush();
+			continue;
+		}
+		P.Flush();
+		const float Size = bRound ? FMath::Clamp(HalfW / S * (B.Label.Len() > 2 ? 0.3f : 0.4f), 12.f, 22.f) : (B.bChip ? 12.5f : 13.f);
 		const FVector2D Sz = Measure(B.Label, Size, true);
-		Text(B.Label, B.Center.X, B.Center.Y - Sz.Y * 0.5f, Size, FLinearColor::White, true, true);
+		Text(B.Label, B.Center.X, B.Center.Y - Sz.Y * 0.5f, Size, TextCol, true, true);
 	}
+}
+
+
+void APlanetHUD::DrawLogoMark(float X, float Y, float Size)
+{
+	using namespace TouchArt;
+	if (!Canvas) return;
+	FPainter P{ Canvas };
+	TArray<FTouchEdge> E;
+	const FVector2D C(X, Y);
+	const float R = Size * 0.36f;
+	const float Tilt = FMath::DegreesToRadians(-16.f), RA = Size * 0.56f, RB = Size * 0.15f;
+	auto Ring = [&](float A0, float A1, const FLinearColor& Color)
+	{
+		TArray<FVector2D> Pts;
+		for (int32 i = 0; i <= 24; ++i)
+		{
+			const float A = FMath::Lerp(A0, A1, i / 24.f);
+			const FVector2D Q(RA * FMath::Cos(A), RB * FMath::Sin(A));
+			Pts.Add(C + FVector2D(Q.X * FMath::Cos(Tilt) - Q.Y * FMath::Sin(Tilt), Q.X * FMath::Sin(Tilt) + Q.Y * FMath::Cos(Tilt)));
+		}
+		P.Line(Pts, FMath::Max(1.5f, Size * 0.07f), Color);
+	};
+	Ring(PI, 2.f * PI, Col(238, 214, 190, 0.85f));                 // behind the planet
+	RoundRect(C, R, R, R, E);
+	P.Shadow(E, FVector2D(0.f, Size * 0.05f), Size * 0.18f, 0.3f);
+	P.Fill(E, C, R, Col(140, 212, 112, 1.f), Col(30, 96, 176, 1.f)); // land on top, sea below
+	P.Band(E, -1.f, -Size * 0.08f, Col(255, 236, 200, 0.45f), Col(255, 236, 200, 0.f), -1e9f, Y - R * 0.2f);
+	Ring(0.f, PI, Col(252, 236, 214, 1.f));                        // in front
+	P.Flush();
 }
 
 bool APlanetHUD::BarHit(const FVector2D& ScreenPos, int32& OutIndex) const

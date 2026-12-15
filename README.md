@@ -528,6 +528,35 @@ tp.walk("吉他")                             # 走过去，服务器那边等�
 - **端口**：默认 8765，被占用时顺延（实际端口写在 `Saved/Api/port.txt`，Python 客户端会自己读）。在 `Config/DefaultGame.ini` 的 `[TinyPlanet.Api]` 里改 `Port`，或设 `Enabled=False` 关掉 HTTP（控制台的 `tp` 不受影响）；启动参数 `-TPApiPort=9000`、`-TPNoApi` 也可以。
 - **加新指令**：在 `PlanetApi.cpp` 的 `FPlanetApi::Commands()`（或 `PlanetApiQuery.cpp` 的 `AddQueryCommands()`）里加一段 `Add(名字, 分组, 位置参数, 参数说明, 帮助, 函数)`，控制台、HTTP、Python 和文档会自动带上它。改完后运行 `python3 Tools/Api/tinyplanet.py docs > Docs/API.md` 更新文档。
 
+## iPhone / iPad 版
+
+同一套工程直接打 iOS 包（横屏，移动端渲染器，4× MSAA）。手机上屏幕操作代替键盘鼠标，所有按钮都是发出和键盘一样的按键，所以电脑版的功能在手机上都能用：
+
+| 屏幕操作 | 作用 |
+|---|---|
+| 左半边按住拖动 | 摇杆：走路；开车 / 开船 / 开飞机时油门和转向；星图里转动星球 |
+| 右半边拖动 | 转视角 |
+| 两指捏合 / 张开 | 拉远 / 拉近镜头（推到最近 = 第一人称） |
+| 走到东西旁边 | 准星右边自动列出够得着的东西（最多 3 件，隔着墙的不算），每件后面是能点的操作：坐下、开关灯、拿起、打开、观察……；靠近车船飞机时有 驾驶；拿着东西时换成 放下 / 扔 / 观察 / 吃掉之类 |
+| 跳 / 冲 / 飞 / 降 | Space / Shift / F / Ctrl；开车开船开飞机时自动换成 手刹·熄火·拉升、加速、俯冲，另有一个 下车 按钮（E） |
+| 顶部一排 | 返回（Esc）、地图（M）、视角（V）、时钟（Tab）、更多（回家、去码头、去飞机、观察、打开、画风、生活技能、按住快进、小地图缩放） |
+| 技能栏 | 直接点格子 = 按 1–8，点"动作 / 生活"切换页 |
+| 星图 / 时钟面板 / 写字 | 手指就是鼠标指针：拖动、点选、写字；右下角有 上一个 / 下一个 / 传送（确定），写字时有 笔 1–4、按住擦、清空；在留言板上打字时输入框在屏幕上方（不被键盘挡住），点「写完」或「返回」结束 |
+
+小地图和背包在手机上挪到右上角，左上角不再显示键盘说明；界面会避开刘海和灵动岛。在 Mac 上加 `-touchui -faketouches` 启动可以用鼠标模拟触屏调试。
+
+打包（需要 UE 5.6 的 iOS 目标平台组件、Xcode，以及 Xcode 里登录的 Apple ID；`Config/DefaultEngine.ini` 里的 `CodeSigningTeam` 换成你自己的团队 ID）：
+
+```bash
+~/airsim/UE_5.6/Engine/Build/BatchFiles/RunUAT.sh BuildCookRun -project="$PWD/TinyPlanet.uproject" -platform=IOS -clientconfig=Development -build -cook -stage -pak -package
+xcrun devicectl device install app --device <iPhone 的 UDID> Binaries/IOS/TinyPlanet.app
+```
+
+免费的个人开发者账号签名 7 天后过期，过期后重新运行上面两条命令即可。
+
+- App 图标和启动画面在 `Build/IOS/Resources/`，由 `python3 -I Tools/make_logo.py .` 画出来（原创图案：黄昏里一颗带星环的小星球，上面有别墅和棕榈树；字体是引擎自带的 Roboto，Apache 2.0）。
+- iOS 27 要求 App 使用 UIScene 生命周期，UE 5.6 的 iOS 外壳还没有，所以 `PlanetIOSScene.cpp` 补了一个场景代理（在 `Config/DefaultEngine.ini` 的 `AdditionalPlistData` 里登记），把引擎的窗口接到系统场景上并转发前后台切换；`Config/IOS/IOSEngine.ini` 关掉了引擎按竖屏安全区挪动 HUD 的做法，以及开发版在画面上打印的红字警告。
+
 ## 打开方式
 双击 `TinyPlanet.uproject`（引擎：`~/airsim/UE_5.6`），点 **Play**。
 第一次打开会编译着色器，需要等几分钟。
@@ -574,6 +603,8 @@ tp.walk("吉他")                             # 走过去，服务器那边等�
 - `PlanetCar.cpp` —— 可驾驶的车：沿球面行驶、转向、碰撞和贴地；驾驶座的方向盘（跟着转向转）。车内的仪表台、座椅等和车身一起在 `PlanetHome.cpp` 里建模。
 - `PlanetBoat.cpp` —— 小船：船体和配件建模、在海面上航行、起伏 / 侧倾、浅水和碰撞、尾迹、下船找落脚点。
 - `PlanetDock.cpp` —— 码头选址和建模、码头灯，以及把小船放到码头边。
+- `PlanetTouch.cpp` —— 触屏操作（iPhone / iPad）：浮动摇杆、拖动转视角、捏合缩放、按钮和技能栏点按，全部转换成键盘 / 鼠标 / 手柄输入；星图等需要鼠标时手指当指针。走到东西旁边时的"附近"操作列表（不用瞄准）；按钮的绘制（扁平半透明圆、矢量图标）。
+- `PlanetIOSScene.cpp` —— iOS 27 的 UIScene 场景代理：把引擎窗口接到系统场景、保持视图铺满屏幕、转发前后台切换。
 - `PlanetPlane.cpp` —— 飞机：机身、机翼、浮筒和螺旋桨建模（`SmoothMesh`，按位置分区上色），沿大圆飞行、离地 / 爬升 / 俯冲 / 降落、地面和水面滑行、碰撞、着陆灯和频闪灯，以及在别墅附近找一条能起飞的平地停机。
 - `PlanetGlideWings.cpp` —— 滑翔翅膀：按鸟翼结构（飞羽、覆羽、边缘小羽）逐根生成羽毛网格，分臂、手两节，随滑翔程度展开、折叠和起伏。
 - `PlanetWaterways.cpp` —— 水道：在球面格点上找出所有船开得进去的水域，用一组最省的人工河道（生成树）把它们连起来，河道走向圆滑处理后在 `HeightAt` 里挖成平底、沙岸的河床；避开别墅、码头、出生点和已点亮的传送塔。

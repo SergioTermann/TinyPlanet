@@ -19,10 +19,12 @@
 #include "PlanetPlayerController.h"
 #include "PhysicsEngine/PhysicsHandleComponent.h"
 #include "Engine/World.h"
+#include "Engine/OverlapResult.h"
 #include "PlanetClock.h"
 #include "Engine/GameViewportClient.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Widgets/Input/SMultiLineEditableTextBox.h"
+#include "Widgets/Input/SButton.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Text/STextBlock.h"
@@ -180,6 +182,13 @@ void APlanetCharacter::TickInteraction(float DeltaSeconds)
 void APlanetCharacter::UpdateFocus()
 {
 	Focus = nullptr;
+	const bool bTouch = APlanetPlayerController::IsTouchUI();
+	// A tapped action button pins its target until the action has run
+	if (bTouch && FPlatformTime::Seconds() < PinnedUntil)
+	{
+		Focus = PinnedFocus;
+		return;
+	}
 	FVector O, D;
 	GetAim(O, D);
 	const FVector Up = -GetCharacterMovement()->GetGravityDirection();
@@ -192,12 +201,82 @@ void APlanetCharacter::UpdateFocus()
 	if (APlanetProp* H = Held.Get()) Params.AddIgnoredActor(H);
 	if (DrivenCar) Params.AddIgnoredActor(DrivenCar);
 	FHitResult Hit;
-	if (!GetWorld()->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, Params)) return;
-	APlanetInteractable* I = Cast<APlanetInteractable>(Hit.GetActor());
-	if (!I || FVector::Dist(Hit.ImpactPoint, Chest) > Reach) return;
-	const APlanetProp* P = Cast<APlanetProp>(I);
-	if (I->GetUsePrompt(this).IsEmpty() && !(P && P->CanCarry() && !Held.IsValid())) return;
-	Focus = I;
+	if (GetWorld()->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, Params))
+	{
+		APlanetInteractable* I = Cast<APlanetInteractable>(Hit.GetActor());
+		const APlanetProp* P = Cast<APlanetProp>(I);
+		if (I && FVector::Dist(Hit.ImpactPoint, Chest) <= Reach
+			&& !(I->GetUsePrompt(this).IsEmpty() && !(P && P->CanCarry() && !Held.IsValid())))
+		{
+			Focus = I;
+			return;
+		}
+	}
+	// On a phone nobody lines up a crosshair with a cup: the nearest usable thing is the target
+	if (bTouch && !Held.IsValid())
+	{
+		TArray<APlanetInteractable*> Near;
+		GatherNearby(Near, 1);
+		if (Near.Num() > 0) Focus = Near[0];
+	}
+}
+
+void APlanetCharacter::GatherNearby(TArray<APlanetInteractable*>& Out, int32 MaxCount) const
+{
+	Out.Reset();
+	const UWorld* World = GetWorld();
+	if (!World || MaxCount <= 0) return;
+	const FVector Up = -GetCharacterMovement()->GetGravityDirection();
+	const FVector Chest = GetActorLocation() + Up * 40.f;
+	FVector O, D;
+	GetAim(O, D);
+	const FVector Facing = FVector::VectorPlaneProject(D, Up).GetSafeNormal();
+
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(PlanetNearby), false, this);
+	if (const APlanetProp* H = Held.Get()) Params.AddIgnoredActor(H);
+	TArray<FOverlapResult> Overlaps;
+	World->OverlapMultiByChannel(Overlaps, Chest, FQuat::Identity, ECC_Visibility, FCollisionShape::MakeSphere(Reach), Params);
+
+	TMap<APlanetInteractable*, float> Best;
+	for (const FOverlapResult& R : Overlaps)
+	{
+		APlanetInteractable* I = Cast<APlanetInteractable>(R.GetActor());
+		const UPrimitiveComponent* Comp = R.GetComponent();
+		if (!I || !Comp) continue;
+		const APlanetProp* P = Cast<APlanetProp>(I);
+		const bool bUsable = !I->GetUsePrompt(this).IsEmpty() || (P && P->CanCarry() && !Held.IsValid());
+		if (!bUsable) continue;
+		const FBox Box = Comp->Bounds.GetBox();
+		const FVector Near = Box.GetClosestPointTo(Chest);
+		const float Dist = FVector::Dist(Near, Chest);
+		if (Dist > Reach) continue;
+		// Things in front come first; things right behind you count as a bit further away
+		const FVector To = FVector::VectorPlaneProject(Box.GetCenter() - Chest, Up).GetSafeNormal();
+		const float Score = Dist - 60.f * FVector::DotProduct(To, Facing);
+		float& S = Best.FindOrAdd(I, TNumericLimits<float>::Max());
+		S = FMath::Min(S, Score);
+	}
+	Best.ValueSort([](float A, float B) { return A < B; });
+	for (const TPair<APlanetInteractable*, float>& B : Best)
+	{
+		// Not through a wall: the first thing between the chest and it must be it
+		FHitResult Hit;
+		const FVector Target = B.Key->GetComponentsBoundingBox(false).GetCenter();
+		if (World->LineTraceSingleByChannel(Hit, Chest, Target, ECC_Visibility, Params) && Hit.GetActor() != B.Key
+			&& FVector::Dist(Hit.ImpactPoint, Target) > 40.f)
+		{
+			continue;
+		}
+		Out.Add(B.Key);
+		if (Out.Num() >= MaxCount) break;
+	}
+}
+
+void APlanetCharacter::PinFocus(APlanetInteractable* Target)
+{
+	PinnedFocus = Target;
+	PinnedUntil = FPlatformTime::Seconds() + 0.4;
+	Focus = Target;
 }
 
 void APlanetCharacter::Grab()
@@ -653,11 +732,15 @@ void APlanetCharacter::OpenTextEditor(APlanetBoard* InBoard)
 
 	TWeakObjectPtr<APlanetBoard> WeakBoard = InBoard;
 	TWeakObjectPtr<APlanetCharacter> WeakMe = this;
-	const FString Hint = FString::Printf(TEXT("%s · 直接打字（可以用中文输入法）· Enter 换行 · Esc 或 Ctrl+Enter 写完（自动保存）"), *InBoard->DisplayName);
+	const bool bTouch = APlanetPlayerController::IsTouchUI();
+	const FString Hint = bTouch
+		? FString::Printf(TEXT("%s · 直接打字 · 换行键 换行 · 点「写完」保存"), *InBoard->DisplayName)
+		: FString::Printf(TEXT("%s · 直接打字（可以用中文输入法）· Enter 换行 · Esc 或 Ctrl+Enter 写完（自动保存）"), *InBoard->DisplayName);
+	// On a phone the on-screen keyboard comes up from below: keep the box at the top, under "返回"
 	SAssignNew(TextEditorRoot, SBox)
 	.HAlign(HAlign_Center)
-	.VAlign(VAlign_Bottom)
-	.Padding(FMargin(0.f, 0.f, 0.f, 20.f))
+	.VAlign(bTouch ? VAlign_Top : VAlign_Bottom)
+	.Padding(bTouch ? FMargin(0.f, 110.f, 0.f, 0.f) : FMargin(0.f, 0.f, 0.f, 20.f))
 	[
 		SNew(SBox)
 		.WidthOverride(820.f)
@@ -673,10 +756,42 @@ void APlanetCharacter::OpenTextEditor(APlanetBoard* InBoard)
 				.AutoHeight()
 				.Padding(FMargin(2.f, 0.f, 2.f, 6.f))
 				[
-					SNew(STextBlock)
-					.Text(FText::FromString(Hint))
-					.Font(FCoreStyle::GetDefaultFontStyle(TEXT("Regular"), 11))
-					.ColorAndOpacity(FLinearColor(0.75f, 0.82f, 0.92f))
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot()
+					.FillWidth(1.f)
+					.VAlign(VAlign_Center)
+					[
+						SNew(STextBlock)
+						.Text(FText::FromString(Hint))
+						.Font(FCoreStyle::GetDefaultFontStyle(TEXT("Regular"), 11))
+						.ColorAndOpacity(FLinearColor(0.75f, 0.82f, 0.92f))
+					]
+					// Finishing without a keyboard (phones have no Esc): part of the box, so it always gets the tap
+					+ SHorizontalBox::Slot()
+					.AutoWidth()
+					.Padding(FMargin(10.f, 0.f, 0.f, 0.f))
+					[
+						SNew(SButton)
+						.ButtonStyle(&FCoreStyle::Get().GetWidgetStyle<FButtonStyle>(TEXT("NoBorder")))
+						.ContentPadding(FMargin(0.f))
+						.OnClicked_Lambda([WeakMe]()
+						{
+							if (WeakMe.IsValid()) WeakMe->bTextEditDone = true;
+							return FReply::Handled();
+						})
+						[
+							SNew(SBorder)
+							.BorderImage(FCoreStyle::Get().GetBrush(TEXT("WhiteBrush")))
+							.BorderBackgroundColor(FLinearColor(0.92f, 0.93f, 0.95f, 1.f))
+							.Padding(FMargin(22.f, 6.f))
+							[
+								SNew(STextBlock)
+								.Text(FText::FromString(TEXT("写完")))
+								.Font(FCoreStyle::GetDefaultFontStyle(TEXT("Bold"), 13))
+								.ColorAndOpacity(FLinearColor(0.02f, 0.025f, 0.035f))
+							]
+						]
+					]
 				]
 				+ SVerticalBox::Slot()
 				.FillHeight(1.f)
@@ -704,10 +819,22 @@ void APlanetCharacter::OpenTextEditor(APlanetBoard* InBoard)
 	VC->AddViewportWidgetContent(TextEditorRoot.ToSharedRef(), 50);
 	bTextEditDone = false;
 
-	FInputModeUIOnly Mode;
-	Mode.SetWidgetToFocus(TextEditorBox);
-	Mode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
-	PC->SetInputMode(Mode);
+	if (bTouch)
+	{
+		// Game and UI: a tap outside the box still reaches the touch controls ("返回" ends the writing)
+		FInputModeGameAndUI Mode;
+		Mode.SetWidgetToFocus(TextEditorBox);
+		Mode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+		Mode.SetHideCursorDuringCapture(false);
+		PC->SetInputMode(Mode);
+	}
+	else
+	{
+		FInputModeUIOnly Mode;
+		Mode.SetWidgetToFocus(TextEditorBox);
+		Mode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+		PC->SetInputMode(Mode);
+	}
 	PC->bShowMouseCursor = true;
 	PC->CurrentMouseCursor = EMouseCursor::TextEditBeam;
 	TextEditorBox->GoTo(ETextLocation::EndOfDocument);

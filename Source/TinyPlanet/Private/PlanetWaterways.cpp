@@ -209,9 +209,9 @@ void APlanetWorld::PlanWaterways()
 			PitTarget.Add(Target);
 			// Register in every grid cell this point's reach touches
 			const FVector P = ND[i] * Radius;
-			const float Reach = Spacing * 2.f;
-			const FIntVector Lo(FMath::FloorToInt((P.X - Reach) / 600.f), FMath::FloorToInt((P.Y - Reach) / 600.f), FMath::FloorToInt((P.Z - Reach) / 600.f));
-			const FIntVector Hi(FMath::FloorToInt((P.X + Reach) / 600.f), FMath::FloorToInt((P.Y + Reach) / 600.f), FMath::FloorToInt((P.Z + Reach) / 600.f));
+			const float CellReach = Spacing * 2.f;
+			const FIntVector Lo(FMath::FloorToInt((P.X - CellReach) / 600.f), FMath::FloorToInt((P.Y - CellReach) / 600.f), FMath::FloorToInt((P.Z - CellReach) / 600.f));
+			const FIntVector Hi(FMath::FloorToInt((P.X + CellReach) / 600.f), FMath::FloorToInt((P.Y + CellReach) / 600.f), FMath::FloorToInt((P.Z + CellReach) / 600.f));
 			for (int32 z = Lo.Z; z <= Hi.Z; ++z) for (int32 y = Lo.Y; y <= Hi.Y; ++y) for (int32 x = Lo.X; x <= Hi.X; ++x) PitCells.FindOrAdd(FIntVector(x, y, z)).Add(k);
 		}
 		int32 Kept = 0;
@@ -523,7 +523,7 @@ void APlanetWorld::FillPuddles()
 		++Filled;
 	}
 	if (PitSpacing <= 0.f) PitSpacing = 220.f;
-	const float Reach = PitSpacing * 2.f;
+	const float CellReach = PitSpacing * 2.f;
 	for (int32 i = 0; i < NX * NY; ++i)
 	{
 		const int32 p = Piece[i];
@@ -532,8 +532,8 @@ void APlanetWorld::FillPuddles()
 		const int32 k = PitDirs.Add(D);
 		PitTarget.Add(Level[p]);
 		const FVector P = D * Radius;
-		const FIntVector Lo(FMath::FloorToInt((P.X - Reach) / 600.f), FMath::FloorToInt((P.Y - Reach) / 600.f), FMath::FloorToInt((P.Z - Reach) / 600.f));
-		const FIntVector Hi(FMath::FloorToInt((P.X + Reach) / 600.f), FMath::FloorToInt((P.Y + Reach) / 600.f), FMath::FloorToInt((P.Z + Reach) / 600.f));
+		const FIntVector Lo(FMath::FloorToInt((P.X - CellReach) / 600.f), FMath::FloorToInt((P.Y - CellReach) / 600.f), FMath::FloorToInt((P.Z - CellReach) / 600.f));
+		const FIntVector Hi(FMath::FloorToInt((P.X + CellReach) / 600.f), FMath::FloorToInt((P.Y + CellReach) / 600.f), FMath::FloorToInt((P.Z + CellReach) / 600.f));
 		for (int32 z = Lo.Z; z <= Hi.Z; ++z) for (int32 y = Lo.Y; y <= Hi.Y; ++y) for (int32 x = Lo.X; x <= Hi.X; ++x) PitCells.FindOrAdd(FIntVector(x, y, z)).Add(k);
 	}
 	NumPitsFilled += Filled;

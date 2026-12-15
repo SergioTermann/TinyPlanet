@@ -20,3 +20,8 @@ Tools/Character/out/
 Tools/Character/out_toon/
 
 .DS_Store
+
+# iOS packaging leftovers (Build/IOS/Resources holds the icon and launch screen and is kept)
+Build/IOS/UBTGenerated/
+Build/IOS/FileOpenOrder/
+Build/IOS/*.PackageVersionCounter
