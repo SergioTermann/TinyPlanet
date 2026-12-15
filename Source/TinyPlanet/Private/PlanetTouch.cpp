@@ -163,8 +163,9 @@ void APlanetPlayerController::LayoutTouch()
 				struct FMore { FName Id; const TCHAR* Label; FKey Key; };
 				const FMore Items[] = {
 					{ "Home", TEXT("回家"), EKeys::H }, { "Boat", TEXT("去码头"), EKeys::B },
-					{ "Plane", TEXT("去飞机"), EKeys::J }, { "Inspect", TEXT("观察"), EKeys::X },
-					{ "Open", TEXT("打开/合上"), EKeys::Z }, { "Style", TEXT("画风"), EKeys::P },
+					{ "Plane", TEXT("去飞机"), EKeys::J }, { "Sky", TEXT("去空中平台"), EKeys::K },
+					{ "Inspect", TEXT("观察"), EKeys::X }, { "Open", TEXT("打开/合上"), EKeys::Z },
+					{ "Style", TEXT("画风"), EKeys::P },
 					{ "Page", TEXT("生活技能"), EKeys::G }, { "Time", TEXT("按住快进"), EKeys::T },
 					{ "MiniIn", TEXT("小地图 +"), EKeys::Equals }, { "MiniOut", TEXT("小地图 −"), EKeys::Hyphen },
 				};
@@ -365,12 +366,12 @@ bool APlanetPlayerController::InputTouch(const FInputDeviceId DeviceId, uint32 H
 			if (F.Key.IsValid()) SendKey(F.Key, IE_Pressed);
 			return true;
 		}
-		// 2. a slot of the skill bar: keys 1-8, the page tabs = G
+		// 2. a slot of the skill bar: keys 1-8, the page tabs = G; the minimap = M (opens the big map)
 		int32 Slot = INDEX_NONE;
 		const APlanetHUD* HUD = Cast<APlanetHUD>(GetHUD());
 		if (HUD && HUD->BarHit(Loc, Slot))
 		{
-			static const FKey SlotKeys[] = { EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four, EKeys::Five, EKeys::Six, EKeys::Seven, EKeys::Eight, EKeys::G };
+			static const FKey SlotKeys[] = { EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four, EKeys::Five, EKeys::Six, EKeys::Seven, EKeys::Eight, EKeys::G, EKeys::M };
 			if (Slot >= 0 && Slot < UE_ARRAY_COUNT(SlotKeys))
 			{
 				SendKey(SlotKeys[Slot], IE_Pressed);

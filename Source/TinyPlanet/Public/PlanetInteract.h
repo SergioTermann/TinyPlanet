@@ -218,6 +218,7 @@ private:
 	float LastOcclusion = -1.f;
 	float OcclusionTimer = 0.f;
 	float IgnorePawnTimer = 0.f;
+	float StillTime = 0.f;      // how long it has been (nearly) motionless: then it is put to sleep
 	int32 PageIndex = 0;
 	void RestorePawnCollision();
 	UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> PartComps;

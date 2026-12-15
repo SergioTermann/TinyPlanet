@@ -3,6 +3,8 @@
 // and Blueprints all end up in FPlanetApi::Run.
 
 #include "PlanetApi.h"
+#include "PlanetSkyDeck.h"
+#include "GenericPlatform/GenericPlatformInputDeviceMapper.h"
 #include "PlanetApiCommands.h"
 #include "PlanetBoat.h"
 #include "PlanetCar.h"
@@ -1315,6 +1317,26 @@ const TArray<FPlanetApi::FCommand>& FPlanetApi::Commands()
 			if (Me->bMapOpen) Me->ToggleMap();
 			Me->GoToBoat();
 		}
+		else if (OneOf(T, { TEXT("sky"), TEXT("skydeck"), TEXT("空中平台"), TEXT("平台") }))
+		{
+			if (!C.Planet->GetSkyDeck()) return C.Fail(TEXT("这颗星球上没有空中平台"));
+			StopWalk(Me, TEXT("cancelled"));
+			if (Me->bMapOpen) Me->ToggleMap();
+			Me->GoToSkyDeck();
+		}
+		else if (OneOf(T, { TEXT("skylift"), TEXT("升降台"), TEXT("光柱") }))
+		{
+			// Beside the glowing circle on the ground, a few steps away, facing it
+			const APlanetSkyDeck* Deck = C.Planet->GetSkyDeck();
+			if (!Deck) return C.Fail(TEXT("这颗星球上没有空中平台"));
+			StopWalk(Me, TEXT("cancelled"));
+			if (Me->bMapOpen) Me->ToggleMap();
+			const FVector Pad = Deck->GetPadGround();
+			const FVector Up = (Pad - Ctr).GetSafeNormal();
+			const FVector Away = FVector::VectorPlaneProject(Deck->GetActorForwardVector(), Up).GetSafeNormal();
+			const FVector Spot = C.Planet->GetSurfacePoint((Pad + Away * 320.f - Ctr).GetSafeNormal());
+			TeleportTo(C, Spot + Up * (HalfH + 4.f), Pad - Spot, nullptr);
+		}
 		else if (T.StartsWith(TEXT("waterway"), ESearchCase::IgnoreCase) || T.StartsWith(TEXT("水道")))
 		{
 			// "waterway2" = the second longest channel; at = how far along it (0..1). The boat comes along, you at the helm.
@@ -2049,6 +2071,26 @@ const TArray<FPlanetApi::FCommand>& FPlanetApi::Commands()
 		}, Hold, false);
 		C.Out->SetStringField(TEXT("key"), Key.ToString());
 		C.Out->SetNumberField(TEXT("hold_s"), Rnd(Hold, 100));
+		return true;
+	});
+	Add(TEXT("tap"), G, TEXT("x y"), TEXT("x y hold?"),
+		TEXT("模拟手指点一下触屏（触屏界面下才有用，Mac 上用 -touchui 启动）：x、y 是画面像素坐标（左上角为 0），hold = 按住多少秒（默认 0.1）"), [](FCtx& C)
+	{
+		if (!C.Has(TEXT("x")) || !C.Has(TEXT("y"))) return C.Fail(TEXT("需要参数 x 和 y（画面像素坐标）"));
+		const FVector2D At(C.Num(TEXT("x"), 0.0), C.Num(TEXT("y"), 0.0));
+		const float Hold = FMath::Clamp(float(C.Num(TEXT("hold"), 0.1)), 0.02f, 5.f);
+		static uint32 NextHandle = 7;
+		const uint32 Finger = NextHandle++ % 10;
+		const FInputDeviceId Dev = IPlatformInputDeviceMapper::Get().GetDefaultInputDevice();
+		C.PC->InputTouch(Dev, Finger, ETouchType::Began, At, 1.f, 0, 0);
+		TWeakObjectPtr<APlayerController> WeakPC = C.PC;
+		FTimerHandle Handle;
+		C.World->GetTimerManager().SetTimer(Handle, [WeakPC, Dev, Finger, At]()
+		{
+			if (WeakPC.IsValid()) WeakPC->InputTouch(Dev, Finger, ETouchType::Ended, At, 0.f, 0, 0);
+		}, Hold, false);
+		C.Out->SetNumberField(TEXT("x"), At.X);
+		C.Out->SetNumberField(TEXT("y"), At.Y);
 		return true;
 	});
 	Add(TEXT("mouse"), G, TEXT("dx dy"), TEXT("dx? dy?"),

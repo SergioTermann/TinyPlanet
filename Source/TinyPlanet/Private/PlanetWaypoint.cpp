@@ -1,6 +1,7 @@
 // Teleport towers: the model, where they stand, lighting them up, and remembering which are lit.
 
 #include "PlanetWaypoint.h"
+#include "PlanetSkyDeck.h"
 #include "PlanetWorld.h"
 #include "LowPolyMeshBuilder.h"
 #include "PlanetMeshShapes.h"
@@ -250,7 +251,11 @@ FVector APlanetWaypoint::GetArrivalFeet(FVector& OutFacing) const
 	using namespace PlanetWaypointDetail;
 	const FVector Up = GetActorUpVector(), F = GetActorForwardVector();
 	FVector Feet = GetActorLocation() + F * ArrivalDist;
-	if (const APlanetWorld* P = Planet.Get())
+	if (bElevated)
+	{
+		Feet += Up * 4.f;
+	}
+	else if (const APlanetWorld* P = Planet.Get())
 	{
 		const FVector D = (Feet - P->GetPlanetCenter()).GetSafeNormal();
 		Feet = P->GetSurfacePoint(D);
@@ -512,6 +517,19 @@ void APlanetWaypoint::SpawnAll(APlanetWorld* P, TArray<APlanetWaypoint*>& Out)
 		W->bActive = S.Id == TEXT("home") || Unlocked.Contains(S.Id);
 		W->Init(P, S.Id, S.Name, S.Kind, S.Front);
 		Out.Add(W);
+	}
+	// On the sky deck: always lit, so the star map can take you straight up there
+	if (const APlanetSkyDeck* Deck = P->GetSkyDeck())
+	{
+		FVector Pos, Front;
+		Deck->GetTowerSpot(Pos, Front);
+		if (APlanetWaypoint* W = P->GetWorld()->SpawnActor<APlanetWaypoint>(APlanetWaypoint::StaticClass(), FTransform(FRotationMatrix::MakeFromZ(Deck->GetUp()).Rotator(), Pos), Params))
+		{
+			W->bActive = true;
+			W->bElevated = true;
+			W->Init(P, TEXT("sky"), TEXT("空中平台"), TEXT("空中平台 · 离地三十多米"), Front);
+			Out.Add(W);
+		}
 	}
 	UE_LOG(LogTemp, Log, TEXT("Waypoints: placed %d (%d candidates)"), Out.Num(), Cands.Num() + Picked.Num());
 }

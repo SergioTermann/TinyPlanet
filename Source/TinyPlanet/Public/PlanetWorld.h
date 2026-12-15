@@ -20,6 +20,7 @@ class UPointLightComponent;
 class APlanetCar;
 class APlanetBoat;
 class APlanetPlane;
+class APlanetSkyDeck;
 
 /**
  * A small procedural planet in the spirit of Dyson Sphere Program:
@@ -87,6 +88,7 @@ public:
 	APlanetBoat* GetBoat() const { return Boat; }
 	/** The bush plane parked near the villa (spawned at play time; null in the editor). */
 	APlanetPlane* GetPlane() const { return Plane; }
+	APlanetSkyDeck* GetSkyDeck() const { return SkyDeck; }
 	/** A spot on the dock next to the boat, and the direction facing the boat. */
 	bool GetDockSpot(FVector& OutPos, FVector& OutFacing) const;
 	FVector GetHomeRight() const { return HomeR; }
@@ -249,6 +251,8 @@ private:
 	UPROPERTY(Transient) TObjectPtr<APlanetBoat> Boat;
 	UPROPERTY(Transient) TObjectPtr<APlanetPlane> Plane;
 	void SpawnPlane();   // PlanetPlane.cpp
+	UPROPERTY(Transient) TObjectPtr<APlanetSkyDeck> SkyDeck;
+	void SpawnSkyDeck();   // PlanetSkyDeck.cpp
 	bool bHasDock = false;
 	FVector DockT = FVector::ZeroVector;
 	float DockS0 = 0.f, DockS1 = 0.f, BoatS = 0.f, BoatLat = 0.f;

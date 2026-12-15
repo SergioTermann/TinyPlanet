@@ -1,4 +1,5 @@
 #include "PlanetCharacter.h"
+#include "PlanetSkyDeck.h"
 #include "PlanetDaily.h"
 
 #include "PlanetMovementComponent.h"
@@ -309,6 +310,7 @@ void APlanetCharacter::EnsureInput()
 	HomeAction   = NewAction(TEXT("IA_Home"), EInputActionValueType::Boolean);
 	BoatAction   = NewAction(TEXT("IA_Boat"), EInputActionValueType::Boolean);
 	PlaneAction  = NewAction(TEXT("IA_Plane"), EInputActionValueType::Boolean);
+	SkyAction    = NewAction(TEXT("IA_Sky"), EInputActionValueType::Boolean);
 	InteractAction = NewAction(TEXT("IA_Interact"), EInputActionValueType::Boolean);
 
 	auto Map = [this](UInputAction* A, const FKey& Key, bool bSwizzle = false, bool bNegate = false)
@@ -350,6 +352,7 @@ void APlanetCharacter::EnsureInput()
 	Map(HomeAction, EKeys::H);
 	Map(BoatAction, EKeys::B);
 	Map(PlaneAction, EKeys::J);
+	Map(SkyAction, EKeys::K);
 	Map(InteractAction, EKeys::E);   // get in / out of the car (E is also "up" while flying)
 	Map(InteractAction, EKeys::Gamepad_FaceButton_Left);
 }
@@ -389,6 +392,7 @@ void APlanetCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCom
 		EIC->BindAction(HomeAction, ETriggerEvent::Started, this, &APlanetCharacter::GoHome);
 		EIC->BindAction(BoatAction, ETriggerEvent::Started, this, &APlanetCharacter::GoToBoat);
 		EIC->BindAction(PlaneAction, ETriggerEvent::Started, this, &APlanetCharacter::GoToPlane);
+		EIC->BindAction(SkyAction, ETriggerEvent::Started, this, &APlanetCharacter::GoToSkyDeck);
 		EIC->BindAction(InteractAction, ETriggerEvent::Started, this, &APlanetCharacter::Interact);
 		EIC->BindAction(MoveAction, ETriggerEvent::Completed, this, &APlanetCharacter::MoveStopped);
 	}
@@ -622,6 +626,28 @@ void APlanetCharacter::GoToPlane()
 	M->Velocity = FVector::ZeroVector;
 	M->SetGravityDirection(-Up);
 	SetActorLocationAndRotation(Spot, Rot, false, nullptr, ETeleportType::TeleportPhysics);
+	if (APlanetPlayerController* PPC = Cast<APlanetPlayerController>(Controller)) PPC->SnapView(Rot, -Up);
+	else if (Controller) Controller->SetControlRotation(Rot);
+}
+
+void APlanetCharacter::GoToSkyDeck()
+{
+	UPlanetMovementComponent* M = GetPlanetMovement();
+	APlanetWorld* P = M ? M->GetPlanet() : nullptr;
+	const APlanetSkyDeck* Deck = P ? P->GetSkyDeck() : nullptr;
+	if (!Deck || bMapOpen || Deck->IsLifting()) return;
+
+	LeaveInteractions();
+	if (DrivenCar) ExitCar();
+	SetFlying(false);
+	FVector Facing;
+	const FVector Feet = Deck->GetArrivalFeet(Facing);
+	const FVector Up = (Feet - P->GetPlanetCenter()).GetSafeNormal();
+	const float HalfH = GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+	const FRotator Rot = FRotationMatrix::MakeFromXZ(FVector::VectorPlaneProject(Facing, Up), Up).Rotator();
+	M->Velocity = FVector::ZeroVector;
+	M->SetGravityDirection(-Up);
+	SetActorLocationAndRotation(Feet + Up * (HalfH + 5.f), Rot, false, nullptr, ETeleportType::TeleportPhysics);
 	if (APlanetPlayerController* PPC = Cast<APlanetPlayerController>(Controller)) PPC->SnapView(Rot, -Up);
 	else if (Controller) Controller->SetControlRotation(Rot);
 }

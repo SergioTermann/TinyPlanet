@@ -331,8 +331,16 @@ void APlanetCharacter::Release(bool bThrow)
 		const FVector Up = -GetCharacterMovement()->GetGravityDirection();
 		// Same push for everything: light things fly, heavy ones barely leave your hands
 		const float M = FMath::Max(P->GetMass(), 0.1f);
-		const float Speed = FMath::Clamp(1100.f / FMath::Sqrt(M) * (M > 6.f ? 0.6f : 1.f), 90.f, 1400.f);
+		const float Speed = FMath::Clamp(780.f / FMath::Sqrt(M) * (M > 6.f ? 0.6f : 1.f), 90.f, 900.f);
 		P->GetBody()->SetPhysicsLinearVelocity(GetVelocity() + (D + Up * (M > 6.f ? 0.25f : 0.12f)).GetSafeNormal() * Speed);
+		P->GetBody()->SetPhysicsAngularVelocityInDegrees(P->GetBody()->GetPhysicsAngularVelocityInDegrees().GetClampedToMaxSize(360.f));
+	}
+	else if (UPrimitiveComponent* B = P->GetBody())
+	{
+		// Letting go drops it: whatever speed the hand gave it while you turned or walked mostly stays in the hand
+		const FVector Mine = GetVelocity();
+		B->SetPhysicsLinearVelocity(Mine + (B->GetPhysicsLinearVelocity() - Mine).GetClampedToMaxSize(120.f));
+		B->SetPhysicsAngularVelocityInDegrees(B->GetPhysicsAngularVelocityInDegrees().GetClampedToMaxSize(180.f));
 	}
 	ApplySpeeds();
 }

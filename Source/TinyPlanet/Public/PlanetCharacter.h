@@ -156,6 +156,7 @@ private:
 	void GoToBoat();
 	/** J: next to the plane, wherever it is parked. */
 	void GoToPlane();
+	void GoToSkyDeck();
 	void Interact();
 	void MoveStopped(const FInputActionValue& Value);
 	APlanetVehicle* FindNearbyVehicle() const;
@@ -419,6 +420,7 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UInputAction> HomeAction;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> BoatAction;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> PlaneAction;
+	UPROPERTY(Transient) TObjectPtr<UInputAction> SkyAction;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> InteractAction;
 
 	UPROPERTY(Transient) TObjectPtr<APlanetVehicle> DrivenCar;

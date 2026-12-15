@@ -409,6 +409,7 @@ void APlanetHUD::DrawMiniMap(APlanetWorld* Planet, const APlanetCharacter* C)
 
 	// ---- Panel and header ----
 	Rect(PanelX, PanelY, PanelW, PanelH, FLinearColor(0.015f, 0.03f, 0.05f, 0.72f));
+	BarHits.Add({ FBox2D(FVector2D(PanelX, PanelY), FVector2D(PanelX + PanelW, PanelY + PanelH)), 9 });   // tap it: the big map (M)
 	const FLinearColor MiniAccent(0.45f, 0.85f, 1.f), MiniSoft(0.9f, 0.92f, 0.95f, 0.92f), MiniDim(0.7f, 0.76f, 0.8f, 0.85f);
 	const int32 Room = Planet->RoomAt(MeActor->GetActorLocation());
 	Text(APlanetWorld::RoomName(Room), PanelX + 10.f * S, PanelY + 5.f * S, 11.f, MiniAccent, true);

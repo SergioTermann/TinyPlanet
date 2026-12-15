@@ -62,6 +62,7 @@ private:
 	TWeakObjectPtr<APlanetWorld> Planet;
 	FString Id, PlaceName, Kind;
 	bool bActive = false;
+	bool bElevated = false;   // stands on the sky deck: arriving does not drop you to the ground below
 	float Glow = 0.f;       // 0 dormant .. 1 lit (eased)
 	float Burst = 0.f;      // flash when it lights up
 	float Time = 0.f;

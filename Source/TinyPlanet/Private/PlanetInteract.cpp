@@ -196,7 +196,7 @@ void APlanetProp::Init(APlanetWorld* InPlanet, const FSpec& InSpec, const FTrans
 	Shape->SetGenerateOverlapEvents(false);
 	Shape->CanCharacterStepUpOn = ECB_No;
 	Shape->BodyInstance.bUseCCD = true;   // thrown or knocked things never tunnel through a floor
-	Shape->BodyInstance.SetMaxDepenetrationVelocity(250.f);   // overlaps are pushed apart gently, never launched
+	Shape->BodyInstance.SetMaxDepenetrationVelocity(100.f);   // overlaps are pushed apart gently, never launched
 	Shape->SetNotifyRigidBodyCollision(true);                   // to notice hitting the explorer
 	Shape->OnComponentHit.AddDynamic(this, &APlanetProp::OnBodyHit);
 	Shape->BodyInstance.COMNudge = Spec.ComNudge;
@@ -211,8 +211,8 @@ void APlanetProp::Init(APlanetWorld* InPlanet, const FSpec& InSpec, const FTrans
 	Shape->RegisterComponent();
 	Shape->SetEnableGravity(false);   // gravity points at the planet centre: added in Tick
 	Shape->SetMassOverrideInKg(NAME_None, Spec.Mass, true);
-	Shape->SetLinearDamping(0.05f);
-	Shape->SetAngularDamping(Spec.bSphere ? 0.35f : 0.8f);
+	Shape->SetLinearDamping(0.2f);
+	Shape->SetAngularDamping(Spec.bSphere ? 1.1f : 0.9f);   // balls slow down and stop instead of rolling on and on
 	Shape->SetSimulatePhysics(true);
 	Body = Shape;
 
@@ -398,11 +398,16 @@ void APlanetProp::SetHeld(bool bHeld)
 	{
 		Body->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
 		bIgnoringPawn = true;
+		// What you carry slips past other loose things instead of sweeping them off tables (walls and furniture
+		// still stop it)
+		Body->SetCollisionResponseToChannel(ECC_PhysicsBody, ECR_Overlap);
 	}
 	else
 	{
 		IgnorePawnTimer = 0.4f;
+		Body->SetCollisionResponseToChannel(ECC_PhysicsBody, ECR_Block);
 	}
+	StillTime = 0.f;
 	Body->WakeRigidBody();
 }
 
@@ -613,6 +618,24 @@ void APlanetProp::Tick(float DeltaSeconds)
 	if (Body->IsSimulatingPhysics() && Body->RigidBodyIsAwake())
 	{
 		if (!bIsHeld) Body->AddForce(-Up * 980.f, NAME_None, true);
+
+		// Come to rest properly: something that has (almost) stopped goes to sleep instead of creeping and
+		// trembling on a table
+		if (!bIsHeld && Body->GetPhysicsLinearVelocity().SizeSquared() < 6.f * 6.f && Body->GetPhysicsAngularVelocityInDegrees().SizeSquared() < 20.f * 20.f)
+		{
+			StillTime += DeltaSeconds;
+			if (StillTime > 0.35f)
+			{
+				Body->SetPhysicsLinearVelocity(FVector::ZeroVector);
+				Body->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
+				Body->PutRigidBodyToSleep();
+				StillTime = 0.f;
+			}
+		}
+		else
+		{
+			StillTime = 0.f;
+		}
 
 		// Sea and pool: buoyancy and water drag
 		const float Depth = Planet->GetWaterDepthAt(P);

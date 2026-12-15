@@ -31,7 +31,9 @@ public:
 	static constexpr float MinStandMass = 10.f;    // kg
 
 	static constexpr float PushForce = 30000.f;     // kg·cm/s², about 300 N
-	static constexpr float MaxPushSpeed = 600.f;    // cm/s, even when sprinting or dashing into something
+	/** How fast walking into something can move it (cm/s): a slipper or a ball gets nudged along at a stroll, a chair
+	 *  creeps; never at your own walking or sprinting speed, which kicked things across the room. */
+	static float PushSpeedFor(float Mass) { return FMath::Lerp(170.f, 55.f, FMath::Clamp((Mass - 0.5f) / 7.5f, 0.f, 1.f)); }
 
 	void UpdatePlanetGravity();
 	APlanetWorld* GetPlanet() const { return Planet.Get(); }

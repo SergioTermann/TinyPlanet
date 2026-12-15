@@ -74,7 +74,7 @@ void UPlanetMovementComponent::ApplyImpactPhysicsForces(const FHitResult& Impact
 	}
 
 	const float BodyMass = FMath::Max(C->GetMass(), 0.05f);
-	const float Want = FMath::Min(Into, MaxPushSpeed) * 1.05f;   // just ahead of you, so contact stays light
+	const float Want = FMath::Min(Into, PushSpeedFor(BodyMass));   // heavier = slower: you lean on it rather than kick it
 	const float Have = FVector::DotProduct(C->GetPhysicsLinearVelocity(Impact.BoneName), Dir);
 	const float Dv = FMath::Clamp(Want - Have, 0.f, PushForce / BodyMass * PushDt);
 	if (Dv <= 0.f) return;

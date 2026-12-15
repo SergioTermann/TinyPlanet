@@ -299,6 +299,7 @@ void APlanetCharacter::DailyMessage(const FString& Msg, const FLinearColor& Colo
 void APlanetCharacter::TickDaily(float DeltaSeconds)
 {
 	using namespace PlanetDaily;
+	using PlanetDaily::Num; using PlanetDaily::Get;   // PlanetActions has these too (unity builds)
 	for (int32 i = 0; i < Num; ++i)
 	{
 		DailyCD[i] = FMath::Max(0.f, DailyCD[i] - DeltaSeconds);
@@ -477,6 +478,7 @@ void APlanetCharacter::TickDaily(float DeltaSeconds)
 bool APlanetCharacter::CanStartDaily(int32 Index, FString* OutWhy) const
 {
 	using namespace PlanetDaily;
+	using PlanetDaily::Num; using PlanetDaily::Get;   // PlanetActions has these too (unity builds)
 	auto No = [&](const TCHAR* Why) { if (OutWhy) *OutWhy = Why; return false; };
 	if (Index < 0 || Index >= Num) return false;
 	const EPlanetActivity A = Get(Index).Activity;
@@ -498,6 +500,7 @@ bool APlanetCharacter::CanStartDaily(int32 Index, FString* OutWhy) const
 void APlanetCharacter::UseDaily(int32 Index)
 {
 	using namespace PlanetDaily;
+	using PlanetDaily::Num; using PlanetDaily::Get;   // PlanetActions has these too (unity builds)
 	FString Why;
 	if (!CanStartDaily(Index, &Why))
 	{
@@ -527,6 +530,7 @@ void APlanetCharacter::UseDaily(int32 Index)
 void APlanetCharacter::StartActivity(EPlanetActivity A)
 {
 	using namespace PlanetDaily;
+	using PlanetDaily::Num; using PlanetDaily::Get;   // PlanetActions has these too (unity builds)
 	if (Activity != EPlanetActivity::None) StopActivity();
 	const bool bHands = A != EPlanetActivity::Photo;
 	if (bHands && Held.IsValid()) Release(false);
@@ -580,6 +584,7 @@ void APlanetCharacter::StartActivity(EPlanetActivity A)
 void APlanetCharacter::StopActivity()
 {
 	using namespace PlanetDaily;
+	using PlanetDaily::Num; using PlanetDaily::Get;   // PlanetActions has these too (unity builds)
 	if (Activity == EPlanetActivity::None) return;
 	const EPlanetActivity A = Activity;
 	Activity = EPlanetActivity::None;
@@ -894,6 +899,7 @@ void APlanetCharacter::TakePhoto()
 void APlanetCharacter::DrawLaptopScreen()
 {
 	using namespace PlanetDaily;
+	using PlanetDaily::Num; using PlanetDaily::Get;   // PlanetActions has these too (unity builds)
 	if (!LaptopRT) return;
 	UKismetRenderingLibrary::ClearRenderTarget2D(this, LaptopRT, FLinearColor(0.82f, 0.85f, 0.9f));
 	UCanvas* C = nullptr;
