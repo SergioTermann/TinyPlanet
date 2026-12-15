@@ -19,6 +19,8 @@ namespace PlanetWaterwayDetail
 	constexpr float SegCell = 600.f;          // grid for WaterwayDistance (cm, on the planet's surface)
 	constexpr float SegStep = 200.f;          // centre-line spacing
 	constexpr int32 MinBodyNodes = 10;        // smaller puddles are left alone (~40 m²)
+	constexpr int32 MinNearPondNodes = 120;   // near the villa, the start or a tower, smaller water is filled in (~480 m²)
+	constexpr int32 MinKeepLakeNodes = 700;   // smaller hollows under the sea level are filled in (~2800 m², about 50 x 50 m)
 
 	FIntVector WCell(const FVector& P) { return FIntVector(FMath::FloorToInt(P.X / SegCell), FMath::FloorToInt(P.Y / SegCell), FMath::FloorToInt(P.Z / SegCell)); }
 
@@ -66,11 +68,18 @@ void APlanetWorld::PlanWaterways()
 	WaterSegA.Reset();
 	WaterSegB.Reset();
 	WaterCells.Reset();
+	PitDirs.Reset();
+	PitTarget.Reset();
+	PitCells.Reset();
+	NumPitsFilled = 0;
+	bSpawnCached = false;
 	const double T0 = FPlatformTime::Seconds();
 
 	// Where the villa and the dock will go (the same search BuildHome runs later): the channels keep clear of them,
 	// so digging can't move either.
 	const FVector SpawnDir = FindSpawnDirection();
+	SpawnCache = SpawnDir;
+	bSpawnCached = true;
 	FindHomeSite(SpawnDir);
 	FindDockSite();
 	const FVector HomeD = HomeDir;
@@ -93,6 +102,124 @@ void APlanetWorld::PlanWaterways()
 			ND[i] = FVector(FMath::Cos(Golden * i) * Rr, FMath::Sin(Golden * i) * Rr, Z);
 		}
 	}
+	const float GridCell = Spacing * 1.6f;
+	auto GCell = [GridCell, this](const FVector& D) { const FVector P = D * Radius / GridCell; return FIntVector(FMath::FloorToInt(P.X), FMath::FloorToInt(P.Y), FMath::FloorToInt(P.Z)); };
+	TMap<FIntVector, TArray<int32>> Grid;
+	for (int32 i = 0; i < N; ++i) Grid.FindOrAdd(GCell(ND[i])).Add(i);
+	TArray<TArray<int32, TInlineAllocator<8>>> Adj;
+	Adj.SetNum(N);
+	ParallelFor(N, [&](int32 i)
+	{
+		const FIntVector K = GCell(ND[i]);
+		for (int32 dz = -1; dz <= 1; ++dz) for (int32 dy = -1; dy <= 1; ++dy) for (int32 dx = -1; dx <= 1; ++dx)
+			if (const TArray<int32>* L = Grid.Find(K + FIntVector(dx, dy, dz)))
+				for (const int32 j : *L) if (j != i && FVector::Dist(ND[i], ND[j]) * Radius <= Spacing * 1.55f) Adj[i].Add(j);
+	});
+
+
+	// ---- Fill the small hollows under the sea level (ponds and puddles), so the land has no pits ----
+	// Kept: the big seas and lakes, the dock's water, and anything near the villa, the start or a lit tower.
+	{
+		TArray<float> BaseH;
+		BaseH.SetNumUninitialized(N);
+		ParallelFor(N, [&](int32 i) { BaseH[i] = NoiseHeightAt(ND[i]); });
+		TArray<int32> Wet;
+		Wet.Init(INDEX_NONE, N);
+		TArray<int32> WetSize;
+		TArray<int32> Stack;
+		for (int32 i = 0; i < N; ++i)
+		{
+			if (BaseH[i] >= 0.f || Wet[i] != INDEX_NONE) continue;
+			const int32 Id = WetSize.Add(0);
+			Wet[i] = Id;
+			Stack.Add(i);
+			while (Stack.Num())
+			{
+				const int32 u = Stack.Pop(EAllowShrinking::No);
+				++WetSize[Id];
+				for (const int32 v : Adj[u]) if (BaseH[v] < 0.f && Wet[v] == INDEX_NONE) { Wet[v] = Id; Stack.Add(v); }
+			}
+		}
+		const int32 Largest = WetSize.Num() ? FMath::Max(WetSize) : 0;
+		TArray<uint8> KeepWet;
+		KeepWet.Init(0, WetSize.Num());
+		for (int32 i = 0; i < N; ++i)
+		{
+			const int32 b = Wet[i];
+			if (b == INDEX_NONE) continue;
+			if (WetSize[b] >= FMath::Max(MinKeepLakeNodes, Largest / 40)) KeepWet[b] = 1;
+			const FVector D = ND[i];
+			float TowerM = BIG_NUMBER;
+			for (const FVector& T : Towers) TowerM = FMath::Min(TowerM, Arc(D, T, Radius) / 100.f);
+			if (Arc(D, DockD, Radius) < 2400.f || Arc(D, BoatD, Radius) < 2400.f) KeepWet[b] = 1;
+			// near the villa, the start or a tower only a real pond stays; puddles there are filled like anywhere else
+			else if (WetSize[b] >= MinNearPondNodes && (Arc(D, HomeD, Radius) < 7200.f || Arc(D, SpawnDir, Radius) < 1400.f || TowerM < 16.f)) KeepWet[b] = 1;
+		}
+		// Rings around every hollow (hop count on the lattice, ~2 m a hop) and around the kept water
+		constexpr int32 MaxHop = 11, KeptHop = 4;
+		TArray<int32> Hop, Src, HopKept;
+		Hop.Init(INT32_MAX, N);
+		Src.Init(INDEX_NONE, N);
+		HopKept.Init(INT32_MAX, N);
+		{
+			TArray<int32> Queue, QueueK;
+			for (int32 i = 0; i < N; ++i)
+			{
+				if (Wet[i] == INDEX_NONE) continue;
+				if (KeepWet[Wet[i]]) { HopKept[i] = 0; QueueK.Add(i); }
+				else { Hop[i] = 0; Src[i] = Wet[i]; Queue.Add(i); }
+			}
+			for (int32 q = 0; q < Queue.Num(); ++q)
+			{
+				const int32 u = Queue[q];
+				if (Hop[u] >= MaxHop) continue;
+				for (const int32 v : Adj[u]) if (Hop[v] == INT32_MAX) { Hop[v] = Hop[u] + 1; Src[v] = Src[u]; Queue.Add(v); }
+			}
+			for (int32 q = 0; q < QueueK.Num(); ++q)
+			{
+				const int32 u = QueueK[q];
+				if (HopKept[u] >= KeptHop + 3) continue;
+				for (const int32 v : Adj[u]) if (HopKept[v] == INT32_MAX) { HopKept[v] = HopKept[u] + 1; QueueK.Add(v); }
+			}
+		}
+		// The level of the land around each hollow: the upper quarter of the ground 16-22 m out
+		const float Plateau = LandPlateau();
+		TArray<TArray<float>> Ring;
+		Ring.SetNum(WetSize.Num());
+		for (int32 i = 0; i < N; ++i) if (Src[i] != INDEX_NONE && Hop[i] >= MaxHop - 3 && BaseH[i] > 0.f) Ring[Src[i]].Add(BaseH[i]);
+		TArray<float> Level;
+		Level.Init(Plateau, WetSize.Num());
+		for (int32 w = 0; w < WetSize.Num(); ++w)
+		{
+			if (Ring[w].Num() < 4) continue;
+			Ring[w].Sort();
+			Level[w] = FMath::Clamp(Ring[w][FMath::Min(Ring[w].Num() - 1, Ring[w].Num() * 3 / 4)], FMath::Min(120.f, Plateau * 0.5f), Plateau);
+		}
+		PitSpacing = Spacing;
+		for (int32 i = 0; i < N; ++i)
+		{
+			if (Src[i] == INDEX_NONE || HopKept[i] <= KeptHop) continue;
+			// Level across the hollow and its banks, easing back to the untouched ground further out
+			// (and towards the shores of the water that stays)
+			float Fade = FMath::SmoothStep(float(MaxHop - 5), float(MaxHop), float(Hop[i]));
+			Fade = FMath::Max(Fade, 1.f - FMath::SmoothStep(float(KeptHop), float(KeptHop + 3), float(HopKept[i] == INT32_MAX ? 99 : HopKept[i])));
+			const float Target = FMath::Lerp(Level[Src[i]], BaseH[i], Fade);
+			if (Target <= BaseH[i] + 5.f) continue;
+			const int32 k = PitDirs.Add(ND[i]);
+			PitTarget.Add(Target);
+			// Register in every grid cell this point's reach touches
+			const FVector P = ND[i] * Radius;
+			const float Reach = Spacing * 2.f;
+			const FIntVector Lo(FMath::FloorToInt((P.X - Reach) / 600.f), FMath::FloorToInt((P.Y - Reach) / 600.f), FMath::FloorToInt((P.Z - Reach) / 600.f));
+			const FIntVector Hi(FMath::FloorToInt((P.X + Reach) / 600.f), FMath::FloorToInt((P.Y + Reach) / 600.f), FMath::FloorToInt((P.Z + Reach) / 600.f));
+			for (int32 z = Lo.Z; z <= Hi.Z; ++z) for (int32 y = Lo.Y; y <= Hi.Y; ++y) for (int32 x = Lo.X; x <= Hi.X; ++x) PitCells.FindOrAdd(FIntVector(x, y, z)).Add(k);
+		}
+		int32 Kept = 0;
+		for (int32 b = 0; b < WetSize.Num(); ++b) { if (KeepWet[b]) ++Kept; else ++NumPitsFilled; }
+		UE_LOG(LogTemp, Log, TEXT("TinyPlanet: %d bodies of water, kept %d (largest %d points), filled %d hollows (%d points)"),
+			WetSize.Num(), Kept, Largest, NumPitsFilled, PitDirs.Num());
+	}
+
 	const float NeedDepth = APlanetBoat::MinDepth + 10.f;
 	// The boat fits: deep enough at the point and a metre around it
 	auto IsDeep = [&](const FVector& D, bool bDug)
@@ -118,29 +245,18 @@ void APlanetWorld::PlanWaterways()
 		const float H = RawHeightAt(D);
 		const bool bDeep = IsDeep(D, false);
 		Deep[i] = bDeep;
-		float C = bDeep ? 0.05f : H < 0.f ? 0.35f : 1.f;
+		// digging through a hill costs more, the deeper the cut
+		float C = bDeep ? 0.05f : H < 0.f ? 0.35f : 1.f + FMath::Max(0.f, H - LandPlateau()) / 150.f;
 		const float HomeM = Arc(D, HomeD, Radius) / 100.f;
 		const float DockM = FMath::Min(Arc(D, DockD, Radius), Arc(D, BoatD, Radius)) / 100.f;
 		const float SpawnM = Arc(D, SpawnDir, Radius) / 100.f;
 		float TowerM = BIG_NUMBER;
 		for (const FVector& T : Towers) TowerM = FMath::Min(TowerM, Arc(D, T, Radius) / 100.f);
-		// Nothing is dug within 72 m of the villa (so the dock's shore stays where it is), at the dock or at the start
-		if (!bDeep && (HomeM < 72.f || DockM < 24.f || SpawnM < 14.f || TowerM < 16.f)) C = -1.f;
+		// No land is dug within 72 m of the villa (so the dock's shore stays where it is), at the dock or at the start.
+		// Shallow water near the villa may be dredged, though: the lake in front of it needs a way out for the boat.
+		const bool bKeepOut = DockM < 24.f || SpawnM < 14.f || TowerM < 16.f || HomeM < 30.f || (HomeM < 72.f && H >= 0.f);
+		if (!bDeep && bKeepOut) C = -1.f;
 		Cost[i] = C;
-	});
-
-	const float GridCell = Spacing * 1.6f;
-	auto GCell = [GridCell, this](const FVector& D) { const FVector P = D * Radius / GridCell; return FIntVector(FMath::FloorToInt(P.X), FMath::FloorToInt(P.Y), FMath::FloorToInt(P.Z)); };
-	TMap<FIntVector, TArray<int32>> Grid;
-	for (int32 i = 0; i < N; ++i) Grid.FindOrAdd(GCell(ND[i])).Add(i);
-	TArray<TArray<int32, TInlineAllocator<8>>> Adj;
-	Adj.SetNum(N);
-	ParallelFor(N, [&](int32 i)
-	{
-		const FIntVector K = GCell(ND[i]);
-		for (int32 dz = -1; dz <= 1; ++dz) for (int32 dy = -1; dy <= 1; ++dy) for (int32 dx = -1; dx <= 1; ++dx)
-			if (const TArray<int32>* L = Grid.Find(K + FIntVector(dx, dy, dz)))
-				for (const int32 j : *L) if (j != i && FVector::Dist(ND[i], ND[j]) * Radius <= Spacing * 1.55f) Adj[i].Add(j);
 	});
 
 	// ---- Bodies of water the boat fits in ----
@@ -291,7 +407,7 @@ void APlanetWorld::PlanWaterways()
 	Waterways.Sort([](const FWaterway& A, const FWaterway& B) { return A.Length > B.Length; });
 
 	// ---- Segments, filed by every cell they come within reach of ----
-	const float SegReach = WaterwayCutHalf + 10.f;
+	const float SegReach = WaterwayHillReach + 10.f;
 	for (const FWaterway& W : Waterways)
 	{
 		for (int32 k = 0; k + 1 < W.Dirs.Num(); ++k)
@@ -334,4 +450,177 @@ void APlanetWorld::PlanWaterways()
 
 	UE_LOG(LogTemp, Log, TEXT("TinyPlanet: %d bodies of water (%d puddles and ponds left alone) joined by %d waterways, %.0f m dug, %d body of water now; %.0f ms"),
 		NumKept, NumPuddles, Waterways.Num(), Dug / 100.f, Left, (FPlatformTime::Seconds() - T0) * 1000.0);
+}
+
+FVector APlanetWorld::LatLonCellDir(int32 X, int32 Y, int32 NX, int32 NY)
+{
+	const float Lat = PI * ((Y + 0.5f) / NY - 0.5f), Lon = 2.f * PI * (X + 0.5f) / NX;
+	return FVector(FMath::Cos(Lat) * FMath::Cos(Lon), FMath::Cos(Lat) * FMath::Sin(Lon), FMath::Sin(Lat));
+}
+
+void APlanetWorld::ScanWater(int32 NX, int32 NY, TArray<int32>& OutPiece, TArray<int32>& OutSize) const
+{
+	TArray<uint8> Wet;
+	Wet.SetNumZeroed(NX * NY);
+	ParallelFor(NY, [&](int32 y) { for (int32 x = 0; x < NX; ++x) Wet[y * NX + x] = HeightAt(LatLonCellDir(x, y, NX, NY)) < 0.f; });
+	OutPiece.Init(INDEX_NONE, NX * NY);
+	OutSize.Reset();
+	TArray<int32> Stack;
+	for (int32 i = 0; i < NX * NY; ++i)
+	{
+		if (!Wet[i] || OutPiece[i] != INDEX_NONE) continue;
+		const int32 Id = OutSize.Add(0);
+		OutPiece[i] = Id;
+		Stack.Add(i);
+		while (Stack.Num())
+		{
+			const int32 u = Stack.Pop(EAllowShrinking::No);
+			++OutSize[Id];
+			const int32 ux = u % NX, uy = u / NX;
+			for (int32 dy = -1; dy <= 1; ++dy) for (int32 dx = -1; dx <= 1; ++dx)
+			{
+				const int32 vy = uy + dy;
+				if (vy < 0 || vy >= NY) continue;
+				const int32 v = vy * NX + (ux + dx + NX) % NX;   // wraps round in longitude
+				if (Wet[v] && OutPiece[v] == INDEX_NONE) { OutPiece[v] = Id; Stack.Add(v); }
+			}
+		}
+	}
+}
+
+void APlanetWorld::FillPuddles()
+{
+	constexpr int32 NX = 1080, NY = 540;      // ~0.9 m cells at the equator
+	constexpr int32 MaxPuddleCells = 1500;    // anything bigger is a real lake, left alone
+	TArray<int32> Piece, Size;
+	ScanWater(NX, NY, Piece, Size);
+	if (Size.Num() < 2) return;
+	const int32 Main = Size.Find(FMath::Max(Size));
+	// The ground just around each puddle (its dry neighbours)
+	TArray<TArray<float>> Rim;
+	Rim.SetNum(Size.Num());
+	for (int32 i = 0; i < NX * NY; ++i)
+	{
+		const int32 p = Piece[i];
+		if (p == INDEX_NONE || p == Main || Size[p] > MaxPuddleCells) continue;
+		const int32 ux = i % NX, uy = i / NX;
+		for (int32 dy = -2; dy <= 2; ++dy) for (int32 dx = -2; dx <= 2; ++dx)
+		{
+			const int32 vy = uy + dy;
+			if (vy < 0 || vy >= NY) continue;
+			const int32 v = vy * NX + (ux + dx + NX) % NX;
+			if (Piece[v] == INDEX_NONE) Rim[p].Add(RawHeightAt(LatLonCellDir(v % NX, vy, NX, NY)));
+		}
+	}
+	TArray<float> Level;
+	Level.Init(0.f, Size.Num());
+	int32 Filled = 0;
+	for (int32 p = 0; p < Size.Num(); ++p)
+	{
+		if (Rim[p].Num() == 0) continue;
+		Rim[p].Sort();
+		Level[p] = FMath::Clamp(Rim[p][Rim[p].Num() / 2], 15.f, LandPlateau()) + 3.f;
+		++Filled;
+	}
+	if (PitSpacing <= 0.f) PitSpacing = 220.f;
+	const float Reach = PitSpacing * 2.f;
+	for (int32 i = 0; i < NX * NY; ++i)
+	{
+		const int32 p = Piece[i];
+		if (p == INDEX_NONE || p == Main || Size[p] > MaxPuddleCells || Rim[p].Num() == 0) continue;
+		const FVector D = LatLonCellDir(i % NX, i / NX, NX, NY);
+		const int32 k = PitDirs.Add(D);
+		PitTarget.Add(Level[p]);
+		const FVector P = D * Radius;
+		const FIntVector Lo(FMath::FloorToInt((P.X - Reach) / 600.f), FMath::FloorToInt((P.Y - Reach) / 600.f), FMath::FloorToInt((P.Z - Reach) / 600.f));
+		const FIntVector Hi(FMath::FloorToInt((P.X + Reach) / 600.f), FMath::FloorToInt((P.Y + Reach) / 600.f), FMath::FloorToInt((P.Z + Reach) / 600.f));
+		for (int32 z = Lo.Z; z <= Hi.Z; ++z) for (int32 y = Lo.Y; y <= Hi.Y; ++y) for (int32 x = Lo.X; x <= Hi.X; ++x) PitCells.FindOrAdd(FIntVector(x, y, z)).Add(k);
+	}
+	NumPitsFilled += Filled;
+	UE_LOG(LogTemp, Log, TEXT("TinyPlanet: filled %d puddles too small for the lattice"), Filled);
+}
+
+bool APlanetWorld::FindBoatRoute(const FVector& FromDir, const FVector* ToDir, TArray<FVector>& OutDirs, bool& bOutReached) const
+{
+	using namespace PlanetWaterwayDetail;
+	OutDirs.Reset();
+	bOutReached = false;
+	const int32 N = 60000;
+	const float Spacing = FMath::Sqrt(4.f * PI * Radius * Radius / N);
+	TArray<FVector> ND;
+	ND.SetNumUninitialized(N);
+	const float Golden = PI * (3.f - FMath::Sqrt(5.f));
+	for (int32 i = 0; i < N; ++i)
+	{
+		const float Z = 1.f - 2.f * (i + 0.5f) / N, Rr = FMath::Sqrt(1.f - Z * Z);
+		ND[i] = FVector(FMath::Cos(Golden * i) * Rr, FMath::Sin(Golden * i) * Rr, Z);
+	}
+	// Deep enough for the hull, a metre around
+	const float Need = APlanetBoat::MinDepth + 10.f;
+	TArray<uint8> Ok;
+	Ok.SetNumZeroed(N);
+	ParallelFor(N, [&](int32 i)
+	{
+		const FVector D = ND[i];
+		if (-HeightAt(D) < Need) return;
+		const FVector T1 = FVector::CrossProduct(D, FMath::Abs(D.Z) < 0.9f ? FVector::UpVector : FVector::ForwardVector).GetSafeNormal();
+		const FVector T2 = FVector::CrossProduct(D, T1);
+		for (int32 k = 0; k < 6; ++k)
+		{
+			const float A = 2.f * PI * k / 6.f;
+			if (-HeightAt((D + (T1 * FMath::Cos(A) + T2 * FMath::Sin(A)) * (100.f / Radius)).GetSafeNormal()) < Need) return;
+		}
+		Ok[i] = 1;
+	});
+	const float Cell = Spacing * 1.6f;
+	auto GC = [Cell, this](const FVector& D) { const FVector P = D * Radius / Cell; return FIntVector(FMath::FloorToInt(P.X), FMath::FloorToInt(P.Y), FMath::FloorToInt(P.Z)); };
+	TMap<FIntVector, TArray<int32>> Grid;
+	for (int32 i = 0; i < N; ++i) if (Ok[i]) Grid.FindOrAdd(GC(ND[i])).Add(i);
+	auto Nearest = [&](const FVector& D)
+	{
+		int32 Best = INDEX_NONE;
+		float BestD = 800.f;   // within 8 m
+		for (int32 i = 0; i < N; ++i)
+		{
+			if (!Ok[i]) continue;
+			const float Dd = Arc(ND[i], D, Radius);
+			if (Dd < BestD) { BestD = Dd; Best = i; }
+		}
+		return Best;
+	};
+	const int32 Start = Nearest(FromDir.GetSafeNormal());
+	if (Start == INDEX_NONE) return false;
+	const int32 Goal = ToDir ? Nearest(ToDir->GetSafeNormal()) : INDEX_NONE;
+	TArray<int32> From;
+	From.Init(INDEX_NONE, N);
+	From[Start] = Start;
+	TArray<int32> Queue = { Start };
+	int32 Far = Start;
+	float FarD = 0.f;
+	for (int32 q = 0; q < Queue.Num(); ++q)
+	{
+		const int32 u = Queue[q];
+		if (u == Goal) break;
+		const float Du = Arc(ND[u], ND[Start], Radius);
+		if (Du > FarD) { FarD = Du; Far = u; }
+		const FIntVector K = GC(ND[u]);
+		for (int32 dz = -1; dz <= 1; ++dz) for (int32 dy = -1; dy <= 1; ++dy) for (int32 dx = -1; dx <= 1; ++dx)
+			if (const TArray<int32>* L = Grid.Find(K + FIntVector(dx, dy, dz)))
+				for (const int32 v : *L)
+					if (From[v] == INDEX_NONE && FVector::Dist(ND[u], ND[v]) * Radius <= Spacing * 1.55f) { From[v] = u; Queue.Add(v); }
+	}
+	int32 End = Far;
+	if (Goal != INDEX_NONE)
+	{
+		if (From[Goal] == INDEX_NONE) End = INDEX_NONE;
+		else { End = Goal; bOutReached = true; }
+	}
+	if (End == INDEX_NONE) return true;
+	TArray<FVector> Path;
+	for (int32 v = End; ; v = From[v]) { Path.Add(ND[v]); if (v == Start) break; }
+	Algo::Reverse(Path);
+	for (int32 i = 0; i < Path.Num(); i += 3) OutDirs.Add(Path[i]);
+	if (OutDirs.Last() != Path.Last()) OutDirs.Add(Path.Last());
+	if (!ToDir) bOutReached = true;
+	return true;
 }

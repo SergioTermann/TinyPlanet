@@ -356,6 +356,128 @@ void APlanetWorld::SpawnHomeInteractables()
 			APlanetBoard* CB = SpawnInteractable<APlanetBoard>(World, HomeInteractables);
 			CB->Init(this, S, SurfaceXf, CameraFor(SurfaceXf, 125.f, -4.f), ChalkFrame, VertexMat, FVector::ZeroVector, FVector::ZeroVector);
 		}
+
+		// ----------------------------------------------------------------------------------
+		// Big typed boards: you type on them with the keyboard (E, then just type; Esc when done)
+		// ----------------------------------------------------------------------------------
+		// Camera far enough back to see the whole board, aimed a little low so the board sits in the
+		// upper part of the screen, above the text box (FOV 50 horizontal, about 16:9)
+		auto TypedCamera = [&](const FTransform& Surface, const FVector2D& Size)
+		{
+			const float Tan = FMath::Tan(FMath::DegreesToRadians(25.f)), Aspect = 16.f / 9.f;
+			const float D = FMath::Max(Size.X * 1.15f / (2.f * Tan), Size.Y / 0.55f * 0.5f * Aspect / Tan);
+			const float VisH = 2.f * D * Tan / Aspect;
+			const FVector C = Surface.GetLocation(), N = Surface.GetUnitAxis(EAxis::X), V = Surface.GetUnitAxis(EAxis::Z);
+			const FVector Eye = C + N * D;
+			const FVector Aim = C - V * (VisH * 0.13f);
+			return FTransform(FRotationMatrix::MakeFromXZ(Aim - Eye, V).ToQuat(), Eye);
+		};
+		struct FTypedLook { FLinearColor Paper, Ink, Heading, Frame; bool bChalk = false; };
+		auto TypedSpec = [](const TCHAR* Name, const TCHAR* Key, const TCHAR* Heading, const FVector2D& Size, const FTypedLook& L, const TCHAR* Default)
+		{
+			APlanetBoard::FSpec S;
+			S.Name = Name;
+			S.SaveKey = Key;
+			S.Size = Size;
+			S.PixelsPerCm = FMath::Clamp(int32(2000.f / FMath::Max(Size.X, Size.Y)), 4, 10);
+			S.Paper = L.Paper;
+			S.Inks = { L.Ink };
+			S.InkNames = { TEXT("字") };
+			S.bTyped = true;
+			S.bChalk = L.bChalk;
+			S.TextCm = FMath::Clamp(Size.Y * 0.075f, 4.f, 10.f);
+			S.Heading = Heading;
+			S.HeadingColor = L.Heading;
+			S.DefaultText = Default;
+			return S;
+		};
+		// Frame (and posts, PostDrop cm down to the ground, when it stands on its own) in the surface frame:
+		// X out of the face, Y along it, Z up
+		auto TypedFrame = [&](const FVector2D& Size, const FLinearColor& Col, float PostDrop, bool bRoof)
+		{
+			return MakeMesh([&, Size, Col, PostDrop, bRoof](FKit& K, B& M)
+			{
+				const float HW = Size.X * 0.5f, HH = Size.Y * 0.5f, R = 5.f;
+				K.Box(M, FVector(-3.f, -HW - R, -HH - R), FVector(-0.3f, HW + R, HH + R), B::VC(70, 62, 54));   // backing
+				K.Box(M, FVector(-3.f, -HW - R, HH), FVector(1.2f, HW + R, HH + R), Col);
+				K.Box(M, FVector(-3.f, -HW - R, -HH - R), FVector(1.2f, HW + R, -HH), Col);
+				K.Box(M, FVector(-3.f, -HW - R, -HH), FVector(1.2f, -HW, HH), Col);
+				K.Box(M, FVector(-3.f, HW, -HH), FVector(1.2f, HW + R, HH), Col);
+				K.Box(M, FVector(-3.f, -HW, -HH - R), FVector(6.f, HW, -HH - R + 2.f), Col);   // ledge
+				if (PostDrop > 0.f)
+				{
+					for (const float y : { -HW + 12.f, HW - 12.f })
+					{
+						K.Box(M, FVector(-9.f, y - 4.f, -PostDrop), FVector(-3.f, y + 4.f, HH + R + 6.f), Col);
+						K.Box(M, FVector(-12.f, y - 7.f, -PostDrop), FVector(0.f, y + 7.f, -PostDrop + 4.f), B::VC(90, 90, 92));   // foot
+					}
+				}
+				if (bRoof)
+				{
+					K.Box(M, FVector(-14.f, -HW - 14.f, HH + R + 6.f), FVector(12.f, HW + 14.f, HH + R + 10.f), Col);
+				}
+			});
+		};
+		auto PlaceTyped = [&](const APlanetBoard::FSpec& S, const FTransform& SurfaceXf, UStaticMesh* FrameMesh, float PostDrop)
+		{
+			const float HW = S.Size.X * 0.5f, HH = S.Size.Y * 0.5f;
+			APlanetBoard* TB = SpawnInteractable<APlanetBoard>(World, HomeInteractables);
+			const FVector BlockC(-5.f, 0.f, PostDrop > 0.f ? (HH - PostDrop) * 0.5f : 0.f);
+			const FVector BlockH(6.f, HW + 8.f, PostDrop > 0.f ? (HH + PostDrop) * 0.5f + 8.f : HH + 6.f);
+			TB->Init(this, S, SurfaceXf, TypedCamera(SurfaceXf, S.Size), FrameMesh, VertexMat, BlockC, BlockH);
+		};
+		// A board standing on the ground at house-local (X, Y), facing house-local direction Face
+		auto OnGround = [&](float X, float Y, const FVector& Face, float CentreHeight)
+		{
+			const FVector Ctr = GetActorLocation();
+			const FVector Dir = (House.TransformPosition(FVector(X, Y, 0.f)) - Ctr).GetSafeNormal();
+			const FVector Ground = Ctr + Dir * (Radius + HeightAt(Dir));
+			const FVector N = FVector::VectorPlaneProject(House.TransformVectorNoScale(Face), Dir).GetSafeNormal();
+			return FTransform(FRotationMatrix::MakeFromXZ(N, Dir).ToQuat(), Ground + Dir * CentreHeight);
+		};
+
+		// Yard notice board, beside the path out of the front door, turned towards the door
+		{
+			const FVector2D Size(240.f, 140.f);
+			const float Ctr = 150.f;
+			const APlanetBoard::FSpec S = TypedSpec(TEXT("院子公告栏"), TEXT("YardNotice"), TEXT("院子公告栏"), Size,
+				{ FLinearColor(0.93f, 0.9f, 0.8f), FLinearColor(0.07f, 0.06f, 0.05f), FLinearColor(0.16f, 0.3f, 0.18f), FLinearColor() },
+				TEXT("欢迎来到小星球！\n按 E 走到板前就可以打字，Esc 写完离开，内容会自动保存。\n这块板子适合写今天的计划、想对访客说的话，或者随便记点什么。"));
+			PlaceTyped(S, OnGround(1250.f, -560.f, FVector(-0.8f, 0.6f, 0.f), Ctr), TypedFrame(Size, B::VC(96, 70, 46), Ctr, true), Ctr);
+		}
+		// Garage message board on the side wall: above the car charger, below the rolled-up door, clear of the window
+		{
+			const FVector2D Size(200.f, 72.f);
+			const APlanetBoard::FSpec S = TypedSpec(TEXT("车库留言板"), TEXT("GarageBoard"), TEXT("车库留言板"), Size,
+				{ FLinearColor(0.92f, 0.93f, 0.94f), FLinearColor(0.03f, 0.05f, 0.12f), FLinearColor(0.2f, 0.27f, 0.36f), FLinearColor() },
+				TEXT("保养记录、要买的零件、下次出门要带的东西……都可以写在这里。"));
+			const FTransform Rot = FTransform(FRotationMatrix::MakeFromXZ(FVector(0.f, 1.f, 0.f), FVector::UpVector).ToQuat()) * Garage;
+			const FTransform SurfaceXf(Rot.GetRotation(), Garage.TransformPosition(FVector(-150.f, -GarHalfW + WT + 3.2f, 12.f + 204.f)));
+			PlaceTyped(S, SurfaceXf, TypedFrame(Size, B::VC(150, 152, 156), 0.f, false), 0.f);
+		}
+		// Beach terrace sign at the sea end of the deck, facing back across it
+		{
+			const FVector2D Size(180.f, 110.f);
+			const float Ctr = 140.f;
+			const APlanetBoard::FSpec S = TypedSpec(TEXT("海边告示牌"), TEXT("BeachSign"), TEXT("海边告示牌"), Size,
+				{ FLinearColor(0.96f, 0.95f, 0.9f), FLinearColor(0.03f, 0.12f, 0.3f), FLinearColor(0.04f, 0.38f, 0.48f), FLinearColor() },
+				TEXT("今日海况：风平浪静。\n在水里按住空格，喷气背包会带你飞出水面。"));
+			const FTransform Rot = HouseRot(FVector(-1.f, 0.f, 0.f), FVector::UpVector);
+			const FTransform SurfaceXf(Rot.GetRotation(), House.TransformPosition(FVector(1062.f, 480.f, FT + Ctr)));
+			PlaceTyped(S, SurfaceXf, TypedFrame(Size, B::VC(222, 222, 218), Ctr, true), Ctr);
+		}
+		// Upstairs terrace: a chalk board at the far end, facing the terrace door
+		{
+			const FVector2D Size(200.f, 120.f);
+			const float Ctr = 145.f;
+			FTypedLook L{ FLinearColor(0.03f, 0.07f, 0.05f), FLinearColor(0.92f, 0.92f, 0.88f), FLinearColor(0.36f, 0.24f, 0.14f), FLinearColor() };
+			L.bChalk = true;
+			const APlanetBoard::FSpec S = TypedSpec(TEXT("露台留言板"), TEXT("TerraceBoard"), TEXT("露台留言板"), Size, L,
+				TEXT("晚上在这里看星星。\n（按 E 改这段话）"));
+			const FTransform Rot = HouseRot(FVector(0.f, -1.f, 0.f), FVector::UpVector);
+			const FTransform SurfaceXf(Rot.GetRotation(), House.TransformPosition(FVector(150.f, GY - 38.f, F2 + 3.f + Ctr)));
+			PlaceTyped(S, SurfaceXf, TypedFrame(Size, B::VC(120, 84, 52), Ctr, false), Ctr);
+		}
 	}
 
 	// ==================================================================================
@@ -406,6 +528,18 @@ void APlanetWorld::SpawnHomeInteractables()
 				S.ShardColor = I.Shard;
 			}
 		}
+		// What kind of thing it is, for the API's category filter (books set their own)
+		static const TPair<const TCHAR*, const TCHAR*> Kinds[] = {
+			{ TEXT("餐椅"), TEXT("家具") }, { TEXT("露台椅"), TEXT("家具") }, { TEXT("吧凳"), TEXT("家具") },
+			{ TEXT("苹果"), TEXT("食物") }, { TEXT("橙子"), TEXT("食物") },
+			{ TEXT("汽水"), TEXT("饮品") }, { TEXT("牛奶"), TEXT("饮品") }, { TEXT("橙汁"), TEXT("饮品") }, { TEXT("咖啡"), TEXT("饮品") }, { TEXT("热茶"), TEXT("饮品") },
+			{ TEXT("砧板"), TEXT("厨具") }, { TEXT("汤锅"), TEXT("厨具") }, { TEXT("盘子"), TEXT("餐具") },
+			{ TEXT("花瓶"), TEXT("装饰") }, { TEXT("遥控器"), TEXT("电子产品") }, { TEXT("靠垫"), TEXT("家纺") },
+			{ TEXT("沙滩球"), TEXT("玩具") }, { TEXT("足球"), TEXT("运动") }, { TEXT("篮球"), TEXT("运动") },
+			{ TEXT("洒水壶"), TEXT("园艺") }, { TEXT("木箱"), TEXT("收纳") }, { TEXT("纸箱"), TEXT("收纳") },
+			{ TEXT("工具箱"), TEXT("工具") }, { TEXT("水桶"), TEXT("清洁用品") }, { TEXT("路锥"), TEXT("工具") },
+		};
+		for (const TPair<const TCHAR*, const TCHAR*>& Kd : Kinds) if (FCString::Strcmp(Kd.Key, Name) == 0) S.Category = Kd.Value;
 		Setup(S);
 		APlanetProp* P = SpawnInteractable<APlanetProp>(World, HomeInteractables);
 		P->Init(this, S, Xf);
@@ -916,7 +1050,7 @@ void APlanetWorld::SpawnHomeInteractables()
 	auto BookSpec = [](float W, float H, float T)
 	{
 		return [=](APlanetProp::FSpec& S) { S.Half = FVector(W * 0.5f, H * 0.5f, T * 0.5f); S.Offset = FVector(0.f, 0.f, T * 0.5f); S.Mass = 0.48f; S.UseKind = EPlanetPropUse::Read; S.Buoyancy = 1.4f;
-			S.MaterialName = TEXT("纸、精装硬壳"); S.Desc = TEXT("一本精装书，按 E 翻开阅读。"); };
+			S.MaterialName = TEXT("纸、精装硬壳"); S.Desc = TEXT("一本精装书，按 E 翻开阅读。"); S.Category = TEXT("读物"); };
 	};
 	auto AddBook = [&](const FLinearColor& Col, const TCHAR* Title, const FTransform& Xf, TArray<FString> Pages)
 	{
@@ -934,7 +1068,7 @@ void APlanetWorld::SpawnHomeInteractables()
 	};
 	AddBook(B::VC(180, 60, 60), TEXT("小星球漫游指南"), HX(FVector(-65.f, 560.f, FT + 36.5f), 12.f), {
 		TEXT("这颗星球的半径只有 150 米，一直朝前走，你会回到出发的地方。"),
-		TEXT("游累了？在水里按空格，喷气背包会把你带出水面。"),
+		TEXT("游累了？在水里按住空格，喷气背包会带你飞出水面。"),
 		TEXT("按住 T 可以快速看完一整天的日出日落，松开后太阳会慢慢回到真实的位置。"),
 		TEXT("按 Tab 打开世界时钟，可以让天空跟随地球上任何一个城市。") });
 	AddBook(B::VC(40, 60, 110), TEXT("星空图鉴"), HX(FVector(200.f, -282.f, F2 + 100.5f), 90.f), {
@@ -1364,4 +1498,7 @@ void APlanetWorld::SpawnHomeInteractables()
 	{
 		Prop(Cone, TEXT("路锥"), GXf(FVector(140.f, y, 3.f)), [](APlanetProp::FSpec& S) { S.Half = FVector(17.f, 17.f, 24.5f); S.Offset = FVector(0.f, 0.f, 24.5f); S.Mass = 1.6f; S.Friction = 0.9f; });
 	}
+
+	// Everyday things: kitchenware, food, stationery, shoes, tools, beach things (PlanetHomeItems.cpp)
+	SpawnEverydayItems(VertexMat);
 }

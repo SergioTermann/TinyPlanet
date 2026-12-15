@@ -7,7 +7,7 @@ public class TinyPlanet : ModuleRules
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 		PublicDependencyModuleNames.AddRange(new string[]
 		{
-			"Core", "CoreUObject", "Engine", "InputCore", "EnhancedInput", "ProceduralMeshComponent", "MeshDescription", "StaticMeshDescription", "SlateCore", "Slate", "PhysicsCore", "Json", "HTTPServer"
+			"Core", "CoreUObject", "Engine", "InputCore", "EnhancedInput", "ProceduralMeshComponent", "MeshDescription", "StaticMeshDescription", "SlateCore", "Slate", "PhysicsCore", "Json", "HTTPServer", "ApplicationCore", "RenderCore"
 		});
 	}
 }

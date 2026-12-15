@@ -6,6 +6,7 @@
 #include "PlanetWorld.h"
 #include "PlanetCar.h"
 #include "PlanetBoat.h"
+#include "PlanetPlane.h"
 #include "HumanBody.h"
 #include "PlanetInteract.h"
 #include "PhysicsEngine/PhysicsHandleComponent.h"
@@ -307,6 +308,7 @@ void APlanetCharacter::EnsureInput()
 	TimeAction   = NewAction(TEXT("IA_Time"), EInputActionValueType::Boolean);
 	HomeAction   = NewAction(TEXT("IA_Home"), EInputActionValueType::Boolean);
 	BoatAction   = NewAction(TEXT("IA_Boat"), EInputActionValueType::Boolean);
+	PlaneAction  = NewAction(TEXT("IA_Plane"), EInputActionValueType::Boolean);
 	InteractAction = NewAction(TEXT("IA_Interact"), EInputActionValueType::Boolean);
 
 	auto Map = [this](UInputAction* A, const FKey& Key, bool bSwizzle = false, bool bNegate = false)
@@ -347,6 +349,7 @@ void APlanetCharacter::EnsureInput()
 	Map(TimeAction, EKeys::T);
 	Map(HomeAction, EKeys::H);
 	Map(BoatAction, EKeys::B);
+	Map(PlaneAction, EKeys::J);
 	Map(InteractAction, EKeys::E);   // get in / out of the car (E is also "up" while flying)
 	Map(InteractAction, EKeys::Gamepad_FaceButton_Left);
 }
@@ -376,6 +379,7 @@ void APlanetCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCom
 		EIC->BindAction(JumpAction, ETriggerEvent::Started, this, &APlanetCharacter::JumpPressed);
 		EIC->BindAction(JumpAction, ETriggerEvent::Completed, this, &APlanetCharacter::JumpReleased);
 		EIC->BindAction(UpDownAction, ETriggerEvent::Triggered, this, &APlanetCharacter::VerticalFly);
+		EIC->BindAction(UpDownAction, ETriggerEvent::Completed, this, &APlanetCharacter::VerticalStopped);
 		EIC->BindAction(FlyAction, ETriggerEvent::Started, this, &APlanetCharacter::ToggleFly);
 		EIC->BindAction(SprintAction, ETriggerEvent::Started, this, &APlanetCharacter::SprintOn);
 		EIC->BindAction(SprintAction, ETriggerEvent::Completed, this, &APlanetCharacter::SprintOff);
@@ -384,6 +388,7 @@ void APlanetCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCom
 		EIC->BindAction(TimeAction, ETriggerEvent::Completed, this, &APlanetCharacter::TimeSkipOff);
 		EIC->BindAction(HomeAction, ETriggerEvent::Started, this, &APlanetCharacter::GoHome);
 		EIC->BindAction(BoatAction, ETriggerEvent::Started, this, &APlanetCharacter::GoToBoat);
+		EIC->BindAction(PlaneAction, ETriggerEvent::Started, this, &APlanetCharacter::GoToPlane);
 		EIC->BindAction(InteractAction, ETriggerEvent::Started, this, &APlanetCharacter::Interact);
 		EIC->BindAction(MoveAction, ETriggerEvent::Completed, this, &APlanetCharacter::MoveStopped);
 	}
@@ -425,6 +430,7 @@ void APlanetCharacter::Look(const FInputActionValue& Value)
 		HoldRot = FQuat(FVector::UpVector, FMath::DegreesToRadians(In.X * 2.5f)) * FQuat(FVector::RightVector, FMath::DegreesToRadians(-In.Y * 2.5f)) * HoldRot;
 		return;
 	}
+	if (!In.IsNearlyZero(0.01f)) LookIdleTime = 0.f;
 	AddControllerYawInput(In.X);
 	AddControllerPitchInput(In.Y);
 }
@@ -472,6 +478,7 @@ void APlanetCharacter::Zoom(const FInputActionValue& Value)
 void APlanetCharacter::VerticalFly(const FInputActionValue& Value)
 {
 	VerticalInput = Value.Get<float>();
+	if (DrivenCar) { DrivenCar->SetLift(bMapOpen ? 0.f : VerticalInput); return; }   // the plane: Space climbs, Ctrl dives
 	if (!IsFlyingMode()) return;
 
 	const FVector Up = -GetCharacterMovement()->GetGravityDirection();
@@ -490,34 +497,44 @@ void APlanetCharacter::VerticalFly(const FInputActionValue& Value)
 	}
 }
 
+void APlanetCharacter::VerticalStopped(const FInputActionValue& Value)
+{
+	VerticalInput = 0.f;
+	if (DrivenCar) DrivenCar->SetLift(0.f);
+}
+
 void APlanetCharacter::JumpPressed()
 {
 	if (DrivenCar) { DrivenCar->SetHandbrake(true); return; }
 	if (Board.IsValid() || IsPanelOpen()) return;
 	if (Seat.IsValid()) { StandUp(); return; }
+	if (IsFlyingMode()) return;
+	// Space held = the jetpack lifts you until it is released. A short press on the ground stays a plain jump,
+	// in the air it lifts at once, in the water it first leaps you out.
+	JetHeldTime = 0.f;
+	bJetGlide = false;
 	if (bSwimming)
 	{
-		SetFlying(true);   // the jetpack lifts you out of the water while Space is held
-		bJetpackHold = true;
-		return;
+		SetSwimming(false);
+		LaunchCharacter(-GetCharacterMovement()->GetGravityDirection() * WaterLeapSpeed, false, true);
+		JetDelay = 0.25f;
 	}
-	if (IsFlyingMode()) return;
-	if (GetCharacterMovement()->IsFalling())
+	else if (GetCharacterMovement()->IsFalling()) JetDelay = 0.f;
+	else
 	{
-		bGlideHold = true;
-		return;
+		JetDelay = 0.3f;
+		Jump();
 	}
-	Jump();
+	bJetpackHold = true;
 }
 
 void APlanetCharacter::JumpReleased()
 {
 	if (DrivenCar) { DrivenCar->SetHandbrake(false); return; }
 	StopJumping();
-	// Releasing Space folds the wings and resumes falling.
-	if (bJetpackHold && IsFlyingMode()) SetFlying(false);
+	// Releasing Space ends the climb; after a real jetpack climb the wings open for the way down
+	if (bJetpackHold && JetHeldTime > JetDelay + 0.15f && GetCharacterMovement()->IsFalling()) bJetGlide = true;
 	bJetpackHold = false;
-	bGlideHold = false;
 }
 
 void APlanetCharacter::ToggleFly()
@@ -581,6 +598,34 @@ void APlanetCharacter::GoToBoat()
 	else if (Controller) Controller->SetControlRotation(Rot);
 }
 
+void APlanetCharacter::GoToPlane()
+{
+	UPlanetMovementComponent* M = GetPlanetMovement();
+	APlanetWorld* P = M ? M->GetPlanet() : nullptr;
+	const APlanetPlane* Pl = P ? P->GetPlane() : nullptr;
+	if (!Pl || bMapOpen || DrivenCar == Pl) return;
+
+	LeaveInteractions();
+	if (DrivenCar) ExitCar();
+	SetFlying(false);
+	// Beside the cabin door (left side), on whatever is underneath
+	const FVector Center = P->GetPlanetCenter();
+	const FVector Near = Pl->GetActorLocation() - Pl->GetActorRightVector() * (APlanetPlane::HalfWidth + 150.f) + Pl->GetActorForwardVector() * 40.f;
+	const FVector Up = (Near - Center).GetSafeNormal();
+	const float HalfH = GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+	FVector Spot = P->GetSurfacePoint(Up) + Up * (HalfH + 5.f);
+	FHitResult Hit;
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(PlanetGoToPlane), false, this);
+	if (GetWorld()->LineTraceSingleByChannel(Hit, Near + Up * 600.f, Near - Up * 3000.f, ECC_Visibility, Params)) Spot = Hit.ImpactPoint + Up * (HalfH + 5.f);
+	const FVector Facing = FVector::VectorPlaneProject(Pl->GetActorLocation() - Spot, Up);
+	const FRotator Rot = FRotationMatrix::MakeFromXZ(Facing.IsNearlyZero() ? Pl->GetActorForwardVector() : Facing, Up).Rotator();
+	M->Velocity = FVector::ZeroVector;
+	M->SetGravityDirection(-Up);
+	SetActorLocationAndRotation(Spot, Rot, false, nullptr, ETeleportType::TeleportPhysics);
+	if (APlanetPlayerController* PPC = Cast<APlanetPlayerController>(Controller)) PPC->SnapView(Rot, -Up);
+	else if (Controller) Controller->SetControlRotation(Rot);
+}
+
 void APlanetCharacter::SprintOn()  { bSprinting = true;  ApplySpeeds(); if (DrivenCar) DrivenCar->SetBoost(true); }
 void APlanetCharacter::SprintOff() { bSprinting = false; ApplySpeeds(); if (DrivenCar) DrivenCar->SetBoost(false); }
 
@@ -595,7 +640,7 @@ APlanetVehicle* APlanetCharacter::FindNearbyVehicle() const
 	if (!P) return nullptr;
 	APlanetVehicle* Best = nullptr;
 	float BestDist = BIG_NUMBER;
-	for (APlanetVehicle* V : { static_cast<APlanetVehicle*>(P->GetCar()), static_cast<APlanetVehicle*>(P->GetBoat()) })
+	for (APlanetVehicle* V : { static_cast<APlanetVehicle*>(P->GetCar()), static_cast<APlanetVehicle*>(P->GetBoat()), static_cast<APlanetVehicle*>(P->GetPlane()) })
 	{
 		if (!V || V->GetDriver()) continue;
 		const float Dist = FVector::Dist(V->GetActorLocation(), GetActorLocation());
@@ -666,13 +711,13 @@ void APlanetCharacter::EnterCar(APlanetVehicle* Car)
 	if (bFirstPerson)
 	{
 		ArmLengthBeforeDriving = ArmBeforeFirstPerson;
-		ArmBeforeFirstPerson = FMath::Max(ArmBeforeFirstPerson, 950.f);
+		ArmBeforeFirstPerson = FMath::Max(ArmBeforeFirstPerson, Car->GetChaseDistance());
 		bFPEyeValid = false;
 	}
 	else
 	{
 		ArmLengthBeforeDriving = TargetArmLength;
-		TargetArmLength = FMath::Max(TargetArmLength, 950.f);
+		TargetArmLength = FMath::Max(TargetArmLength, Car->GetChaseDistance());
 	}
 	LastCarForward = FVector::ZeroVector;
 	if (Controller)
@@ -722,7 +767,8 @@ void APlanetCharacter::QuitGame()
 	if (bInspecting) { StopInspect(); return; }
 	if (Held.IsValid()) { Release(false); return; }
 	// In Play-In-Editor, Esc already stops the session; "quit" here would close the whole editor.
-	if (GetWorld() && GetWorld()->WorldType == EWorldType::PIE)
+	// On a phone the "back" button never quits either (apps are closed by the system).
+	if ((GetWorld() && GetWorld()->WorldType == EWorldType::PIE) || PLATFORM_IOS || PLATFORM_ANDROID)
 	{
 		return;
 	}
@@ -763,14 +809,101 @@ void APlanetCharacter::ApplySpeeds()
 	M->BrakingDecelerationFlying = bSwimming ? 500.f : 4000.f;
 }
 
+void APlanetCharacter::TickJetpack(float DeltaSeconds)
+{
+	UCharacterMovementComponent* M = GetCharacterMovement();
+	bJetting = false;
+	if (!bJetpackHold) return;
+	JetHeldTime += DeltaSeconds;
+	if (DrivenCar || Seat.IsValid() || Board.IsValid() || IsFlyingMode() || bSwimming || JetHeldTime < JetDelay) return;
+	const FVector Up = -M->GetGravityDirection();
+	if (M->IsMovingOnGround())
+	{
+		// Still holding after landing (or the jump was blocked): lift off again
+		M->Velocity += Up * 350.f;
+		M->SetMovementMode(MOVE_Falling);
+	}
+	if (!M->IsFalling()) return;
+	// Climb at a steady speed (gravity is off while lifting), fading out high above the ground
+	const float Target = JetClimbSpeed * (1.f - FMath::SmoothStep(JetCeilingM * 0.7f, JetCeilingM, GetAltitudeMeters()));
+	const float Vv = FVector::DotProduct(M->Velocity, Up);
+	const float NewV = Vv < Target ? FMath::Min(Vv + 2600.f * DeltaSeconds, Target) : FMath::Max(Vv - 1700.f * DeltaSeconds, Target);
+	M->Velocity += Up * (NewV - Vv);
+	bJetting = true;
+}
+
+void APlanetCharacter::TickClimb(float DeltaSeconds)
+{
+	UPlanetMovementComponent* M = GetPlanetMovement();
+	const bool bWas = bClimbing;
+	bClimbing = false;
+	const APlanetWorld* P = M ? M->GetPlanet() : nullptr;
+	if (!P || DrivenCar || Seat.IsValid() || Board.IsValid() || IsFlyingMode() || bJetting || (Held.IsValid() && GetHeldMass() > PlanetActions::NoSprintMass)) return;
+	if (!M->IsMovingOnGround() && !M->IsFalling() && !bSwimming) return;
+	const FVector Up = -M->GetGravityDirection();
+	const FVector Want = FVector::VectorPlaneProject(M->GetCurrentAcceleration(), Up).GetSafeNormal();
+	if (Want.IsNearlyZero()) return;
+
+	// Is there ground too steep to walk on right in front, in the direction you are pushing?
+	// Either the capsule just bumped into it, or a short probe ahead finds it.
+	const float MaxNUp = M->GetWalkableFloorZ();   // exactly where walking gives up
+	auto Climbable = [&](const UPrimitiveComponent* Comp, const FVector& Nrm)
+	{
+		if (!P->IsTerrain(Comp)) return false;                                  // rock faces only, not the walls of the villa
+		const float NUp = FVector::DotProduct(Nrm, Up);
+		if (NUp >= MaxNUp || NUp < -0.5f) return false;                          // walkable, or an overhang
+		return FVector::DotProduct(FVector::VectorPlaneProject(Nrm, Up).GetSafeNormal(), Want) < -0.35f;   // facing it
+	};
+	FVector WallNormal = FVector::ZeroVector;
+	if (GetWorld()->GetTimeSeconds() - LastBumpTime < 0.2 && Climbable(LastBumpComp.Get(), LastBumpNormal)) WallNormal = LastBumpNormal;
+	else
+	{
+		const UCapsuleComponent* Cap = GetCapsuleComponent();
+		const float R = Cap->GetScaledCapsuleRadius(), HH = Cap->GetScaledCapsuleHalfHeight();
+		FHitResult Hit;
+		FCollisionQueryParams Q(SCENE_QUERY_STAT(PlanetClimb), false, this);
+		const FVector Start = GetActorLocation() + Up * 10.f;
+		const bool bHit = GetWorld()->SweepSingleByChannel(Hit, Start, Start + Want * 45.f, GetActorQuat(), ECC_Pawn, FCollisionShape::MakeCapsule(R * 0.9f, HH * 0.85f), Q);
+		if (bHit && !Hit.bStartPenetrating && Climbable(Hit.GetComponent(), Hit.ImpactNormal)) WallNormal = Hit.ImpactNormal;
+	}
+	if (WallNormal.IsZero())
+	{
+		// Over the top: a little hop forward onto the ledge
+		if (bWas && M->IsFalling()) M->Velocity = Up * 380.f + Want * 260.f;
+		return;
+	}
+	const FVector WallOut = FVector::VectorPlaneProject(WallNormal, Up).GetSafeNormal();
+
+	// Climb: straight up the face, pressed lightly against it, a little faster when sprinting
+	if (bSwimming) SetSwimming(false);
+	if (!M->IsFalling()) M->SetMovementMode(MOVE_Falling);
+	const float Speed = ClimbSpeed * (bSprinting ? 1.5f : 1.f) * GetLoadSpeedFactor();
+	M->Velocity = Up * Speed - WallOut * 60.f;
+	ClimbPhase += DeltaSeconds * Speed / 30.f;
+	bClimbing = true;
+	if (!bWas) bJetGlide = false;
+}
+
 bool APlanetCharacter::IsFlyingMode() const
 {
 	return GetCharacterMovement() && GetCharacterMovement()->MovementMode == MOVE_Flying && !bSwimming;
 }
 
+void APlanetCharacter::NotifyHit(UPrimitiveComponent* MyComp, AActor* Other, UPrimitiveComponent* OtherComp, bool bSelfMoved, FVector HitLocation, FVector HitNormal, FVector NormalImpulse, const FHitResult& Hit)
+{
+	Super::NotifyHit(MyComp, Other, OtherComp, bSelfMoved, HitLocation, HitNormal, NormalImpulse, Hit);
+	if (!bSelfMoved || !OtherComp) return;
+	const FVector Up = -GetCharacterMovement()->GetGravityDirection();
+	if (FVector::DotProduct(Hit.ImpactNormal, Up) > 0.75f) return;   // the floor
+	LastBumpComp = OtherComp;
+	LastBumpNormal = Hit.ImpactNormal;
+	LastBumpTime = GetWorld()->GetTimeSeconds();
+}
+
 void APlanetCharacter::Landed(const FHitResult& Hit)
 {
 	Super::Landed(Hit);
+	bJetGlide = false;
 }
 
 float APlanetCharacter::GetAltitudeMeters() const
@@ -806,9 +939,13 @@ void APlanetCharacter::Tick(float DeltaSeconds)
 	const FVector Horizontal = FVector::VectorPlaneProject(Vel, Up);
 	const float GroundSpeed = Horizontal.Size();
 	const bool bFlying = IsFlyingMode();
-	const bool bGliding = bGlideHold && M->IsFalling() && !bSwimming;
+	TickJetpack(DeltaSeconds);
+	TickClimb(DeltaSeconds);
+	// The wings open on the way down after a jetpack climb (Ctrl / Q folds them to drop faster)
+	if (bJetGlide && (bSwimming || bFlying || DrivenCar || Seat.IsValid() || M->IsMovingOnGround() || VerticalInput < -0.1f)) bJetGlide = false;
+	const bool bGliding = bJetGlide && M->IsFalling() && !bJetting && !bClimbing && FVector::DotProduct(M->Velocity, -M->GetGravityDirection()) < 0.f;
 	GlideBlend = FMath::FInterpTo(GlideBlend, bGliding ? 1.f : 0.f, DeltaSeconds, bGliding ? 5.f : 3.f);
-	M->GravityScale = FMath::Lerp(1.7f, 0.18f, GlideBlend);
+	M->GravityScale = (bJetting || bClimbing) ? 0.f : FMath::Lerp(1.7f, 0.18f, GlideBlend);
 	if (bGliding)
 	{
 		const FVector GlideUp = -M->GetGravityDirection();
@@ -888,20 +1025,34 @@ void APlanetCharacter::Tick(float DeltaSeconds)
 	const float Lean = bFlying ? FMath::Clamp(GroundSpeed / FlySpeed, 0.f, 1.5f) * -18.f : SpeedAlpha * -6.f;
 	BodyPivot->SetRelativeRotation(FMath::RInterpTo(BodyPivot->GetRelativeRotation(), FRotator(Lean, 0.f, 0.f), DeltaSeconds, 6.f));
 
+	// Climbing: hands reach up the rock in turn, feet push
+	if (bClimbing)
+	{
+		const float Reach = FMath::Sin(ClimbPhase);
+		ArmL->SetRelativeRotation(FRotator(150.f + Reach * 22.f, 0, -12.f));
+		ArmR->SetRelativeRotation(FRotator(150.f - Reach * 22.f, 0, 12.f));
+		ElbowL->SetRelativeRotation(FRotator(25.f - Reach * 20.f, 0, 0));
+		ElbowR->SetRelativeRotation(FRotator(25.f + Reach * 20.f, 0, 0));
+		LegL->SetRelativeRotation(FRotator(35.f - Reach * 25.f, 0, 0));
+		LegR->SetRelativeRotation(FRotator(35.f + Reach * 25.f, 0, 0));
+		KneeL->SetRelativeRotation(FRotator(-60.f + Reach * 25.f, 0, 0));
+		KneeR->SetRelativeRotation(FRotator(-60.f - Reach * 25.f, 0, 0));
+	}
+
 	if (bSwimming) PoseSwimming(DeltaSeconds, GroundSpeed);
 	if (Held.IsValid() && !bSwimming) PoseCarry();
 	if (Seat.IsValid()) PoseSeated(DeltaSeconds);
 	PoseDaily(DeltaSeconds);
 
 	// Jetpack flames
-	const bool bThrust = (bFlying || (M->IsFalling() && Vel.Dot(Up) > 200.f)) && !bGliding;
+	const bool bThrust = (bFlying || bJetting || (M->IsFalling() && Vel.Dot(Up) > 200.f)) && !bGliding && !bClimbing;
 	for (UStaticMeshComponent* F : Flames)
 	{
 		F->SetVisibility(bThrust);
 		if (bThrust)
 		{
 			const float Flicker = 0.85f + 0.3f * FMath::FRand();
-			const float Len = (bSprinting && bFlying ? 0.7f : 0.35f) * Flicker;
+			const float Len = (bSprinting && bFlying ? 0.7f : bJetting ? 0.55f : 0.35f) * Flicker;
 			F->SetRelativeScale3D(FVector(0.08f, 0.08f, Len));
 			F->SetRelativeLocation(FVector(-22.f, F->GetRelativeLocation().Y, 4.f - Len * 50.f));
 		}
@@ -920,6 +1071,19 @@ void APlanetCharacter::Tick(float DeltaSeconds)
 			const FVector Grav = M->GetGravityDirection();
 			FRotator Rel = APlanetPlayerController::GetGravityRelativeRotation(Controller->GetControlRotation(), Grav);
 			Rel.Yaw += Turn;
+			// Flying high over such a small planet a level camera sees only sky: tilt it down with the altitude
+			// (towards the horizon below) while the mouse is left alone
+			LookIdleTime += DeltaSeconds;
+			if (Cast<APlanetPlane>(DrivenCar) && LookIdleTime > 1.5f)
+			{
+				const APlanetWorld* PW = GetPlanetMovement() ? GetPlanetMovement()->GetPlanet() : nullptr;
+				const float R = PW ? PW->GetRadius() : 15000.f;
+				const float Alt = DrivenCar->IsAirborne() ? FMath::Max(DrivenCar->GetAltitudeMeters() * 100.f, 0.f) : 0.f;
+				const float Dip = FMath::RadiansToDegrees(FMath::Acos(R / (R + Alt + 300.f)));
+				// From the cockpit just a little (the nose and the horizon ahead); the chase camera looks down onto the globe
+				const float Target = bFirstPerson ? -(6.f + Dip * 0.6f) : -(8.f + Dip * 0.75f);
+				Rel.Pitch = FMath::FInterpTo(Rel.Pitch, Target, DeltaSeconds, 1.2f);
+			}
 			Controller->SetControlRotation(APlanetPlayerController::GetGravityWorldRotation(Rel, Grav));
 		}
 		LastCarForward = CF;

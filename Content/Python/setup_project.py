@@ -302,7 +302,6 @@ def build_grass():
     mul = expr(m, unreal.MaterialExpressionMultiply, -700, 50)
     MEL.connect_material_expressions(vc, "", mul, "A")
     MEL.connect_material_expressions(n1, "", mul, "B")
-    MEL.connect_material_property(mul, "", MP.MP_BASE_COLOR)
     sss = expr(m, unreal.MaterialExpressionMultiply, -500, 120)
     MEL.connect_material_expressions(mul, "", sss, "A")
     sss.set_editor_property("const_b", 0.55)
@@ -310,45 +309,73 @@ def build_grass():
     r = sparam(m, "Roughness", 0.75, -700, 250)
     MEL.connect_material_property(r, "", MP.MP_ROUGHNESS)
 
-    # Wind: sin(time * speed + dot(worldpos, k)) * tip_weight * amplitude
-    t = expr(m, unreal.MaterialExpressionTime, -1300, 450)
-    spd = sparam(m, "WindSpeed", 2.2, -1300, 550)
-    tm = expr(m, unreal.MaterialExpressionMultiply, -1100, 500)
-    MEL.connect_material_expressions(t, "", tm, "A")
-    MEL.connect_material_expressions(spd, "", tm, "B")
-    wp = expr(m, unreal.MaterialExpressionWorldPosition, -1300, 650)
-    k = expr(m, unreal.MaterialExpressionConstant3Vector, -1300, 750)
-    k.set_editor_property("constant", unreal.LinearColor(0.011, 0.009, 0.013, 0))
-    dp = expr(m, unreal.MaterialExpressionDotProduct, -1100, 700)
-    MEL.connect_material_expressions(wp, "", dp, "A")
-    MEL.connect_material_expressions(k, "", dp, "B")
-    add = expr(m, unreal.MaterialExpressionAdd, -900, 600)
-    MEL.connect_material_expressions(tm, "", add, "A")
-    MEL.connect_material_expressions(dp, "", add, "B")
-    sn = expr(m, unreal.MaterialExpressionSine, -750, 600)
-    MEL.connect_material_expressions(add, "", sn, "")
-    w = expr(m, unreal.MaterialExpressionMultiply, -600, 650)
-    MEL.connect_material_expressions(sn, "", w, "A")
-    MEL.connect_material_expressions(vc, "A", w, "B")
-    # Cartoon look: the gust that bends the leaves also lightens their tips, so wind crosses a meadow as
-    # travelling bands of brighter green (base colour x (1 + k * wave * height along the leaf))
-    gk = expr(m, unreal.MaterialExpressionMultiply, -450, 520)
-    MEL.connect_material_expressions(w, "", gk, "A")
-    MEL.connect_material_expressions(by_style(m, 0.0, 0.16, -600, 420), "", gk, "B")
-    g1 = expr(m, unreal.MaterialExpressionAdd, -300, 520)
-    MEL.connect_material_expressions(gk, "", g1, "A")
-    g1.set_editor_property("const_b", 1.0)
-    gust = expr(m, unreal.MaterialExpressionMultiply, -150, 100)
-    MEL.connect_material_expressions(mul, "", gust, "A")
-    MEL.connect_material_expressions(g1, "", gust, "B")
-    MEL.connect_material_property(gust, "", MP.MP_BASE_COLOR)
-    amp = expr(m, unreal.MaterialExpressionConstant3Vector, -600, 800)
-    amp.set_editor_property("constant", unreal.LinearColor(5.0, 3.5, 2.0, 0))
-    wpo = expr(m, unreal.MaterialExpressionMultiply, -400, 700)
-    MEL.connect_material_expressions(w, "", wpo, "A")
-    MEL.connect_material_expressions(amp, "", wpo, "B")
+    # Wind (see GRASS_WIND_CODE): blades lean downwind inside travelling gusts and sway around that, each at
+    # its own rhythm; the bend grows with the square of the height along the blade
+    t = expr(m, unreal.MaterialExpressionTime, -1600, 450)
+    wp = expr(m, unreal.MaterialExpressionWorldPosition, -1600, 550)
+    gpos = custom(m, GRASS_GUST_POS_CODE, "float3", [("P", wp, ""), ("T", t, "")], -1400, 500)
+    gust = noise_at(m, gpos, GRASS_GUST_SCALE, -0.25, 1.25, -1200, 500, 2)
+    uv = expr(m, unreal.MaterialExpressionTextureCoordinate, -1600, 700)
+    rnd = expr(m, unreal.MaterialExpressionPerInstanceRandom, -1600, 800)
+    wpo = custom(m, GRASS_WIND_CODE, "float3",
+                 [("P", wp, ""), ("T", t, ""), ("Tip", vc, "A"), ("Uv", uv, ""), ("Rnd", rnd, ""), ("Gust", gust, "")], -900, 650)
     MEL.connect_material_property(wpo, "", MP.MP_WORLD_POSITION_OFFSET)
+    # Cartoon look: a gust also lightens the leaf tips it bends, so wind crosses a meadow as patches of brighter green
+    tint = custom(m, "return 1.0 + Toon * 0.18 * smoothstep(0.35, 0.85, Gust) * Tip * Tip;", "float",
+                  [("Toon", by_style(m, 0.0, 1.0, -1200, 300), ""), ("Gust", gust, ""), ("Tip", vc, "A")], -450, 300)
+    lit = expr(m, unreal.MaterialExpressionMultiply, -150, 100)
+    MEL.connect_material_expressions(mul, "", lit, "A")
+    MEL.connect_material_expressions(tint, "", lit, "B")
+    MEL.connect_material_property(lit, "", MP.MP_BASE_COLOR)
     finish(m)
+
+
+# The wind blows along the ground everywhere: the tangent-plane part of one fixed direction (it fades to a calm
+# at the two spots where that direction stands straight up). Gusts are a noise field drifting with it.
+GRASS_WIND_DIR = "normalize(float3(0.97, 0.10, 0.24))"
+GRASS_GUST_SCALE = 0.0011          # gust patches roughly 9 m across
+GRASS_GUST_POS_CODE = "return P - " + GRASS_WIND_DIR + " * T * 420.0;"   # gusts travel at ~4 m/s
+GRASS_WIND_CODE = """
+float3 Up = normalize(P);
+float3 A = """ + GRASS_WIND_DIR + """;
+float3 Flat = A - Up * dot(A, Up);
+float Reach = length(Flat);
+float3 W = Flat / max(Reach, 1e-4);
+float3 S = cross(Up, W);
+float Strength = lerp(0.3, 1.0, saturate(Reach * 1.5));
+float H = max(Uv.y, 0.06);                      // blade height in metres (from the mesh)
+float Ph = frac(Uv.x + Rnd * 7.31) * 6.2832;    // every blade and every tuft its own phase
+float F = 2.0 / sqrt(H + 0.12);                 // short blades flick faster than long ones
+float G = smoothstep(0.15, 0.95, Gust);
+float Lean = 0.12 + 0.88 * G * G;               // a gentle steady lean, bent right over only inside a gust
+float Sway = sin(T * F + Ph) * (0.16 + 0.3 * G) + sin(T * F * 2.37 + Ph * 1.9) * (0.05 + 0.08 * G);
+float Cross = sin(T * F * 0.71 + Ph * 2.7) * (0.06 + 0.1 * G);
+float Hc = H * 100.0;
+float w = Tip * Tip;                            // stiff at the root, the tip does most of the moving
+float Bend = (Lean * 0.36 + Sway * 0.2) * Strength * Hc * w;
+float Lat = Cross * 0.2 * Strength * Hc * w;
+float Drop = (Bend * Bend + Lat * Lat) / max(Hc, 5.0) * 0.5 * Tip;   // keeps the blade about the same length
+return W * Bend + S * Lat - Up * Drop;
+"""
+
+
+def custom(m, code, out_type, inputs, x, y):
+    """A Custom HLSL node: inputs = [(name, node, output pin)]."""
+    c = expr(m, unreal.MaterialExpressionCustom, x, y)
+    c.set_editor_property("output_type", {
+        "float": unreal.CustomMaterialOutputType.CMOT_FLOAT1,
+        "float3": unreal.CustomMaterialOutputType.CMOT_FLOAT3}[out_type])
+    c.set_editor_property("code", code)
+    ins = []
+    for name, _, _ in inputs:
+        ci = unreal.CustomInput()
+        ci.set_editor_property("input_name", name)
+        ins.append(ci)
+    c.set_editor_property("inputs", ins)
+    for name, node, pin in inputs:
+        if not MEL.connect_material_expressions(node, pin, c, name):
+            raise RuntimeError(f"{m.get_name()}: cannot wire {name}")
+    return c
 
 
 def wind_wpo(m, weight_expr, weight_output, speed, amp, flutter, x, y):

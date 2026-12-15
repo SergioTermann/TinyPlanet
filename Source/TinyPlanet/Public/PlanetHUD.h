@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/HUD.h"
+#include "Async/Future.h"
 #include "PlanetHUD.generated.h"
 
 class APlanetWorld;
@@ -14,11 +15,14 @@ class TINYPLANET_API APlanetHUD : public AHUD
 
 public:
 	virtual void DrawHUD() override;
+	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
 	/** Which entry of the world clock panel is under a screen position (-1 = this computer's clock). */
 	bool ClockPanelHit(const FVector2D& ScreenPos, int32& OutCity) const;
 	/** What on the star map is under a screen position: Kind 0 = a tower (icon or list row), 1 = the teleport button, 2 = close. */
 	bool MapHit(const FVector2D& ScreenPos, int32& OutIndex, int32& OutKind) const;
+	/** Which slot of the skill bar is under a screen position: 0-7 = the slots, 8 = the page tabs. */
+	bool BarHit(const FVector2D& ScreenPos, int32& OutIndex) const;
 
 private:
 	float S = 1.f;   // UI scale
@@ -52,4 +56,23 @@ private:
 	TArray<FHit> ClockHits;
 	struct FMapHit { FBox2D Box; int32 Index; int32 Kind; };
 	TArray<FMapHit> MapHits;
+	struct FBarHit { FBox2D Box; int32 Index; };
+	TArray<FBarHit> BarHits;
+	/** Touch screen: the stick, the buttons (PlanetTouch.cpp). */
+	void DrawTouch(const APlanetCharacter* C);
+	bool bTouch = false;
+	float SafeL = 0.f, SafeR = 0.f;
+
+	// ---------- Minimap (PlanetMiniMap.cpp) ----------
+	/** A flat map frame on the planet: azimuthal equidistant around Up, north up; Half = half the width it covers (cm). */
+	struct FMiniFrame { FVector Up = FVector::ZeroVector, North = FVector::ZeroVector, East = FVector::ZeroVector; float Half = 0.f; int32 Stamp = 0; };
+	/** The map picture (terrain, water, buildings, trees, roads) around an anchor, painted on a worker thread. */
+	UPROPERTY(Transient) TObjectPtr<UTexture2D> MiniTex;
+	FMiniFrame MiniShown;      // the frame MiniTex was painted in
+	FMiniFrame MiniPending;    // the frame the running job paints
+	TFuture<TArray<FColor>> MiniJob;
+	int32 MiniZoom = 1;
+	float MiniView = 0.f;      // shown view radius (cm), eased towards the zoom level's
+	TArray<FVector4> MiniTrees;
+	void StartMiniMapJob(APlanetWorld* Planet, const FMiniFrame& F);
 };

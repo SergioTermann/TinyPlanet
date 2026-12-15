@@ -229,6 +229,117 @@ namespace PlanetFlora
 		}
 	}
 
+	/**
+	 * Fan palm (the tall Washingtonia of California's streets and beaches): a slim trunk banded with leaf scars,
+	 * a skirt of dry fronds hanging under the head, and a round head of long arching green fronds.
+	 */
+	inline void Palm(B& M, const FTreeStyle& St, FRandomStream& R, float Height, float FrondLen)
+	{
+		M.SetSection(0);
+		TArray<FVector> Trunk;
+		TArray<float> TR;
+		const FVector2D Bend(R.FRandRange(-1.f, 1.f), R.FRandRange(-1.f, 1.f));
+		const int32 Segs = 22;
+		for (int32 i = 0; i <= Segs; ++i)
+		{
+			const float T = float(i) / Segs;
+			Trunk.Add(FVector(Bend.X * T * T * Height * 0.07f, Bend.Y * T * T * Height * 0.07f, i == 0 ? -25.f : Height * T));
+			TR.Add(St.TrunkR * (i == 0 ? 1.7f : i == 1 ? 1.25f : FMath::Lerp(1.05f, 0.82f, T)));
+		}
+		Limb(M, Trunk, TR, 8, [&](int32 Ring, int32 Side)
+		{
+			// rings of old leaf bases: alternating light and dark bands
+			const float Band = (Ring % 2 == 0) ? 0.85f : 0.35f;
+			return B::VC(FMath::Lerp(St.BarkDark, St.BarkLight, FMath::Clamp(Band + R.FRandRange(-0.1f, 0.1f), 0.f, 1.f)));
+		});
+		const FVector Top = Trunk.Last();
+		// the skirt of dead fronds: a shaggy brown cone hugging the top of the trunk
+		{
+			const TArray<FVector> Skirt = { Top - FVector(0, 0, FrondLen * 0.62f), Top - FVector(0, 0, FrondLen * 0.3f), Top + FVector(0, 0, 6.f) };
+			Limb(M, Skirt, { St.TrunkR * 1.1f, St.TrunkR * 1.9f, St.TrunkR * 2.3f }, 12, [&](int32 Ring, int32 Side)
+			{
+				const float T = FMath::Clamp(0.35f + 0.3f * Ring + R.FRandRange(-0.15f, 0.15f), 0.f, 1.f);
+				return B::VC(FMath::Lerp(FLinearColor(0.20f, 0.13f, 0.06f), FLinearColor(0.50f, 0.38f, 0.22f), T));
+			});
+		}
+		// the green head: solid fronds (a stiff spine arching over, a row of narrow leaflets down each side),
+		// double-faced so they read from below as well as from above
+		auto Leaflet = [&M](const FVector& A, const FVector& Bb, const FVector& Tip, const FLinearColor& C0, const FLinearColor& C1)
+		{
+			const FVector N = FVector::CrossProduct(Bb - A, Tip - A).GetSafeNormal();
+			const FVector Up = FVector::UpVector;
+			const FVector NTop = (N.Z >= 0.f ? N : -N);
+			const FVector NFront = (NTop * 0.6f + Up * 0.4f).GetSafeNormal(), NBack = (-NTop * 0.7f + Up * 0.3f).GetSafeNormal();
+			B::FTri T;
+			for (const bool bFront : { true, false })
+			{
+				const FVector Nn = bFront ? NFront : NBack;
+				const FVector Face = FVector::CrossProduct(Bb - A, Tip - A);
+				const bool bKeep = FVector::DotProduct(Face, bFront ? NTop : -NTop) >= 0.f;
+				const FVector P[3] = { A, bKeep ? Bb : Tip, bKeep ? Tip : Bb };
+				const FLinearColor Cc[3] = { C0, C0, C1 };
+				for (int32 v = 0; v < 3; ++v)
+				{
+					T.P[v] = FVector3f(P[v]);
+					T.N[v] = FVector3f(Nn);
+					T.C[v] = Cc[v == 0 ? 0 : (P[v] == Tip ? 2 : 1)];
+					T.C[v].A = v == 0 ? 0.3f : 0.6f;
+					T.UV[v] = FVector2f::ZeroVector;
+				}
+				M.Tris.Add(T);
+			}
+		};
+		const int32 Fronds = 18;
+		for (int32 k = 0; k < Fronds; ++k)
+		{
+			const float A = 2.f * PI * k / Fronds * 1.618f + R.FRandRange(-0.2f, 0.2f);
+			const FVector Out(FMath::Cos(A), FMath::Sin(A), 0.f);
+			const float Rise = FMath::Lerp(1.0f, -0.1f, float(k % 6) / 5.f) + R.FRandRange(-0.1f, 0.1f);
+			const FVector Side = FVector::CrossProduct(FVector::UpVector, Out).GetSafeNormal();
+			const float Len = FrondLen * R.FRandRange(0.85f, 1.1f);
+			const int32 Steps = 10;
+			FVector P = Top + FVector(0, 0, 6.f);
+			const FLinearColor Dark = B::VC(St.LeafDark * R.FRandRange(0.9f, 1.1f)), Light = B::VC(St.LeafLight * R.FRandRange(0.9f, 1.05f));
+			// a bare stalk first, then the leafy blade
+			const int32 Stalk = 2;
+			TArray<FVector> Spine;
+			Spine.Add(P);
+			for (int32 j = 0; j < Steps; ++j)
+			{
+				const float T = float(j) / Steps;
+				const FVector Dir = (Out + FVector(0, 0, Rise - 1.6f * T * T)).GetSafeNormal();
+				P += Dir * Len / Steps;
+				Spine.Add(P);
+			}
+			TArray<float> SR;
+			for (int32 j = 0; j <= Steps; ++j) SR.Add(FMath::Lerp(3.2f, 0.8f, float(j) / Steps));
+			Limb(M, Spine, SR, 4, [&](int32, int32) { return Dark; });
+			for (int32 j = Stalk; j < Steps; ++j)
+			{
+				const FVector S0 = Spine[j], S1 = Spine[j + 1];
+				const FVector Dir = (S1 - S0).GetSafeNormal();
+				const float T = float(j - Stalk) / (Steps - Stalk);
+				const float LeafLen = Len * 0.34f * FMath::Sin(PI * FMath::Lerp(0.18f, 0.95f, T));
+				const FLinearColor C0 = FMath::Lerp(Dark, Light, 0.3f + 0.5f * T), C1 = FMath::Lerp(Dark, Light, 0.6f + 0.4f * T);
+				for (const float Sd : { -1.f, 1.f })
+				{
+					for (int32 h = 0; h < 2; ++h)
+					{
+						const FVector Base = FMath::Lerp(S0, S1, h * 0.5f);
+						const FVector LeafDir = (Side * Sd * 0.85f + Dir * 0.35f + FVector(0, 0, -0.35f - 0.3f * T)).GetSafeNormal();
+						Leaflet(Base, Base + Dir * (Len / Steps) * 0.45f, Base + LeafDir * LeafLen, C0, C1);
+					}
+				}
+			}
+		}
+		// a few leaf cards at the heart of the head, so it looks full from any side
+		M.SetSection(1);
+		const FVector CrownC = Top + FVector(0, 0, FrondLen * 0.15f), CrownR(FrondLen * 0.5f, FrondLen * 0.5f, FrondLen * 0.35f);
+		FTreeStyle Heart = St;
+		Heart.CardLen = 52.f;
+		LeafCluster(M, Heart, R, Top + FVector(0, 0, 20.f), FVector(40.f, 40.f, 32.f), 14, CrownC, CrownR, Top.Z + 60.f);
+	}
+
 	/** Conifer: a straight trunk with whorls of drooping branches, each carrying crossed needle cards. */
 	inline void Pine(B& M, const FTreeStyle& St, FRandomStream& R, float Height, float BaseSpread)
 	{

@@ -16,9 +16,18 @@
 #include "Components/StaticMeshComponent.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "GameFramework/PlayerController.h"
+#include "PlanetPlayerController.h"
 #include "PhysicsEngine/PhysicsHandleComponent.h"
 #include "Engine/World.h"
 #include "PlanetClock.h"
+#include "Engine/GameViewportClient.h"
+#include "Framework/Application/SlateApplication.h"
+#include "Widgets/Input/SMultiLineEditableTextBox.h"
+#include "Widgets/Layout/SBox.h"
+#include "Widgets/Layout/SBorder.h"
+#include "Widgets/Text/STextBlock.h"
+#include "Widgets/SBoxPanel.h"
+#include "Styling/CoreStyle.h"
 
 namespace
 {
@@ -559,10 +568,12 @@ void APlanetCharacter::StartWriting(APlanetBoard* InBoard)
 	PC->SetViewTargetWithBlend(InBoard, 0.45f, VTBlend_Cubic);
 	SetCursorMode(true);
 	Focus = nullptr;
+	if (InBoard->IsTyped()) OpenTextEditor(InBoard);
 }
 
 void APlanetCharacter::StopWriting()
 {
+	CloseTextEditor();
 	APlanetBoard* B = Board.Get();
 	Board = nullptr;
 	bPenDown = false;
@@ -585,6 +596,18 @@ void APlanetCharacter::TickWriting(float DeltaSeconds)
 	if (!B || !PC) return;
 	WriteTime += DeltaSeconds;
 
+	if (B->IsTyped())
+	{
+		// The keys belong to the text box; Esc / Ctrl+Enter in it asks to finish
+		if (bTextEditDone) { StopWriting(); return; }
+		if (TextEditorBox.IsValid() && FSlateApplication::IsInitialized() && !TextEditorBox->HasKeyboardFocus()
+			&& FSlateApplication::Get().GetActiveTopLevelWindow().IsValid())
+		{
+			FSlateApplication::Get().SetKeyboardFocus(TextEditorBox, EFocusCause::SetDirectly);
+		}
+		return;
+	}
+
 	for (int32 i = 0; i < B->GetSpec().Inks.Num() && i < 4; ++i)
 	{
 		static const FKey Keys[4] = { EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four };
@@ -598,7 +621,7 @@ void APlanetCharacter::TickWriting(float DeltaSeconds)
 
 	float X = 0.f, Y = 0.f;
 	bPenOnBoard = false;
-	if (!PC->GetMousePosition(X, Y)) { bPenDown = false; return; }
+	if (!APlanetPlayerController::GetPointer(PC, X, Y)) { bPenDown = false; return; }
 	FVector O, D;
 	if (!PC->DeprojectScreenPositionToWorld(X, Y, O, D)) { bPenDown = false; return; }
 	FVector2D UV;
@@ -619,6 +642,90 @@ void APlanetCharacter::TickWriting(float DeltaSeconds)
 	{
 		bPenDown = false;
 	}
+}
+
+void APlanetCharacter::OpenTextEditor(APlanetBoard* InBoard)
+{
+	CloseTextEditor();
+	UGameViewportClient* VC = GetWorld() ? GetWorld()->GetGameViewport() : nullptr;
+	APlayerController* PC = Cast<APlayerController>(Controller);
+	if (!VC || !PC || !InBoard) return;
+
+	TWeakObjectPtr<APlanetBoard> WeakBoard = InBoard;
+	TWeakObjectPtr<APlanetCharacter> WeakMe = this;
+	const FString Hint = FString::Printf(TEXT("%s · 直接打字（可以用中文输入法）· Enter 换行 · Esc 或 Ctrl+Enter 写完（自动保存）"), *InBoard->DisplayName);
+	SAssignNew(TextEditorRoot, SBox)
+	.HAlign(HAlign_Center)
+	.VAlign(VAlign_Bottom)
+	.Padding(FMargin(0.f, 0.f, 0.f, 20.f))
+	[
+		SNew(SBox)
+		.WidthOverride(820.f)
+		.HeightOverride(190.f)
+		[
+			SNew(SBorder)
+			.BorderImage(FCoreStyle::Get().GetBrush(TEXT("WhiteBrush")))
+			.BorderBackgroundColor(FLinearColor(0.02f, 0.04f, 0.08f, 0.82f))
+			.Padding(FMargin(10.f))
+			[
+				SNew(SVerticalBox)
+				+ SVerticalBox::Slot()
+				.AutoHeight()
+				.Padding(FMargin(2.f, 0.f, 2.f, 6.f))
+				[
+					SNew(STextBlock)
+					.Text(FText::FromString(Hint))
+					.Font(FCoreStyle::GetDefaultFontStyle(TEXT("Regular"), 11))
+					.ColorAndOpacity(FLinearColor(0.75f, 0.82f, 0.92f))
+				]
+				+ SVerticalBox::Slot()
+				.FillHeight(1.f)
+				[
+					SAssignNew(TextEditorBox, SMultiLineEditableTextBox)
+					.Text(FText::FromString(InBoard->GetTypedText()))
+					.Font(FCoreStyle::GetDefaultFontStyle(TEXT("Regular"), 15))
+					.AutoWrapText(true)
+					.OnTextChanged_Lambda([WeakBoard](const FText& T)
+					{
+						if (WeakBoard.IsValid()) WeakBoard->SetTypedText(T.ToString());
+					})
+					.OnKeyDownHandler_Lambda([WeakMe](const FGeometry&, const FKeyEvent& E)
+					{
+						const bool bDone = E.GetKey() == EKeys::Escape || (E.GetKey() == EKeys::Enter && (E.IsControlDown() || E.IsCommandDown()));
+						if (!bDone) return FReply::Unhandled();
+						// Closed on the next tick: don't tear the widget down inside its own key handler
+						if (WeakMe.IsValid()) WeakMe->bTextEditDone = true;
+						return FReply::Handled();
+					})
+				]
+			]
+		]
+	];
+	VC->AddViewportWidgetContent(TextEditorRoot.ToSharedRef(), 50);
+	bTextEditDone = false;
+
+	FInputModeUIOnly Mode;
+	Mode.SetWidgetToFocus(TextEditorBox);
+	Mode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+	PC->SetInputMode(Mode);
+	PC->bShowMouseCursor = true;
+	PC->CurrentMouseCursor = EMouseCursor::TextEditBeam;
+	TextEditorBox->GoTo(ETextLocation::EndOfDocument);
+}
+
+void APlanetCharacter::CloseTextEditor()
+{
+	if (TextEditorBox.IsValid())
+	{
+		if (APlanetBoard* B = Board.Get()) B->SetTypedText(TextEditorBox->GetText().ToString());
+	}
+	if (TextEditorRoot.IsValid())
+	{
+		if (UGameViewportClient* VC = GetWorld() ? GetWorld()->GetGameViewport() : nullptr) VC->RemoveViewportWidgetContent(TextEditorRoot.ToSharedRef());
+	}
+	TextEditorRoot.Reset();
+	TextEditorBox.Reset();
+	bTextEditDone = false;
 }
 
 // ------------------------------------------------------------------------------------------
@@ -757,6 +864,6 @@ void APlanetCharacter::TickClockPanel()
 		float X = 0.f, Y = 0.f;
 		int32 Hit = -2;
 		const APlanetHUD* HUD = Cast<APlanetHUD>(PC->GetHUD());
-		if (HUD && PC->GetMousePosition(X, Y) && HUD->ClockPanelHit(FVector2D(X, Y), Hit)) Apply(Hit);
+		if (HUD && APlanetPlayerController::GetPointer(PC, X, Y) && HUD->ClockPanelHit(FVector2D(X, Y), Hit)) Apply(Hit);
 	}
 }

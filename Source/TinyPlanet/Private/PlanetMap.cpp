@@ -45,14 +45,6 @@ void APlanetCharacter::TickWaypoints(float DeltaSeconds)
 		TArray<APlanetWaypoint*> Placed;
 		APlanetWaypoint::SpawnAll(P, Placed);
 		for (APlanetWaypoint* W : Placed) Waypoints.Add(W);
-
-		// Roads from the villa to the dock and to every tower (the one by the villa stands in its garden already)
-		TArray<APlanetWorld::FRoadStop> Stops;
-		for (const APlanetWaypoint* W : Placed)
-		{
-			if (W) Stops.Add({ (W->GetActorLocation() - P->GetPlanetCenter()).GetSafeNormal(), W->GetPlaceName(), W->GetId() != TEXT("home") });
-		}
-		P->BuildRoads(Stops);
 	}
 
 	// Light up towers you walk (or drive, fly, swim) up to
@@ -218,8 +210,12 @@ void APlanetCharacter::TickMap(float DeltaSeconds)
 	{
 		const FVector F = MapQ.GetForwardVector(), Rt = MapQ.GetRightVector(), Upv = MapQ.GetUpVector();
 		// Keyboard: WASD / arrows pan over the surface (left / right arrows only; up / down pick in the list)
-		const float KX = (PC->IsInputKeyDown(EKeys::D) || PC->IsInputKeyDown(EKeys::Right) ? 1.f : 0.f) - (PC->IsInputKeyDown(EKeys::A) || PC->IsInputKeyDown(EKeys::Left) ? 1.f : 0.f);
-		const float KY = (PC->IsInputKeyDown(EKeys::W) ? 1.f : 0.f) - (PC->IsInputKeyDown(EKeys::S) ? 1.f : 0.f);
+		float KX = (PC->IsInputKeyDown(EKeys::D) || PC->IsInputKeyDown(EKeys::Right) ? 1.f : 0.f) - (PC->IsInputKeyDown(EKeys::A) || PC->IsInputKeyDown(EKeys::Left) ? 1.f : 0.f);
+		float KY = (PC->IsInputKeyDown(EKeys::W) ? 1.f : 0.f) - (PC->IsInputKeyDown(EKeys::S) ? 1.f : 0.f);
+		// a gamepad / the touch stick pans too
+		const float SX = PC->GetInputAnalogKeyState(EKeys::Gamepad_LeftX), SY = PC->GetInputAnalogKeyState(EKeys::Gamepad_LeftY);
+		if (FMath::Abs(SX) > 0.15f && KX == 0.f) KX = SX;
+		if (FMath::Abs(SY) > 0.15f && KY == 0.f) KY = SY;
 		if (KX != 0.f || KY != 0.f)
 		{
 			const float A = 1.1f * DeltaSeconds * FMath::Clamp(ZoomScale, 0.3f, 1.5f);
@@ -228,7 +224,7 @@ void APlanetCharacter::TickMap(float DeltaSeconds)
 
 		// Mouse: drag to turn, click to pick
 		float MX = 0.f, MY = 0.f;
-		const bool bMouse = PC->GetMousePosition(MX, MY);
+		const bool bMouse = APlanetPlayerController::GetPointer(PC, MX, MY);
 		const FVector2D Mouse(MX, MY);
 		if (bMouse && PC->WasInputKeyJustPressed(EKeys::LeftMouseButton))
 		{

@@ -38,6 +38,7 @@ public:
 	virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
 	virtual void NotifyControllerChanged() override;
 	virtual void Landed(const FHitResult& Hit) override;
+	virtual void NotifyHit(class UPrimitiveComponent* MyComp, AActor* Other, class UPrimitiveComponent* OtherComp, bool bSelfMoved, FVector HitLocation, FVector HitNormal, FVector NormalImpulse, const FHitResult& Hit) override;
 
 	/** A loose object flew into the explorer. The bounce itself is physics (BodyBlocker); this adds the flinch and the "ouch". */
 	void OnHitByProp(class APlanetProp* P, float ImpactSpeed, const FVector& Dir);
@@ -138,6 +139,7 @@ private:
 	void Look(const FInputActionValue& Value);
 	void Zoom(const FInputActionValue& Value);
 	void VerticalFly(const FInputActionValue& Value);
+	void VerticalStopped(const FInputActionValue& Value);
 	void JumpPressed();
 	void JumpReleased();
 	void ToggleFly();
@@ -148,6 +150,8 @@ private:
 	void TimeSkipOff();
 	void GoHome();
 	void GoToBoat();
+	/** J: next to the plane, wherever it is parked. */
+	void GoToPlane();
 	void Interact();
 	void MoveStopped(const FInputActionValue& Value);
 	APlanetVehicle* FindNearbyVehicle() const;
@@ -199,6 +203,14 @@ private:
 	FTransform SeatHip;
 	FVector SeatExit = FVector::ZeroVector;
 	TWeakObjectPtr<APlanetBoard> Board;
+	// Typed boards: a Slate text box over the view while editing (PlanetInteraction.cpp)
+	TSharedPtr<class SWidget> TextEditorRoot;
+	TSharedPtr<class SMultiLineEditableTextBox> TextEditorBox;
+	bool bTextEditDone = false;
+	void OpenTextEditor(APlanetBoard* InBoard);
+	void CloseTextEditor();
+	/** The text box being typed in (typed boards), for the API. */
+	bool IsTypingOnBoard() const { return TextEditorBox.IsValid(); }
 	float WriteTime = 0.f;
 	bool bPenDown = false;
 	bool bPenOnBoard = false;
@@ -260,6 +272,7 @@ private:
 
 	// ---------- Daily activities (PlanetDaily.cpp): keys 1-8, shown as a bar by the HUD ----------
 	friend class APlanetHUD;
+	friend class APlanetPlayerController;
 	void BuildDaily();
 	void TickDaily(float DeltaSeconds);
 	/** Arms, head and props for the current activity (after the walk / seat poses). */
@@ -399,10 +412,13 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UInputAction> TimeAction;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> HomeAction;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> BoatAction;
+	UPROPERTY(Transient) TObjectPtr<UInputAction> PlaneAction;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> InteractAction;
 
 	UPROPERTY(Transient) TObjectPtr<APlanetVehicle> DrivenCar;
 	FVector LastCarForward = FVector::ZeroVector;
+	/** Seconds since the mouse last turned the view (the plane's camera only tilts by itself when left alone). */
+	float LookIdleTime = 10.f;
 	float ArmLengthBeforeDriving = 650.f;
 
 	// Body parts
@@ -476,10 +492,28 @@ private:
 	float VerticalInput = 0.f;
 	float BaseFOV = 85.f;
 	bool bSprinting = false;
-	/** Flight started by a mid-air jump: lasts only while Space is held. */
+	/** Space is held: the jetpack lifts you for as long as it stays held (see TickJetpack). */
 	bool bJetpackHold = false;
-	bool bGlideHold = false;
+	float JetHeldTime = 0.f;      // how long Space has been held
+	float JetDelay = 0.f;         // a press on the ground is a plain jump for this long, then the jetpack takes over
+	bool bJetting = false;        // the jetpack is lifting you this frame
+	bool bJetGlide = false;       // after a jetpack climb the wings open on the way down
+	/** Climb speed of the jetpack (cm/s), and the height above the ground where it fades out (m). */
+	static constexpr float JetClimbSpeed = 750.f;
+	static constexpr float JetCeilingM = 150.f;
+	/** Upward speed of the jetpack leap out of the water (cm/s; ~3 m high at the normal gravity) */
+	static constexpr float WaterLeapSpeed = 1000.f;
 	float GlideBlend = 0.f;
+	void TickJetpack(float DeltaSeconds);
+	/** Walking into ground too steep to walk on climbs it (cliffs, the banks of the channels). */
+	bool bClimbing = false;
+	float ClimbPhase = 0.f;
+	static constexpr float ClimbSpeed = 300.f;
+	/** The last thing the capsule bumped into while moving (climbing looks at it as well as probing ahead). */
+	TWeakObjectPtr<UPrimitiveComponent> LastBumpComp;
+	FVector LastBumpNormal = FVector::ZeroVector;
+	double LastBumpTime = -1.0;
+	void TickClimb(float DeltaSeconds);
 	bool bWantsFly = false;
 
 	// Swimming (see PlanetSwim.cpp): in water deeper than about chest height the explorer floats at the

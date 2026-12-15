@@ -316,6 +316,15 @@ void APlanetWorld::BuildDock()
 	}
 }
 
+bool APlanetWorld::GetDockDeck(FVector& OutDir0, FVector& OutDir1, float& OutHalfWidth) const
+{
+	if (!bHasDock) return false;
+	OutDir0 = DockDir(DockS0, 0.f);
+	OutDir1 = DockDir(DockS1, 0.f);
+	OutHalfWidth = PlanetDockDetail::HalfWidth;
+	return true;
+}
+
 bool APlanetWorld::GetDockSpot(FVector& OutPos, FVector& OutFacing) const
 {
 	if (!bHasDock) return false;

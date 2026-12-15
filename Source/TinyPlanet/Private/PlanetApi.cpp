@@ -11,6 +11,7 @@
 #include "PlanetDaily.h"
 #include "PlanetInteract.h"
 #include "PlanetMovementComponent.h"
+#include "PlanetPlane.h"
 #include "PlanetPlayerController.h"
 #include "PlanetVehicle.h"
 #include "PlanetWaypoint.h"
@@ -27,6 +28,7 @@
 #include "HAL/FileManager.h"
 #include "InputActionValue.h"
 #include "InputKeyEventArgs.h"
+#include "Widgets/Input/SMultiLineEditableTextBox.h"
 #include "Misc/Paths.h"
 #include "Misc/FileHelper.h"
 #include "Serialization/JsonSerializer.h"
@@ -48,7 +50,7 @@ struct FPlanetApiDrive
 	FString WalkStatus = TEXT("idle");   // idle, walking, arrived, blocked, timeout, cancelled
 	FString WalkLabel;
 	// "drive": like holding the driving keys
-	float DriveTime = 0.f, Throttle = 0.f, Steer = 0.f;
+	float DriveTime = 0.f, Throttle = 0.f, Steer = 0.f, Lift = 0.f;
 	bool bHandbrake = false, bBoost = false;
 };
 
@@ -202,6 +204,8 @@ FVector FPlanetApi::ThingLocation(const APlanetInteractable* I)
 	{
 		if (P->GetBody()) return P->GetBody()->GetComponentLocation();
 	}
+	// A board: the middle of its face (its bounds would also take in the writing camera standing metres away)
+	if (const APlanetBoard* B = Cast<APlanetBoard>(I)) return B->UVToWorld(FVector2D(0.5f, 0.5f));
 	const FBox Box = I->GetComponentsBoundingBox(true);
 	return Box.IsValid ? Box.GetCenter() : I->GetActorLocation();
 }
@@ -243,11 +247,15 @@ namespace PlanetApiDetail
 		}
 		else if (!bMover || !I->GetUsePrompt(Me).IsEmpty()) Names.Add(TEXT("use"));
 		if (bMover || (Prop && Prop->HasOpenParts())) Names.Append({ TEXT("open"), TEXT("close") });
-		if (Device || I->IsA<APlanetSwitch>()) Names.Append({ TEXT("turn_on"), TEXT("turn_off") });
-		if (Device || I->IsA<APlanetSwitch>() || bMover || (Prop && Prop->HasOpenParts())) Names.Add(TEXT("toggle"));
+		if (Device || I->IsA<APlanetSwitch>() || (Prop && Prop->CanSwitch())) Names.Append({ TEXT("turn_on"), TEXT("turn_off") });
+		if (Device || I->IsA<APlanetSwitch>() || bMover || (Prop && (Prop->HasOpenParts() || Prop->CanSwitch()))) Names.Add(TEXT("toggle"));
 		if (Device && Device->GetKind() == EPlanetApplianceKind::TV) Names.Add(TEXT("tv_channel"));
 		if (I->IsA<APlanetSeat>()) Names.Add(TEXT("sit"));
-		if (I->IsA<APlanetBoard>()) Names.Append({ TEXT("write"), TEXT("board_draw"), TEXT("board_text"), TEXT("board_clear") });
+		if (const APlanetBoard* Bd = Cast<APlanetBoard>(I))
+		{
+			if (Bd->IsTyped()) Names.Append({ TEXT("write"), TEXT("board_type"), TEXT("board_text"), TEXT("board_clear") });
+			else Names.Append({ TEXT("write"), TEXT("board_draw"), TEXT("board_text"), TEXT("board_clear") });
+		}
 		return Names;
 	}
 
@@ -321,6 +329,10 @@ TSharedRef<FJsonObject> FPlanetApi::ThingJson(FCtx& C, APlanetInteractable* I, b
 	J->SetArrayField(TEXT("methods"), Actions);
 	J->SetStringField(TEXT("kind"), KindOf(I));
 	J->SetStringField(TEXT("name"), I->DisplayName);
+	J->SetStringField(TEXT("category"), CategoryOf(I));
+	const int32 Room = RoomOfThing(C, I);
+	J->SetStringField(TEXT("room"), APlanetWorld::RoomKey(Room));
+	J->SetStringField(TEXT("room_name"), APlanetWorld::RoomName(Room));
 	const FVector Loc = ThingLocation(I);
 	J->SetNumberField(TEXT("distance_m"), Rnd(FVector::Dist(Loc, C.Me->GetActorLocation()) / 100.0, 100));
 	const FString Prompt = I->GetUsePrompt(C.Me);
@@ -336,8 +348,18 @@ TSharedRef<FJsonObject> FPlanetApi::ThingJson(FCtx& C, APlanetInteractable* I, b
 		if (P->IsBroken()) J->SetBoolField(TEXT("broken"), true);
 		if (P->IsEaten()) J->SetBoolField(TEXT("eaten"), true);
 		if (P->IsTipped()) J->SetBoolField(TEXT("tipped_over"), true);
-		static const TCHAR* Uses[] = { TEXT(""), TEXT("sit"), TEXT("eat"), TEXT("remote"), TEXT("drink"), TEXT("read") };
-		if (S.UseKind != EPlanetPropUse::None) J->SetStringField(TEXT("use"), Uses[int32(S.UseKind)]);
+		static const TCHAR* Uses[] = { TEXT(""), TEXT("sit"), TEXT("eat"), TEXT("remote"), TEXT("drink"), TEXT("read"), TEXT("action") };
+		if (S.UseKind != EPlanetPropUse::None) J->SetStringField(TEXT("use"), Uses[FMath::Clamp(int32(S.UseKind), 0, int32(UE_ARRAY_COUNT(Uses)) - 1)]);
+		if (S.UseKind == EPlanetPropUse::Action)
+		{
+			if (!S.UseVerb.IsEmpty()) J->SetStringField(TEXT("use_verb"), P->IsActive() && !S.UseVerbOff.IsEmpty() ? S.UseVerbOff : S.UseVerb);
+			if (P->GetUseCount() > 0) J->SetNumberField(TEXT("use_count"), P->GetUseCount());
+		}
+		if (P->CanSwitch())
+		{
+			J->SetBoolField(TEXT("switchable"), true);
+			J->SetBoolField(TEXT("on"), P->IsActive());
+		}
 		// Lids, covers, caps: can it be opened, and is it open
 		J->SetBoolField(TEXT("can_open"), P->HasOpenParts());
 		if (P->HasOpenParts())
@@ -393,7 +415,13 @@ TSharedRef<FJsonObject> FPlanetApi::ThingJson(FCtx& C, APlanetInteractable* I, b
 			TArray<TSharedPtr<FJsonValue>> Inks;
 			for (const FString& N : S.InkNames) Inks.Add(MakeShared<FJsonValueString>(N));
 			J->SetArrayField(TEXT("inks"), Inks);
-			J->SetStringField(TEXT("saved_as"), FString::Printf(TEXT("Saved/Boards/%s.png"), *S.SaveKey));
+			J->SetStringField(TEXT("saved_as"), FString::Printf(TEXT("Saved/Boards/%s.%s"), *S.SaveKey, S.bTyped ? TEXT("txt") : TEXT("png")));
+		}
+		if (B->IsTyped())
+		{
+			J->SetBoolField(TEXT("typed"), true);
+			const FString& T = B->GetTypedText();
+			J->SetStringField(TEXT("text"), bDetail || T.Len() <= 60 ? T : T.Left(60) + TEXT("…"));
 		}
 	}
 	FTransform Hip;
@@ -435,7 +463,17 @@ APlanetInteractable* FPlanetApi::ResolveThing(FCtx& C, const FString& Key, TFunc
 		if (!Filter(I)) { C.Error = FString::Printf(TEXT("%s（%s）不是%s"), *Key, *I->DisplayName, What); return nullptr; }
 		return I;
 	}
-	const bool bNearest = OneOf(Key, { TEXT("nearest"), TEXT("最近") });
+	// "沙发@living", "客厅的沙发", room=living: only look in that room
+	FString Query;
+	int32 Room = INDEX_NONE;
+	SplitRoomQuery(Key, Query, Room);
+	if (Room == INDEX_NONE && C.Has(TEXT("room"))) Room = APlanetWorld::FindRoom(C.Str(TEXT("room")));
+	if (Room != INDEX_NONE)
+	{
+		if (APlanetInteractable* I = Cast<APlanetInteractable>(C.Api->FindById(Query)))
+			if (Filter(I)) return I;
+	}
+	const bool bNearest = Query.IsEmpty() || OneOf(Query, { TEXT("nearest"), TEXT("最近") });
 	const FVector Here = C.Me->GetActorLocation();
 	APlanetInteractable* Best = nullptr;
 	double BestScore = 1e18;
@@ -443,17 +481,24 @@ APlanetInteractable* FPlanetApi::ResolveThing(FCtx& C, const FString& Key, TFunc
 	{
 		APlanetInteractable* I = *It;
 		if (!Filter(I)) continue;
-		int32 Rank = 0;
+		if (Room != INDEX_NONE && RoomOfThing(C, I) != Room) continue;
+		int32 Match = 100;
 		if (!bNearest)
 		{
-			if (I->DisplayName.Equals(Key, ESearchCase::IgnoreCase)) Rank = 0;
-			else if (I->DisplayName.Contains(Key)) Rank = 1;
-			else continue;
+			// names first, then categories and everyday words; descriptions only count in search
+			Match = MatchScore(I, Query);
+			if (Match < 50) continue;
 		}
-		const double Score = Rank * 1e9 + (I->IsHidden() ? 5e8 : 0.0) + FVector::Dist(ThingLocation(I), Here);
+		const double Score = (100 - Match) * 1e9 + (I->IsHidden() ? 5e8 : 0.0) + FVector::Dist(ThingLocation(I), Here);
 		if (Score < BestScore) { BestScore = Score; Best = I; }
 	}
-	if (!Best) C.Error = FString::Printf(TEXT("找不到「%s」（要找的是%s；用 objects 指令看有哪些）"), *Key, What);
+	if (!Best)
+	{
+		const FString Where = Room != INDEX_NONE ? FString::Printf(TEXT("%s里"), *APlanetWorld::RoomName(Room)) : FString();
+		C.Error = FString::Printf(TEXT("%s找不到「%s」（要找的是%s；用 search 或 objects 看有哪些）"), *Where, *Query, What);
+		const FString Hint = Suggest(C, Query, Filter);
+		if (!Hint.IsEmpty()) C.Error += Hint;
+	}
 	return Best;
 }
 
@@ -461,13 +506,19 @@ APlanetVehicle* FPlanetApi::ResolveVehicle(FCtx& C, const FString& Key)
 {
 	APlanetVehicle* Car = C.Planet->GetCar();
 	APlanetVehicle* Boat = C.Planet->GetBoat();
+	APlanetVehicle* Plane = C.Planet->GetPlane();
 	if (OneOf(Key, { TEXT("car"), TEXT("车"), TEXT("汽车"), TEXT("小车") })) return Car;
 	if (OneOf(Key, { TEXT("boat"), TEXT("船"), TEXT("小船") })) return Boat;
+	if (OneOf(Key, { TEXT("plane"), TEXT("airplane"), TEXT("aircraft"), TEXT("飞机"), TEXT("小飞机") })) return Plane;
 	if (Key.IsEmpty() || OneOf(Key, { TEXT("nearest"), TEXT("最近"), TEXT("vehicle") }))
 	{
-		if (!Car || !Boat) return Car ? Car : Boat;
 		const FVector Here = C.Me->GetActorLocation();
-		return FVector::Dist(Here, Car->GetActorLocation()) <= FVector::Dist(Here, Boat->GetActorLocation()) ? Car : Boat;
+		APlanetVehicle* Best = nullptr;
+		for (APlanetVehicle* V : { Car, Boat, Plane })
+		{
+			if (V && (!Best || FVector::Dist(Here, V->GetActorLocation()) < FVector::Dist(Here, Best->GetActorLocation()))) Best = V;
+		}
+		return Best;
 	}
 	return nullptr;
 }
@@ -648,7 +699,13 @@ void FPlanetApi::FillState(FCtx& C, FJsonObject& J)
 	else if (M->IsFalling()) Mode = TEXT("falling");
 	else if (Me->GetVelocity().Size() > 20.f) Mode = Me->bSprinting ? TEXT("running") : TEXT("walking");
 	J.SetStringField(TEXT("mode"), Mode);
+	if (Me->bClimbing) J.SetStringField(TEXT("air"), TEXT("climbing"));
+	else if (Me->bJetting) J.SetStringField(TEXT("air"), TEXT("jetpack"));
+	else if (Me->GlideBlend > 0.5f) J.SetStringField(TEXT("air"), TEXT("gliding"));
 	J.SetObjectField(TEXT("position"), PosJson(C.Planet, Me->GetActorLocation()));
+	const int32 Room = C.Planet->RoomAt(Me->GetActorLocation());
+	J.SetStringField(TEXT("room"), APlanetWorld::RoomKey(Room));
+	J.SetStringField(TEXT("room_name"), APlanetWorld::RoomName(Room));
 	J.SetNumberField(TEXT("speed_mps"), Rnd(Me->GetSpeedMeters(), 100));
 	J.SetNumberField(TEXT("height_above_ground_m"), Rnd(Me->GetAltitudeMeters(), 100));
 	const FRotator Rel = APlanetPlayerController::GetGravityRelativeRotation(C.PC->GetControlRotation(), M->GetGravityDirection());
@@ -678,6 +735,12 @@ void FPlanetApi::FillState(FCtx& C, FJsonObject& J)
 		Veh->SetNumberField(TEXT("throttle"), Rnd(V->GetThrottle(), 100));
 		Veh->SetNumberField(TEXT("steer"), Rnd(V->GetSteer(), 100));
 		Veh->SetBoolField(TEXT("handbrake"), V->IsHandbrakeOn());
+		if (V == C.Planet->GetPlane())
+		{
+			Veh->SetNumberField(TEXT("lift"), Rnd(V->GetLift(), 100));
+			Veh->SetBoolField(TEXT("airborne"), V->IsAirborne());
+			Veh->SetNumberField(TEXT("altitude_m"), Rnd(V->GetAltitudeMeters(), 10));
+		}
 		Veh->SetObjectField(TEXT("position"), PosJson(C.Planet, V->GetActorLocation()));
 		const FVector VF = V->GetActorForwardVector();
 		TArray<TSharedPtr<FJsonValue>> FwdArr = { MakeShared<FJsonValueNumber>(Rnd(VF.X, 1000)), MakeShared<FJsonValueNumber>(Rnd(VF.Y, 1000)), MakeShared<FJsonValueNumber>(Rnd(VF.Z, 1000)) };
@@ -686,6 +749,22 @@ void FPlanetApi::FillState(FCtx& C, FJsonObject& J)
 	}
 	if (APlanetProp* H = Me->Held.Get()) J.SetObjectField(TEXT("held"), ThingJson(C, H, false));
 	if (APlanetInteractable* F = Me->Focus.Get()) J.SetObjectField(TEXT("focus"), ThingJson(C, F, false));
+	{
+		// What the crosshair ray hits first (up to 8 m), interactable or not
+		FVector AimO, AimD;
+		Me->GetAim(AimO, AimD);
+		FCollisionQueryParams AimParams(SCENE_QUERY_STAT(PlanetApiAim), false, Me);
+		FHitResult AimHit;
+		if (C.World->LineTraceSingleByChannel(AimHit, AimO, AimO + AimD * 800.f, ECC_Visibility, AimParams))
+		{
+			TSharedRef<FJsonObject> Aim = MakeShared<FJsonObject>();
+			const APlanetInteractable* AI = Cast<APlanetInteractable>(AimHit.GetActor());
+			Aim->SetStringField(TEXT("thing"), AI ? AI->DisplayName : (AimHit.GetActor() ? AimHit.GetActor()->GetName() : FString()));
+			Aim->SetStringField(TEXT("component"), AimHit.GetComponent() ? AimHit.GetComponent()->GetName() : FString());
+			Aim->SetNumberField(TEXT("distance_m"), Rnd(AimHit.Distance / 100.0, 100));
+			J.SetObjectField(TEXT("aim"), Aim);
+		}
+	}
 	if (APlanetBoard* B = Me->Board.Get()) J.SetObjectField(TEXT("writing_on"), ThingJson(C, B, false));
 	if (APlanetVehicle* Near = Me->GetEnterableVehicle()) J.SetStringField(TEXT("vehicle_in_reach"), Near->GetNoun());
 	if (Me->Activity != EPlanetActivity::None) J.SetStringField(TEXT("activity"), ActivityKeys[int32(Me->Activity)]);
@@ -712,6 +791,28 @@ void FPlanetApi::FillState(FCtx& C, FJsonObject& J)
 // ==========================================================================================
 // Shared pieces of commands
 // ==========================================================================================
+
+void FPlanetApi::SetBoardText(FCtx& C, APlanetBoard* B, const FString& Text)
+{
+	B->SetTypedText(Text);
+	if (C.Me && C.Me->Board.Get() == B && C.Me->TextEditorBox.IsValid())
+	{
+		C.Me->TextEditorBox->SetText(FText::FromString(B->GetTypedText()));
+	}
+	B->Save();
+	BoardTextJson(C, B);
+}
+
+void FPlanetApi::BoardTextJson(FCtx& C, const APlanetBoard* B)
+{
+	C.Out->SetStringField(TEXT("board"), B->DisplayName);
+	C.Out->SetStringField(TEXT("text"), B->GetTypedText());
+	C.Out->SetNumberField(TEXT("chars"), B->GetTypedText().Len());
+	C.Out->SetNumberField(TEXT("lines"), B->GetDrawnLines());
+	C.Out->SetNumberField(TEXT("letter_cm"), Rnd(B->GetFittedTextCm(), 10));
+	C.Out->SetBoolField(TEXT("overflow"), B->IsTextOverflowing());
+	C.Out->SetStringField(TEXT("saved_as"), FString::Printf(TEXT("Saved/Boards/%s.txt"), *B->GetSpec().SaveKey));
+}
 
 bool FPlanetApi::DoAction(FCtx& C, int32 Index)
 {
@@ -796,14 +897,24 @@ bool FPlanetApi::SetPower(FCtx& C, int32 Want)
 	APlanetInteractable* I = ResolveThing(C, T, [Want](APlanetInteractable* X)
 	{
 		const APlanetProp* P = Cast<APlanetProp>(X);
-		return Cast<APlanetAppliance>(X) || Cast<APlanetSwitch>(X) || Cast<APlanetMover>(X) || (Want < 0 && P && P->HasOpenParts());
+		return Cast<APlanetAppliance>(X) || Cast<APlanetSwitch>(X) || Cast<APlanetMover>(X) || (P && P->CanSwitch()) || (Want < 0 && P && P->HasOpenParts());
 	}, TEXT("电器、开关或门"));
 	if (!I) return false;
 	if (APlanetProp* P = Cast<APlanetProp>(I))
 	{
-		// toggle also opens and closes things with a lid
-		FString Why;
-		if (!C.Me->SetPropOpen(P, -1, &Why)) return C.Fail(Why);
+		if (P->CanSwitch())
+		{
+			// the kettle, the radio, the flashlight, a candle...
+			if (P->IsStashed()) return C.Fail(TEXT("它在背包里，先 take_out"));
+			if (P->IsBroken()) return C.Fail(FString::Printf(TEXT("%s已经坏了"), *P->DisplayName));
+			P->SetActive(Want < 0 ? !P->IsActive() : Want > 0, C.Me);
+		}
+		else
+		{
+			// toggle also opens and closes things with a lid
+			FString Why;
+			if (!C.Me->SetPropOpen(P, -1, &Why)) return C.Fail(Why);
+		}
 	}
 	if (APlanetAppliance* A = Cast<APlanetAppliance>(I)) A->SetOn(Want < 0 ? !A->IsOn() : Want > 0);
 	else if (APlanetSwitch* Sw = Cast<APlanetSwitch>(I)) { if (Want < 0 || Sw->IsOn() != (Want > 0)) Sw->Use(C.Me); }
@@ -872,13 +983,7 @@ const TArray<FPlanetApi::FCommand>& FPlanetApi::Commands()
 	if (List.Num() > 0) return List;
 	auto Add = [&](const TCHAR* Name, const TCHAR* Group, const TCHAR* Positional, const TCHAR* Params, const TCHAR* Help, TFunction<bool(FCtx&)> Fn)
 	{
-		FCommand& Cmd = List.AddDefaulted_GetRef();
-		Cmd.Name = Name;
-		Cmd.Group = Group;
-		Cmd.Params = Params;
-		Cmd.Help = Help;
-		FString(Positional).ParseIntoArray(Cmd.Positional, TEXT(" "), true);
-		Cmd.Fn = MoveTemp(Fn);
+		AddCommand(List, Name, Group, Positional, Params, Help, MoveTemp(Fn));
 	};
 	auto IsProp = [](APlanetInteractable* X) { return Cast<APlanetProp>(X) != nullptr; };
 	auto IsAny = [](APlanetInteractable* X) { return true; };
@@ -909,34 +1014,95 @@ const TArray<FPlanetApi::FCommand>& FPlanetApi::Commands()
 		return true;
 	});
 
-	Add(TEXT("objects"), G, TEXT("name"), TEXT("name? kind? near? limit? detail?"),
-		TEXT("列出能交互的东西。name=名字里包含的字；kind=prop/mover/switch/tv/lamp/faucet/seat/board；near=只看多少米以内；limit=最多几条（默认 300，按距离排序）；detail=true 带位置和详细属性"), [](FCtx& C)
+	Add(TEXT("objects"), G, TEXT("name"), TEXT("name? kind? category? room? q? near? carryable? usable? switchable? on? sort? offset? limit? detail? brief? fields?"),
+		TEXT("列出能交互的东西（可以叠加筛选）。name=名字里包含的字；kind=prop/mover/switch/tv/lamp/faucet/seat/board；category=类别（饮品、文具…，见 categories）；room=房间（kitchen / 卧室 / here…，见 rooms）；q=按叫法模糊找（同 search）；near=只看多少米以内；carryable / usable / switchable=true 只看能拿的 / 能用的 / 能开关的；on=true/false 只看开着 / 关着的；sort=distance（默认）/ name / mass / room；offset+limit 分页（默认 limit 300），返回 total 和 has_more；detail=true 带位置和详细属性；brief=true 只给 id、名字、类别、房间、距离；fields=id,name,on 只要这些字段"), [](FCtx& C)
 	{
-		const FString Name = C.Str(TEXT("name")), Kind = C.Str(TEXT("kind")).ToLower();
+		const FString Name = C.Str(TEXT("name")), Kind = C.Str(TEXT("kind")).ToLower(), Cat = C.Str(TEXT("category")), Q = C.Str(TEXT("q"));
+		const FString Sort = C.Str(TEXT("sort"), TEXT("distance")).ToLower(), Fields = C.Str(TEXT("fields"));
 		const double Near = C.Num(TEXT("near"), 0.0);
 		const int32 Limit = FMath::Clamp(int32(C.Num(TEXT("limit"), 300)), 1, 2000);
-		const bool bDetail = C.Bool(TEXT("detail"), false);
+		const int32 Offset = FMath::Max(0, int32(C.Num(TEXT("offset"), 0)));
+		const bool bDetail = C.Bool(TEXT("detail"), false), bBrief = C.Bool(TEXT("brief"), false);
+		int32 InRoom = INDEX_NONE;
+		if (C.Has(TEXT("room")))
+		{
+			const FString R = C.Str(TEXT("room"));
+			InRoom = OneOf(R, { TEXT("here"), TEXT("这里"), TEXT("当前") }) ? C.Planet->RoomAt(C.Me->GetActorLocation()) : APlanetWorld::FindRoom(R);
+			if (InRoom == INDEX_NONE) return C.Fail(FString::Printf(TEXT("没有「%s」这个房间（用 rooms 看有哪些）"), *R));
+		}
 		const FVector Here = C.Me->GetActorLocation();
-		TArray<TPair<double, APlanetInteractable*>> Found;
+		struct FFound { double Dist; int32 Score; int32 RoomIdx; APlanetInteractable* Thing; };
+		TArray<FFound> Found;
 		for (TActorIterator<APlanetInteractable> It(C.World); It; ++It)
 		{
 			APlanetInteractable* I = *It;
 			if (!Kind.IsEmpty() && Kind != KindOf(I)) continue;
 			if (!Name.IsEmpty() && !I->DisplayName.Contains(Name)) continue;
+			if (!Cat.IsEmpty() && !CategoryOf(I).Contains(Cat)) continue;
+			if (C.Has(TEXT("carryable")) && IsCarryable(I) != C.Bool(TEXT("carryable"), true)) continue;
+			if (C.Has(TEXT("usable")) && IsUsable(I, C.Me) != C.Bool(TEXT("usable"), true)) continue;
+			if (C.Has(TEXT("switchable")) && IsSwitchable(I) != C.Bool(TEXT("switchable"), true)) continue;
+			if (C.Has(TEXT("on")))
+			{
+				const APlanetProp* P = Cast<APlanetProp>(I);
+				const APlanetAppliance* A = Cast<APlanetAppliance>(I);
+				const APlanetSwitch* Sw = Cast<APlanetSwitch>(I);
+				if (!A && !Sw && !(P && P->CanSwitch())) continue;
+				const bool bIsOn = A ? A->IsOn() : Sw ? Sw->IsOn() : P->IsActive();
+				if (bIsOn != C.Bool(TEXT("on"), true)) continue;
+			}
+			const int32 Score = Q.IsEmpty() ? 0 : MatchScore(I, Q);
+			if (!Q.IsEmpty() && Score <= 0) continue;
 			const double Dist = FVector::Dist(ThingLocation(I), Here);
 			if (Near > 0.0 && Dist > Near * 100.0) continue;
-			Found.Emplace(Dist, I);
+			const int32 R = RoomOfThing(C, I);
+			if (InRoom != INDEX_NONE && R != InRoom) continue;
+			Found.Add({ Dist, Score, R, I });
 		}
-		Found.Sort([](const TPair<double, APlanetInteractable*>& A, const TPair<double, APlanetInteractable*>& B) { return A.Key < B.Key; });
+		Found.Sort([&Sort](const FFound& A, const FFound& B)
+		{
+			if (A.Score != B.Score) return A.Score > B.Score;
+			if (Sort == TEXT("name") && A.Thing->DisplayName != B.Thing->DisplayName) return A.Thing->DisplayName < B.Thing->DisplayName;
+			if (Sort == TEXT("room") && A.RoomIdx != B.RoomIdx) return A.RoomIdx < B.RoomIdx;
+			if (Sort == TEXT("mass"))
+			{
+				const APlanetProp* PA = Cast<APlanetProp>(A.Thing);
+				const APlanetProp* PB = Cast<APlanetProp>(B.Thing);
+				const float MA = PA ? PA->GetMass() : 0.f, MB = PB ? PB->GetMass() : 0.f;
+				if (MA != MB) return MA > MB;
+			}
+			return A.Dist < B.Dist;
+		});
 		TArray<TSharedPtr<FJsonValue>> Arr;
-		for (int32 i = 0; i < Found.Num() && i < Limit; ++i) AddObj(Arr, ThingJson(C, Found[i].Value, bDetail));
+		for (int32 i = Offset; i < Found.Num() && i < Offset + Limit; ++i)
+		{
+			APlanetInteractable* I = Found[i].Thing;
+			FJson E = NewJson();
+			if (bBrief)
+			{
+				E->SetStringField(TEXT("id"), C.Api->IdOf(I));
+				E->SetStringField(TEXT("name"), I->DisplayName);
+				E->SetStringField(TEXT("kind"), KindOf(I));
+				E->SetStringField(TEXT("category"), CategoryOf(I));
+				E->SetStringField(TEXT("room"), APlanetWorld::RoomKey(Found[i].RoomIdx));
+				E->SetNumberField(TEXT("distance_m"), Rnd(Found[i].Dist / 100.0, 10));
+			}
+			else E = ThingJson(C, I, bDetail);
+			if (!Fields.IsEmpty()) KeepFields(*E, Fields);
+			AddObj(Arr, E);
+		}
+		C.bFieldsUsed = true;
 		C.Out->SetNumberField(TEXT("total"), Found.Num());
+		C.Out->SetNumberField(TEXT("offset"), Offset);
+		C.Out->SetNumberField(TEXT("count"), Arr.Num());
+		C.Out->SetBoolField(TEXT("has_more"), Offset + Arr.Num() < Found.Num());
 		C.Out->SetArrayField(TEXT("objects"), Arr);
 		// the car and the boat are not "things in the villa" but can be used too
+		const bool bFiltered = !Name.IsEmpty() || !Cat.IsEmpty() || !Q.IsEmpty() || InRoom != INDEX_NONE || C.Has(TEXT("carryable")) || C.Has(TEXT("usable")) || C.Has(TEXT("switchable")) || C.Has(TEXT("on")) || Offset > 0;
 		TArray<TSharedPtr<FJsonValue>> Vehicles;
-		for (APlanetVehicle* V : { static_cast<APlanetVehicle*>(C.Planet->GetCar()), static_cast<APlanetVehicle*>(C.Planet->GetBoat()) })
+		for (APlanetVehicle* V : { static_cast<APlanetVehicle*>(C.Planet->GetCar()), static_cast<APlanetVehicle*>(C.Planet->GetBoat()), static_cast<APlanetVehicle*>(C.Planet->GetPlane()) })
 		{
-			if (!V || (!Kind.IsEmpty() && Kind != TEXT("vehicle")) || !Name.IsEmpty()) continue;
+			if (!V || (!Kind.IsEmpty() && Kind != TEXT("vehicle")) || bFiltered) continue;
 			FJson E = NewJson();
 			E->SetStringField(TEXT("id"), V->GetNoun());
 			E->SetStringField(TEXT("kind"), TEXT("vehicle"));
@@ -958,6 +1124,9 @@ const TArray<FPlanetApi::FCommand>& FPlanetApi::Commands()
 		C.Out->SetObjectField(TEXT("object"), ThingJson(C, I, true));
 		return true;
 	});
+
+	// search, rooms, catalog, categories, visit, wait, history (PlanetApiQuery.cpp)
+	AddQueryCommands(List);
 
 	Add(TEXT("memory_set"), G, TEXT("target key value"), TEXT("target key value"), TEXT("保存或覆盖一条物件记忆，value 支持 JSON，重启后保留"), [IsAny](FCtx& C)
 	{
@@ -1110,8 +1279,8 @@ const TArray<FPlanetApi::FCommand>& FPlanetApi::Commands()
 		return true;
 	});
 
-	Add(TEXT("teleport"), G, TEXT("target"), TEXT("target? lat? lon? alt? position? at? car? reverse? fade? force?"),
-		TEXT("瞬间移动。target=home / dock / car / boat / 传送塔的 id 或名字 / 任何物件的 id 或名字（会站到它旁边并面向它）；bridge、bridge2…（第几座桥，从长到短）或 road、road2…（第几条路），at=0–1 选站在它的哪一段（默认正中），car=true 连车一起带过去、人坐在车里；waterway、waterway2…（第几条水道，从长到短）连船一起带过去、人坐在船上，at=0–1，reverse=true 船头朝另一头；或 lat/lon（alt 给了就悬停在那个海拔，米）；或 position=[x,y,z]（脚的位置，厘米）。传送塔加 fade=true 走游戏里的黑屏过渡；没点亮的塔要 force=true"), [IsAny](FCtx& C)
+	Add(TEXT("teleport"), G, TEXT("target"), TEXT("target? lat? lon? alt? position? at? reverse? fade? force?"),
+		TEXT("瞬间移动。target=home / dock / car / boat / plane / 传送塔的 id 或名字 / 任何物件的 id 或名字（会站到它旁边并面向它）；waterway、waterway2…（第几条水道，从长到短）连船一起带过去、人坐在船上，at=0–1，reverse=true 船头朝另一头；或 lat/lon（alt 给了就悬停在那个海拔，米）；或 position=[x,y,z]（脚的位置，厘米）。传送塔加 fade=true 走游戏里的黑屏过渡；没点亮的塔要 force=true"), [IsAny](FCtx& C)
 	{
 		APlanetCharacter* Me = C.Me;
 		const float HalfH = Me->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
@@ -1169,33 +1338,6 @@ const TArray<FPlanetApi::FCommand>& FPlanetApi::Commands()
 			Me->EnterCar(Boat);
 			C.Out->SetStringField(TEXT("on"), FString::Printf(TEXT("waterway %d"), Idx + 1));
 		}
-		else if (T.StartsWith(TEXT("bridge"), ESearchCase::IgnoreCase) || T.StartsWith(TEXT("road"), ESearchCase::IgnoreCase) || T.StartsWith(TEXT("桥")) || T.StartsWith(TEXT("路")))
-		{
-			// "bridge2" = the second longest bridge, "road3" = the third road; at = how far along it (0..1)
-			const bool bBridge = T.StartsWith(TEXT("bridge"), ESearchCase::IgnoreCase) || T.StartsWith(TEXT("桥"));
-			const FString Digits = T.Mid(T.StartsWith(TEXT("bridge"), ESearchCase::IgnoreCase) ? 6 : T.StartsWith(TEXT("road"), ESearchCase::IgnoreCase) ? 4 : 1).TrimStartAndEnd();
-			const int32 Idx = Digits.IsEmpty() ? 0 : FCString::Atoi(*Digits) - 1;
-			const TArray<APlanetWorld::FRoad>& Rds = C.Planet->GetRoads();
-			const TArray<APlanetWorld::FBridge>& Brs = C.Planet->GetBridges();
-			if (bBridge ? !Brs.IsValidIndex(Idx) : !Rds.IsValidIndex(Idx))
-			{
-				return C.Fail(FString::Printf(TEXT("没有第 %d %s（一共 %d，用 roads 看列表）"), Idx + 1, bBridge ? TEXT("座桥") : TEXT("条路"), bBridge ? Brs.Num() : Rds.Num()));
-			}
-			const float Along = FMath::Clamp(float(C.Num(TEXT("at"), 0.5)), 0.f, 1.f);
-			const int32 Road = bBridge ? Brs[Idx].Road : Idx;
-			const int32 First = bBridge ? Brs[Idx].First : 0, Last = bBridge ? Brs[Idx].Last : Rds[Idx].Dirs.Num() - 1;
-			FVector Fwd;
-			const FVector Spot = C.Planet->GetRoadPoint(Road, FMath::RoundToInt(FMath::Lerp(float(First), float(Last), Along)), &Fwd);
-			const FVector Up = (Spot - Ctr).GetSafeNormal();
-			TeleportTo(C, Spot + Up * (HalfH + 6.f), Fwd, nullptr);
-			if (APlanetCar* Car = C.Bool(TEXT("car"), false) ? C.Planet->GetCar() : nullptr)
-			{
-				// bring the car along and sit in it, pointing down the road
-				Car->PlaceAt(FTransform(FRotationMatrix::MakeFromXZ(Fwd, Up).ToQuat(), Spot + Up * (APlanetCar::RideHeight + 2.f)));
-				Me->EnterCar(Car);
-			}
-			C.Out->SetStringField(TEXT("on"), FString::Printf(TEXT("%s %d"), bBridge ? TEXT("bridge") : TEXT("road"), Idx + 1));
-		}
 		else if (APlanetVehicle* V = T.IsEmpty() ? nullptr : ResolveVehicle(C, T))
 		{
 			FVector Spot;
@@ -1208,7 +1350,9 @@ const TArray<FPlanetApi::FCommand>& FPlanetApi::Commands()
 			}
 			else
 			{
-				if (!FindStandSpot(C, V->GetActorLocation(), -V->GetActorRightVector(), 240.f, V, Spot)) return C.Fail(TEXT("车旁边找不到能站的地方"));
+				const bool bPlane = V == C.Planet->GetPlane();
+				if (!FindStandSpot(C, V->GetActorLocation(), -V->GetActorRightVector(), bPlane ? APlanetPlane::HalfWidth + 150.f : 240.f, V, Spot))
+					return C.Fail(bPlane ? TEXT("飞机旁边找不到能站的地方（在天上？）") : TEXT("车旁边找不到能站的地方"));
 				const FVector At = V->GetActorLocation();
 				TeleportTo(C, Spot, At - Spot, &At);
 			}
@@ -1233,7 +1377,10 @@ const TArray<FPlanetApi::FCommand>& FPlanetApi::Commands()
 			FVector Exit;
 			if (I->GetSeat(Hip, Pose, Exit)) Prefer = Exit - At;
 			const FBox Box = I->GetComponentsBoundingBox(true);
-			const float Standoff = FMath::Clamp(float(Box.IsValid ? Box.GetExtent().Size2D() : 0.f) * 0.6f + 75.f, 80.f, 220.f);
+			float Standoff = FMath::Clamp(float(Box.IsValid ? Box.GetExtent().Size2D() : 0.f) * 0.6f + 75.f, 80.f, 220.f);
+			// A board: stand in front of its face, within reach (a big board's bounds would put you out of reach)
+			const APlanetBoard* AsBoard = Cast<APlanetBoard>(I);
+			if (AsBoard && !AsBoard->DeskSeat.IsValid()) Standoff = 120.f;
 			if (!FindStandSpot(C, At, Prefer, Standoff, I, Spot)) return C.Fail(FString::Printf(TEXT("%s旁边找不到能站的地方"), *I->DisplayName));
 			TeleportTo(C, Spot, At - Spot, &At);
 			C.Out->SetObjectField(TEXT("object"), ThingJson(C, I, false));
@@ -1278,7 +1425,12 @@ const TArray<FPlanetApi::FCommand>& FPlanetApi::Commands()
 		return true;
 	});
 
-	Add(TEXT("jump"), G, TEXT(""), TEXT(""), TEXT("跳一下（空中再调一次 = 喷气背包推一下；坐着时 = 站起来）"), [](FCtx& C) { return DoAction(C, PlanetActions::JumpUp); });
+	Add(TEXT("jump"), G, TEXT("hold"), TEXT("hold?"), TEXT("跳一下；hold=秒 = 按住空格这么久：喷气背包一直往上飞，松开后展翼滑翔下来（水里先跃出水面；坐着时 = 站起来）"), [](FCtx& C)
+	{
+		if (!DoAction(C, PlanetActions::JumpUp)) return false;
+		if (C.Has(TEXT("hold"))) C.Me->JumpTapTimer = FMath::Clamp(float(C.Num(TEXT("hold"), 0.3)), 0.05f, 30.f);
+		return true;
+	});
 	Add(TEXT("dash"), G, TEXT(""), TEXT(""), TEXT("朝移动方向（站着就朝视线方向）冲刺约 5 米"), [](FCtx& C) { return DoAction(C, PlanetActions::Dash); });
 
 	Add(TEXT("sprint"), G, TEXT("on"), TEXT("on?"), TEXT("开 / 关奔跑（不给 on 就切换）"), [](FCtx& C)
@@ -1439,7 +1591,7 @@ const TArray<FPlanetApi::FCommand>& FPlanetApi::Commands()
 	});
 
 	Add(TEXT("use"), G, TEXT("target"), TEXT("target?"),
-		TEXT("使用一件东西，等于按 E。不给 target = 手里的 / 准星对着的 / 身边的车船（和游戏里一样）。给了 target 就直接用那一件，不用走过去：坐椅子、吃、喝、读书、按遥控器、开关门、按开关、开电器、在板子上写字、上车（car / boat）"), [IsAny](FCtx& C)
+		TEXT("使用一件东西，等于按 E。不给 target = 手里的 / 准星对着的 / 身边的车、船、飞机（和游戏里一样）。给了 target 就直接用那一件，不用走过去：坐椅子、吃、喝、读书、按遥控器、开关门、按开关、开电器、在板子上写字、上车（car / boat / plane）"), [IsAny](FCtx& C)
 	{
 		APlanetCharacter* Me = C.Me;
 		const FString T = C.Str(TEXT("target"));
@@ -1642,7 +1794,7 @@ const TArray<FPlanetApi::FCommand>& FPlanetApi::Commands()
 
 	// ---------------------------------------------------------------- 写字板
 	G = TEXT("写字板");
-	Add(TEXT("write"), G, TEXT("target"), TEXT("target?"), TEXT("走到白板 / 笔记本 / 小黑板 / 便签前进入手写模式（之后用鼠标写）。不给 target = 最近的"), [IsBoard](FCtx& C)
+	Add(TEXT("write"), G, TEXT("target"), TEXT("target?"), TEXT("走到白板 / 笔记本 / 小黑板 / 便签前进入手写模式（之后用鼠标写）；打字板（公告栏、留言板、告示牌）会打开输入框，用键盘打字。不给 target = 最近的"), [IsBoard](FCtx& C)
 	{
 		if (C.Me->DrivenCar) return C.Fail(TEXT("先下车（exit）"));
 		APlanetBoard* B = Cast<APlanetBoard>(ResolveThing(C, C.Str(TEXT("target"), TEXT("nearest")), IsBoard, TEXT("写字板")));
@@ -1667,6 +1819,7 @@ const TArray<FPlanetApi::FCommand>& FPlanetApi::Commands()
 	{
 		APlanetBoard* B = Cast<APlanetBoard>(ResolveThing(C, C.Str(TEXT("target")), IsBoard, TEXT("写字板")));
 		if (!B) return false;
+		if (B->IsTyped()) return C.Fail(FString::Printf(TEXT("%s是打字用的板子，用 board_type 写字"), *B->DisplayName));
 		TArray<TArray<FVector2D>> Strokes;
 		if (!ParseStrokes(C.Args->TryGetField(TEXT("points")), Strokes)) return C.Fail(TEXT("points 格式不对：[[u,v],[u,v],...]，坐标 0..1"));
 		if (C.Has(TEXT("ink"))) B->Ink = FMath::Clamp(int32(C.Num(TEXT("ink"), 0)), 0, FMath::Max(0, B->GetSpec().Inks.Num() - 1));
@@ -1691,6 +1844,12 @@ const TArray<FPlanetApi::FCommand>& FPlanetApi::Commands()
 		if (!B) return false;
 		const FString Text = C.Str(TEXT("text")).Replace(TEXT("\\n"), TEXT("\n"));
 		if (Text.IsEmpty()) return C.Fail(TEXT("需要参数 text"));
+		if (B->IsTyped())
+		{
+			// Typed board: the text goes on as new lines at the end
+			SetBoardText(C, B, B->GetTypedText().IsEmpty() ? Text : B->GetTypedText() + TEXT("\n") + Text);
+			return true;
+		}
 		if (C.Has(TEXT("ink"))) B->Ink = FMath::Clamp(int32(C.Num(TEXT("ink"), 0)), 0, FMath::Max(0, B->GetSpec().Inks.Num() - 1));
 		const float Size = FMath::Clamp(float(C.Num(TEXT("size"), B->GetSpec().Size.Y * 0.1)), 0.5f, float(B->GetSpec().Size.Y));
 		B->DrawText(Text, FVector2D(FMath::Clamp(C.Num(TEXT("x"), 0.06), 0.0, 1.0), FMath::Clamp(C.Num(TEXT("y"), 0.08), 0.0, 1.0)), Size);
@@ -1702,17 +1861,35 @@ const TArray<FPlanetApi::FCommand>& FPlanetApi::Commands()
 	{
 		APlanetBoard* B = Cast<APlanetBoard>(ResolveThing(C, C.Str(TEXT("target")), IsBoard, TEXT("写字板")));
 		if (!B) return false;
+		if (B->IsTyped()) { SetBoardText(C, B, FString()); return true; }
 		B->Clear();
 		B->Save();
 		return true;
 	});
+	Add(TEXT("board_type"), G, TEXT("target text"), TEXT("target? text? append? clear?"),
+		TEXT("打字板（院子公告栏、车库留言板、海边告示牌、露台留言板）：给 text 就把板上的字换成它（\\n 换行，支持中文，最多 4000 字）；append=true 接在后面另起一行；clear=true 擦掉；都不给就读出板上的字。字会自动换行，太多时自动缩小。不给 target = 最近的打字板"),
+		[](FCtx& C)
+	{
+		auto IsTypedBoard = [](APlanetInteractable* X) { const APlanetBoard* B = Cast<APlanetBoard>(X); return B && B->IsTyped(); };
+		APlanetBoard* B = Cast<APlanetBoard>(ResolveThing(C, C.Str(TEXT("target"), TEXT("nearest")), IsTypedBoard, TEXT("打字板")));
+		if (!B) return false;
+		if (C.Bool(TEXT("clear"), false)) SetBoardText(C, B, FString());
+		else if (C.Has(TEXT("text")))
+		{
+			const FString Text = C.Str(TEXT("text")).Replace(TEXT("\\n"), TEXT("\n"));
+			const bool bAppend = C.Bool(TEXT("append"), false) && !B->GetTypedText().IsEmpty();
+			SetBoardText(C, B, bAppend ? B->GetTypedText() + TEXT("\n") + Text : Text);
+		}
+		else BoardTextJson(C, B);
+		return true;
+	});
 
-	// ---------------------------------------------------------------- 车和船
-	G = TEXT("车和船");
-	Add(TEXT("enter"), G, TEXT("vehicle"), TEXT("vehicle?"), TEXT("上车或上船：vehicle=car / boat（不给 = 离得近的那个）。不用先走过去"), [](FCtx& C)
+	// ---------------------------------------------------------------- 车、船和飞机
+	G = TEXT("车、船和飞机");
+	Add(TEXT("enter"), G, TEXT("vehicle"), TEXT("vehicle?"), TEXT("上车、上船或上飞机：vehicle=car / boat / plane（不给 = 离得近的那个）。不用先走过去"), [](FCtx& C)
 	{
 		APlanetVehicle* V = ResolveVehicle(C, C.Str(TEXT("vehicle"), C.Str(TEXT("target"))));
-		if (!V) return C.Fail(TEXT("vehicle 只能是 car 或 boat"));
+		if (!V) return C.Fail(TEXT("vehicle 只能是 car、boat 或 plane"));
 		if (C.Me->DrivenCar != V)
 		{
 			if (V->GetDriver()) return C.Fail(TEXT("已经有人在开了"));
@@ -1725,36 +1902,42 @@ const TArray<FPlanetApi::FCommand>& FPlanetApi::Commands()
 		C.Out->SetStringField(TEXT("vehicle"), V->GetNoun());
 		return true;
 	});
-	Add(TEXT("exit"), G, TEXT(""), TEXT(""), TEXT("下车 / 下船"), [](FCtx& C)
+	Add(TEXT("exit"), G, TEXT(""), TEXT(""), TEXT("下车 / 下船 / 下飞机（在天上下去会掉下去，喷气背包和滑翔翼照样能用）"), [](FCtx& C)
 	{
 		Drive(C.Me).DriveTime = 0.f;
 		if (C.Me->DrivenCar) C.Me->ExitCar();
 		return true;
 	});
-	Add(TEXT("drive"), G, TEXT("throttle steer duration"), TEXT("throttle? steer? duration? handbrake? boost?"),
-		TEXT("开车 / 开船：像按住按键一段时间。throttle -1..1（负 = 刹车 / 倒车）；steer -1..1（右为正）；duration 秒（默认 1）；handbrake=true 手刹；boost=true 加速。时间到自动松开"), [](FCtx& C)
+	Add(TEXT("drive"), G, TEXT("throttle steer duration"), TEXT("throttle? steer? lift? duration? handbrake? boost?"),
+		TEXT("开车 / 开船 / 开飞机：像按住按键一段时间。throttle -1..1（负 = 刹车 / 倒车；飞机在天上 = 减速）；steer -1..1（右为正）；lift -1..1 只对飞机：正 = 拉升（空格，地面上 54 km/h 以上才离地），负 = 俯冲（Ctrl）；duration 秒（默认 1）；handbrake=true 手刹；boost=true 加速 / 加力。时间到自动松开。飞机在天上松开油门会保持速度和高度"), [](FCtx& C)
 	{
-		if (!C.Me->DrivenCar) return C.Fail(TEXT("还没上车（先 enter car 或 enter boat）"));
+		if (!C.Me->DrivenCar) return C.Fail(TEXT("还没上车（先 enter car / boat / plane）"));
 		FPlanetApiDrive& D = Drive(C.Me);
 		D.Throttle = FMath::Clamp(float(C.Num(TEXT("throttle"), 0.0)), -1.f, 1.f);
 		D.Steer = FMath::Clamp(float(C.Num(TEXT("steer"), 0.0)), -1.f, 1.f);
+		D.Lift = FMath::Clamp(float(C.Num(TEXT("lift"), 0.0)), -1.f, 1.f);
 		D.bHandbrake = C.Bool(TEXT("handbrake"), false);
 		D.bBoost = C.Bool(TEXT("boost"), false);
 		D.DriveTime = FMath::Clamp(float(C.Num(TEXT("duration"), 1.0)), 0.001f, 600.f);
 		C.Out->SetStringField(TEXT("vehicle"), C.Me->DrivenCar->GetNoun());
 		C.Out->SetNumberField(TEXT("speed_kmh"), Rnd(C.Me->DrivenCar->GetSpeedKmh(), 10));
+		if (C.Me->DrivenCar == C.Planet->GetPlane())
+		{
+			C.Out->SetNumberField(TEXT("altitude_m"), Rnd(C.Me->DrivenCar->GetAltitudeMeters(), 10));
+			C.Out->SetBoolField(TEXT("airborne"), C.Me->DrivenCar->IsAirborne());
+		}
 		return true;
 	});
 
-	Add(TEXT("park"), G, TEXT("vehicle"), TEXT("vehicle?"), TEXT("把车放回车库前的车道 / 把船放回码头，停稳（开丢了、卡住了的时候用）。vehicle=car / boat / all（默认 all）；人在车上会一起回去"), [](FCtx& C)
+	Add(TEXT("park"), G, TEXT("vehicle"), TEXT("vehicle?"), TEXT("把车放回车库前的车道 / 把船放回码头 / 把飞机放回停机的草地，停稳（开丢了、卡住了的时候用）。vehicle=car / boat / plane / all（默认 all）；人在上面会一起回去"), [](FCtx& C)
 	{
 		const FString Which = C.Str(TEXT("vehicle"), C.Str(TEXT("target"), TEXT("all")));
 		const bool bAll = OneOf(Which, { TEXT("all"), TEXT("全部") });
 		APlanetVehicle* One = bAll ? nullptr : ResolveVehicle(C, Which);
-		if (!bAll && !One) return C.Fail(TEXT("vehicle 只能是 car、boat 或 all"));
+		if (!bAll && !One) return C.Fail(TEXT("vehicle 只能是 car、boat、plane 或 all"));
 		Drive(C.Me).DriveTime = 0.f;
 		TArray<TSharedPtr<FJsonValue>> Done;
-		for (APlanetVehicle* V : { static_cast<APlanetVehicle*>(C.Planet->GetCar()), static_cast<APlanetVehicle*>(C.Planet->GetBoat()) })
+		for (APlanetVehicle* V : { static_cast<APlanetVehicle*>(C.Planet->GetCar()), static_cast<APlanetVehicle*>(C.Planet->GetBoat()), static_cast<APlanetVehicle*>(C.Planet->GetPlane()) })
 		{
 			if (!V || (One && V != One)) continue;
 			V->SetDriveInput(0.f, 0.f);
@@ -1903,44 +2086,44 @@ const TArray<FPlanetApi::FCommand>& FPlanetApi::Commands()
 		C.Out->SetArrayField(TEXT("waypoints"), Arr);
 		return true;
 	});
-	Add(TEXT("roads"), G, TEXT(""), TEXT(""), TEXT("路和桥：每条路从哪到哪、多长；每座桥多长、桥面多高、在哪（teleport target=bridge / road2 … 可以直接站上去）"), [](FCtx& C)
+	Add(TEXT("boat_route"), G, TEXT(""), TEXT("lat? lon? position?"), TEXT("船能走的水路：从船现在的位置到 lat/lon 或 position（不给 = 船能开到的最远的水面），每隔约 6 米一个点；reachable=false 表示开不过去"), [](FCtx& C)
 	{
-		const TArray<APlanetWorld::FRoad>& Rds = C.Planet->GetRoads();
-		const TArray<APlanetWorld::FBridge>& Brs = C.Planet->GetBridges();
-		TArray<TSharedPtr<FJsonValue>> RoadArr, BridgeArr;
-		double Total = 0.0;
-		for (int32 i = 0; i < Rds.Num(); ++i)
+		APlanetBoat* Boat = C.Planet->GetBoat();
+		if (!Boat) return C.Fail(TEXT("这颗星球上没有船"));
+		const FVector Ctr = C.Planet->GetPlanetCenter();
+		const float R = C.Planet->GetRadius();
+		FVector To = FVector::ZeroVector;
+		bool bTo = false;
+		if (C.Has(TEXT("lat")) && C.Has(TEXT("lon")))
 		{
-			const int32 Last = Rds[i].Dirs.Num() - 1;
-			FJson E = NewJson();
-			E->SetNumberField(TEXT("index"), i + 1);
-			E->SetStringField(TEXT("from"), Rds[i].From);
-			E->SetStringField(TEXT("to"), Rds[i].To);
-			E->SetNumberField(TEXT("length_m"), Last);
-			E->SetObjectField(TEXT("start"), PosJson(C.Planet, C.Planet->GetRoadPoint(i, 0)));
-			E->SetObjectField(TEXT("end"), PosJson(C.Planet, C.Planet->GetRoadPoint(i, Last)));
-			AddObj(RoadArr, E);
-			Total += Last;
+			const float La = FMath::DegreesToRadians(float(C.Num(TEXT("lat"), 0))), Lo = FMath::DegreesToRadians(float(C.Num(TEXT("lon"), 0)));
+			To = FVector(FMath::Cos(La) * FMath::Cos(Lo), FMath::Cos(La) * FMath::Sin(Lo), FMath::Sin(La));
+			bTo = true;
 		}
-		for (int32 i = 0; i < Brs.Num(); ++i)
+		else if (C.Args.IsValid() && C.Args->HasTypedField<EJson::Array>(TEXT("position")))
 		{
-			const APlanetWorld::FBridge& Br = Brs[i];
-			float High = 0.f;
-			for (int32 k = Br.First; k <= Br.Last; ++k) High = FMath::Max(High, Rds[Br.Road].Top[k]);
-			FJson E = NewJson();
-			E->SetNumberField(TEXT("index"), i + 1);
-			E->SetNumberField(TEXT("road"), Br.Road + 1);
-			E->SetNumberField(TEXT("length_m"), Rnd(Br.Length / 100.0, 10));
-			E->SetNumberField(TEXT("deck_height_m"), Rnd(High / 100.0, 100));
-			E->SetBoolField(TEXT("over_water"), Br.bOverWater);
-			E->SetObjectField(TEXT("position"), PosJson(C.Planet, C.Planet->GetRoadPoint(Br.Road, (Br.First + Br.Last) / 2)));
-			AddObj(BridgeArr, E);
+			const TArray<TSharedPtr<FJsonValue>>& A = C.Args->GetArrayField(TEXT("position"));
+			if (A.Num() == 3) { To = (FVector(A[0]->AsNumber(), A[1]->AsNumber(), A[2]->AsNumber()) - Ctr).GetSafeNormal(); bTo = true; }
 		}
-		C.Out->SetArrayField(TEXT("roads"), RoadArr);
-		C.Out->SetArrayField(TEXT("bridges"), BridgeArr);
-		C.Out->SetNumberField(TEXT("total_length_m"), Total);
+		TArray<FVector> Dirs;
+		bool bReached = false;
+		if (!C.Planet->FindBoatRoute((Boat->GetActorLocation() - Ctr).GetSafeNormal(), bTo ? &To : nullptr, Dirs, bReached))
+			return C.Fail(TEXT("船不在够深的水里"));
+		double Len = 0.0;
+		TArray<TSharedPtr<FJsonValue>> Pts;
+		for (int32 i = 0; i < Dirs.Num(); ++i)
+		{
+			const FVector W = Ctr + Dirs[i] * R;
+			if (i > 0) Len += FMath::Acos(FMath::Clamp(double(FVector::DotProduct(Dirs[i - 1], Dirs[i])), -1.0, 1.0)) * R / 100.0;
+			Pts.Add(MakeShared<FJsonValueArray>(TArray<TSharedPtr<FJsonValue>>{ MakeShared<FJsonValueNumber>(Rnd(W.X, 10)), MakeShared<FJsonValueNumber>(Rnd(W.Y, 10)), MakeShared<FJsonValueNumber>(Rnd(W.Z, 10)) }));
+		}
+		C.Out->SetBoolField(TEXT("reachable"), bReached);
+		C.Out->SetNumberField(TEXT("length_m"), Rnd(Len, 10));
+		if (Dirs.Num()) C.Out->SetObjectField(TEXT("end"), PosJson(C.Planet, Ctr + Dirs.Last() * R));
+		C.Out->SetArrayField(TEXT("points"), Pts);
 		return true;
 	});
+
 	Add(TEXT("waterways"), G, TEXT(""), TEXT("points?"), TEXT("水道：把所有海和湖连起来的人工河道，每条多长、两头和中间在哪（teleport target=waterway2 at=0.5 连船带过去）；points=true 再给出每条的中心线（每 2 米一个点）"), [](FCtx& C)
 	{
 		const TArray<APlanetWorld::FWaterway>& Ways = C.Planet->GetWaterways();
@@ -2103,6 +2286,8 @@ const FPlanetApi::FCommand* FPlanetApi::Find(const FString& Name)
 		{ TEXT("help"), TEXT("commands") }, { TEXT("goto"), TEXT("teleport") }, { TEXT("tp"), TEXT("teleport") }, { TEXT("drop"), TEXT("put_down") },
 		{ TEXT("grab"), TEXT("pickup") }, { TEXT("pick_up"), TEXT("pickup") }, { TEXT("activity"), TEXT("daily") }, { TEXT("look"), TEXT("turn") },
 		{ TEXT("stand_up"), TEXT("stand") }, { TEXT("get_in"), TEXT("enter") }, { TEXT("get_out"), TEXT("exit") }, { TEXT("list"), TEXT("objects") },
+		{ TEXT("find"), TEXT("search") }, { TEXT("where"), TEXT("search") }, { TEXT("ls"), TEXT("objects") }, { TEXT("room"), TEXT("rooms") },
+		{ TEXT("go"), TEXT("visit") }, { TEXT("items"), TEXT("catalog") }, { TEXT("on"), TEXT("turn_on") }, { TEXT("off"), TEXT("turn_off") },
 	};
 	const FString* Alias = Aliases.Find(Name);
 	const FString& Key = Alias ? *Alias : Name;
@@ -2145,15 +2330,38 @@ TSharedRef<FJsonObject> FPlanetApi::Run(UPlanetApi* Api, const FString& Name, co
 	const FString Msg0 = C.Me ? C.Me->DailyMsg : FString(), Toast0 = C.Me ? C.Me->ToastText : FString();
 	const float MsgT0 = C.Me ? C.Me->DailyMsgTime : 0.f, ToastT0 = C.Me ? C.Me->ToastTime : 0.f;
 
+	const double T0 = FPlatformTime::Seconds();
 	const bool bOk = Cmd->Fn(C);
+	const double Ms = (FPlatformTime::Seconds() - T0) * 1000.0;
 	Root->SetBoolField(TEXT("ok"), bOk);
-	if (bOk) Root->SetObjectField(TEXT("result"), C.Out);
+	if (bOk)
+	{
+		// fields=a,b: only those keys of the result (objects and search apply it to each item instead)
+		if (!C.bFieldsUsed && C.Has(TEXT("fields"))) KeepFields(*C.Out, C.Str(TEXT("fields")));
+		Root->SetObjectField(TEXT("result"), C.Out);
+	}
 	else Root->SetStringField(TEXT("error"), C.Error.IsEmpty() ? FString(TEXT("没有成功")) : C.Error);
 	if (C.Me)
 	{
 		// what the game said in reply ("拿起了苹果", "背包满了"...)
 		if (C.Me->DailyMsgTime > MsgT0 + 0.01f || C.Me->DailyMsg != Msg0) Root->SetStringField(TEXT("message"), C.Me->DailyMsg);
 		if (C.Me->ToastTime > ToastT0 + 0.01f || C.Me->ToastText != Toast0) Root->SetStringField(TEXT("toast"), C.Me->ToastText);
+	}
+	Root->SetNumberField(TEXT("ms"), Rnd(Ms, 100));
+
+	// keep a short history (not of history itself, nor of the server polling a wait)
+	if (Cmd->Name != TEXT("history") && !C.Has(TEXT("_elapsed")))
+	{
+		FJson H = NewJson();
+		H->SetStringField(TEXT("cmd"), Cmd->Name);
+		H->SetObjectField(TEXT("args"), C.Args.ToSharedRef());
+		H->SetBoolField(TEXT("ok"), bOk);
+		if (!bOk) H->SetStringField(TEXT("error"), Root->GetStringField(TEXT("error")));
+		H->SetNumberField(TEXT("ms"), Rnd(Ms, 100));
+		H->SetStringField(TEXT("at"), FDateTime::Now().ToString(TEXT("%H:%M:%S")));
+		TArray<TSharedPtr<FJsonObject>>& Hist = History();
+		Hist.Add(H);
+		if (Hist.Num() > 200) Hist.RemoveAt(0, Hist.Num() - 200);
 	}
 	return Root;
 }
@@ -2163,7 +2371,10 @@ FString FPlanetApi::DocsMarkdown()
 	FString Md = TEXT("# TinyPlanet API 指令表\n\n")
 		TEXT("这份文档由游戏自动生成（`GET /api/docs`）。参数后面带 `?` 的是可选的。\n")
 		TEXT("`target` 可以填物件的 id（如 `prop12`、`tv1`）、名字或名字的一部分（如 `沙发`，重名时取离人物最近的）、")
-		TEXT("`focus`（准星对着的）、`held`（手里的）、`nearest`（最近的）。\n");
+		TEXT("`focus`（准星对着的）、`held`（手里的）、`nearest`（最近的）。\n")
+		TEXT("名字找不到时也认类别（`饮品`、`文具`）和常用说法（`喝的`、`杯子`、`cup`、`book`）；想限定房间就写 `杯子@kitchen`、`客厅的遥控器` 或加 `room=bedroom`")
+		TEXT("（房间列表见 `rooms`）。找不到时错误信息会给出相近的名字。\n\n")
+		TEXT("每个回答都带 `ms`（指令用了几毫秒）。任何指令都可以加 `fields=a,b` 只要结果里的这几项；HTTP 请求加 `?compact=1`（或请求头 `X-Compact: 1`）返回不带缩进的 JSON。\n");
 	FString Group;
 	for (const FCommand& Cmd : Commands())
 	{
@@ -2195,6 +2406,7 @@ void APlanetCharacter::ApiTick(float DeltaSeconds)
 		if (DrivenCar)
 		{
 			DrivenCar->SetDriveInput(bEnd ? 0.f : D->Throttle, bEnd ? 0.f : D->Steer);
+			DrivenCar->SetLift(bEnd ? 0.f : D->Lift);
 			DrivenCar->SetHandbrake(!bEnd && D->bHandbrake);
 			DrivenCar->SetBoost(!bEnd && (D->bBoost || bSprinting));
 		}

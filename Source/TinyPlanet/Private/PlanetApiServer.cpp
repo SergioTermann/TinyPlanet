@@ -9,6 +9,9 @@
 //   POST /api/call    {"cmd":"sit","args":{"target":"沙发"}}
 //   POST /api/batch   {"calls":[{"cmd":..,"args":..},...],"stop_on_error":true}
 //   POST /api/line    {"line":"sit 沙发"}      a line as typed after `tp` on the console
+//   GET  /api/wait?until=walk      holds the reply until the walk (move, landing, activity...) is over
+//
+// Add ?compact=1 (or the header X-Compact: 1) for JSON without indentation.
 //
 // The server binds to the loopback address only, and turns away anything a web page on another site could
 // send (cross-site requests, foreign Host names), so being in a browser on this machine is not enough.
@@ -27,6 +30,7 @@
 #include "HttpServerRequest.h"
 #include "HttpServerResponse.h"
 #include "IHttpRouter.h"
+#include "Containers/Ticker.h"
 #include "Misc/CommandLine.h"
 #include "Misc/ConfigCacheIni.h"
 #include "Misc/FileHelper.h"
@@ -189,6 +193,30 @@ namespace PlanetApiServer
 		R->Headers.Add(TEXT("Cache-Control"), { TEXT("no-store") });
 		R->Headers.Add(TEXT("X-Content-Type-Options"), { TEXT("nosniff") });
 		return R;
+	}
+
+	/** A wait call is over when it failed, its condition holds, or it ran out of time. */
+	static bool WaitFinished(const TSharedRef<FJsonObject>& R)
+	{
+		bool bOk = false, bDone = false, bTimedOut = false;
+		R->TryGetBoolField(TEXT("ok"), bOk);
+		const TSharedPtr<FJsonObject>* Res = nullptr;
+		if (bOk && R->TryGetObjectField(TEXT("result"), Res))
+		{
+			(*Res)->TryGetBoolField(TEXT("done"), bDone);
+			(*Res)->TryGetBoolField(TEXT("timed_out"), bTimedOut);
+		}
+		return !bOk || bDone || bTimedOut;
+	}
+
+	static bool WantsCompact(const FHttpServerRequest& Request)
+	{
+		const FString* Flag = Request.QueryParams.Find(TEXT("compact"));
+		if (Flag && (*Flag == TEXT("1") || Flag->Equals(TEXT("true"), ESearchCase::IgnoreCase))) return true;
+		const FString* Pretty = Request.QueryParams.Find(TEXT("pretty"));
+		if (Pretty && (*Pretty == TEXT("0") || Pretty->Equals(TEXT("false"), ESearchCase::IgnoreCase))) return true;
+		const FString* H = Header(Request, TEXT("x-compact"));
+		return H && (*H == TEXT("1") || H->Equals(TEXT("true"), ESearchCase::IgnoreCase));
 	}
 
 	static TUniquePtr<FHttpServerResponse> ReplyError(const FString& Message, EHttpServerResponseCodes Code)
@@ -400,6 +428,7 @@ bool UPlanetApi::HandleHttp(const FHttpServerRequest& Request, const TFunction<v
 		OnComplete(ReplyError(TEXT("use GET or POST"), EHttpServerResponseCodes::BadMethod));
 		return true;
 	}
+	const bool bPretty = !WantsCompact(Request);
 	FString Path = Request.RelativePath.GetPath();
 	while (Path.Len() > 1 && Path.EndsWith(TEXT("/"))) Path.LeftChopInline(1);
 
@@ -415,7 +444,7 @@ bool UPlanetApi::HandleHttp(const FHttpServerRequest& Request, const TFunction<v
 		J->SetStringField(TEXT("call"), TEXT("GET /api/<cmd>?key=value   or   POST /api/<cmd> {json}"));
 		J->SetStringField(TEXT("batch"), TEXT("POST /api/batch {\"calls\":[{\"cmd\":\"...\",\"args\":{...}}]}"));
 		J->SetStringField(TEXT("line"), TEXT("POST /api/line {\"line\":\"sit 沙发\"}"));
-		OnComplete(Reply(ToText(J, true), EHttpServerResponseCodes::Ok));
+		OnComplete(Reply(ToText(J, bPretty), EHttpServerResponseCodes::Ok));
 		return true;
 	}
 	if (!Path.StartsWith(TEXT("/api/")))
@@ -483,7 +512,7 @@ bool UPlanetApi::HandleHttp(const FHttpServerRequest& Request, const TFunction<v
 		const TSharedRef<FJsonObject> J = MakeShared<FJsonObject>();
 		J->SetBoolField(TEXT("ok"), bAllOk);
 		J->SetArrayField(TEXT("results"), Results);
-		OnComplete(Reply(ToText(J, true), EHttpServerResponseCodes::Ok));
+		OnComplete(Reply(ToText(J, bPretty), EHttpServerResponseCodes::Ok));
 		return true;
 	}
 
@@ -497,13 +526,17 @@ bool UPlanetApi::HandleHttp(const FHttpServerRequest& Request, const TFunction<v
 			OnComplete(ReplyError(TEXT("POST {\"line\":\"sit 沙发\"}"), EHttpServerResponseCodes::BadRequest));
 			return true;
 		}
-		OnComplete(Reply(ToText(CallLine(Line), true), EHttpServerResponseCodes::Ok));
+		OnComplete(Reply(ToText(CallLine(Line), bPretty), EHttpServerResponseCodes::Ok));
 		return true;
 	}
 
 	FString Cmd = Name;
 	TSharedPtr<FJsonObject> Args = MakeShared<FJsonObject>();
-	for (const TPair<FString, FString>& Q : Request.QueryParams) Args->SetField(Q.Key.ToLower(), ValueOf(Q.Value));
+	for (const TPair<FString, FString>& Q : Request.QueryParams)
+	{
+		const FString K = Q.Key.ToLower();
+		if (K != TEXT("compact") && K != TEXT("pretty")) Args->SetField(K, ValueOf(Q.Value));
+	}
 	if (Name == TEXT("call"))
 	{
 		if (!BodyObj.IsValid() || !BodyObj->TryGetStringField(TEXT("cmd"), Cmd))
@@ -523,11 +556,33 @@ bool UPlanetApi::HandleHttp(const FHttpServerRequest& Request, const TFunction<v
 		OnComplete(ReplyError(TEXT("the request body must be a JSON object of arguments"), EHttpServerResponseCodes::BadRequest));
 		return true;
 	}
-	if (!FPlanetApi::Find(Cmd.TrimStartAndEnd().ToLower()))
+	const FPlanetApi::FCommand* Found = FPlanetApi::Find(Cmd.TrimStartAndEnd().ToLower());
+	if (!Found)
 	{
 		OnComplete(ReplyError(FString::Printf(TEXT("没有「%s」这个指令（GET /api/commands 看全部指令）"), *Cmd), EHttpServerResponseCodes::NotFound));
 		return true;
 	}
-	OnComplete(Reply(ToText(CallJson(Cmd, Args), true), EHttpServerResponseCodes::Ok));
+	if (Args.IsValid()) Args->RemoveField(TEXT("_elapsed"));
+	const TSharedRef<FJsonObject> First = CallJson(Cmd, Args);
+	if (Found->Name != TEXT("wait") || WaitFinished(First))
+	{
+		OnComplete(Reply(ToText(First, bPretty), EHttpServerResponseCodes::Ok));
+		return true;
+	}
+	// wait: ask again every 50 ms (on the game thread, between frames) and answer once it is over
+	const double Start = FPlatformTime::Seconds();
+	const TWeakObjectPtr<UPlanetApi> Self(this);
+	const TSharedRef<FJsonObject> WaitArgs = Args.IsValid() ? Args.ToSharedRef() : MakeShared<FJsonObject>();
+	TFunction<void(TUniquePtr<FHttpServerResponse>&&)> Done = OnComplete;
+	FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Self, Done, WaitArgs, Cmd, Start, bPretty](float) -> bool
+	{
+		UPlanetApi* Api = Self.Get();
+		if (!Api || Api->GetPort() == 0) return false;   // shutting down: the connection goes with the server
+		WaitArgs->SetNumberField(TEXT("_elapsed"), FPlatformTime::Seconds() - Start);
+		const TSharedRef<FJsonObject> R = Api->CallJson(Cmd, WaitArgs);
+		if (!WaitFinished(R)) return true;
+		Done(Reply(ToText(R, bPretty), EHttpServerResponseCodes::Ok));
+		return false;
+	}), 0.05f);
 	return true;
 }

@@ -184,10 +184,6 @@ void APlanetWorld::EnsureGeneratedComponents()
 	TreeCollision->SetVisibility(false);
 	TreeCollision->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cylinder.Cylinder")));
 	Bushes = NewISM(TEXT("Bushes"), Root, false);
-	for (int32 i = 0; i < 2; ++i) RockISMs.Add(NewISM(TEXT("Rocks"), Root, true));
-	IronOre = NewISM(TEXT("IronOre"), Root, true);
-	CopperOre = NewISM(TEXT("CopperOre"), Root, true);
-	Crystals = NewISM(TEXT("Crystals"), Root, true);
 
 	Stars = NewISM(TEXT("Stars"), SunPivot, false);
 	Stars->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere")));
@@ -200,6 +196,12 @@ void APlanetWorld::EnsureGeneratedComponents()
 	GrassShort = Cast<UHierarchicalInstancedStaticMeshComponent>(NewISM(TEXT("GrassShort"), Root, false, true));
 	GrassShort->SetCastShadow(false);
 	GrassShort->SetCullDistances(0, FMath::RoundToInt(GrassRadius * 1.2f));
+	for (TObjectPtr<UHierarchicalInstancedStaticMeshComponent>* Dry : { &GrassDry, &GrassDryShort })
+	{
+		*Dry = Cast<UHierarchicalInstancedStaticMeshComponent>(NewISM(Dry == &GrassDry ? TEXT("GrassDry") : TEXT("GrassDryShort"), Root, false, true));
+		(*Dry)->SetCastShadow(false);
+		(*Dry)->SetCullDistances(0, FMath::RoundToInt(GrassRadius * 1.2f));
+	}
 	for (int32 i = 0; i < 3; ++i)
 	{
 		UHierarchicalInstancedStaticMeshComponent* F = Cast<UHierarchicalInstancedStaticMeshComponent>(NewISM(TEXT("Flowers"), Root, false, true));
@@ -231,11 +233,13 @@ float APlanetWorld::HeightAt(const FVector& D) const
 	if (WaterCells.Num() > 0)
 	{
 		const float W = WaterwayDistance(D);
-		if (W < WaterwayCutHalf)
+		if (W < WaterwayHillReach)
 		{
-			// A flat bed deep enough for the boat, then banks rising back to the land.
+			// A flat bed deep enough for the boat, banks rising back to the plain, and where the channel
+			// runs through a hill, a slope that keeps climbing at 0.4 instead of a cliff.
 			constexpr float Bed = -175.f;
-			H = FMath::Min(H, FMath::Lerp(Bed, H, FMath::SmoothStep(WaterwayBedHalf, WaterwayCutHalf, W)));
+			const float Bank = FMath::Lerp(Bed, LandPlateau(), FMath::SmoothStep(WaterwayBedHalf, WaterwayCutHalf, W)) + FMath::Max(0.f, W - WaterwayCutHalf) * 0.4f;
+			H = FMath::Min(H, Bank);
 		}
 	}
 	// Flatten the full house approach, including any points outside the waterway cut.
@@ -252,6 +256,34 @@ float APlanetWorld::HeightAt(const FVector& D) const
 
 float APlanetWorld::RawHeightAt(const FVector& D) const
 {
+	const float H = NoiseHeightAt(D);
+	return PitDirs.Num() > 0 ? FillPit(D, H) : H;
+}
+
+float APlanetWorld::FillPit(const FVector& D, float H) const
+{
+	const FVector P = D * Radius;
+	const TArray<int32>* List = PitCells.Find(FIntVector(FMath::FloorToInt(P.X / 600.f), FMath::FloorToInt(P.Y / 600.f), FMath::FloorToInt(P.Z / 600.f)));
+	if (!List) return H;
+	// A smooth blend of the raised levels of the lattice points around (no terraces between them)
+	float Nearest = BIG_NUMBER, WSum = 0.f, TSum = 0.f;
+	const float Sp = FMath::Max(PitSpacing, 1.f);
+	for (const int32 i : *List)
+	{
+		const float Dist = FVector::Dist(P, PitDirs[i] * Radius);
+		if (Dist > Sp * 2.f) continue;
+		Nearest = FMath::Min(Nearest, Dist);
+		const float Wt = FMath::Exp(-2.f * FMath::Square(Dist / Sp));
+		WSum += Wt;
+		TSum += Wt * PitTarget[i];
+	}
+	if (WSum <= 0.f) return H;
+	const float Cover = 1.f - FMath::SmoothStep(Sp * 0.6f, Sp * 1.8f, Nearest);
+	return FMath::Lerp(H, FMath::Max(H, TSum / WSum), Cover);
+}
+
+float APlanetWorld::NoiseHeightAt(const FVector& D, float PlateauFrac) const
+{
 	using namespace PlanetNoise;
 	const FVector Off = OffsetForSeed(Seed);
 
@@ -262,8 +294,20 @@ float APlanetWorld::RawHeightAt(const FVector& D) const
 	// sea level, leaving water along the coasts and in shallow inland lowlands.
 	const float Land = FMath::SmoothStep(-0.16f, 0.12f, C);
 	const float SeaFloor = FMath::Min(C, 0.f) * 0.22f;
-	const float Plain = FMath::Lerp(SeaFloor, 0.45f, Land);
-	return (Plain + Detail * 0.01f) * TerrainHeight;
+	const float Plain = FMath::Lerp(SeaFloor, PlateauFrac > 0.f ? PlateauFrac : LandPlateau() / TerrainHeight, Land);
+	// (the villa's site is chosen on the old plain without hills, so it stays where it was)
+	const float Hill = PlateauFrac > 0.f ? 0.f : HillAt(D, C) * HillFrac;
+	return (Plain + Hill + Detail * 0.01f) * TerrainHeight;
+}
+
+float APlanetWorld::HillAt(const FVector& D, float C) const
+{
+	using namespace PlanetNoise;
+	// only well inland: the coasts stay flat beaches
+	const float Inland = FMath::SmoothStep(0.14f, 0.5f, C);
+	if (Inland <= 0.f) return 0.f;
+	const float N = Fbm(D * 3.1f + OffsetForSeed(Seed + 61), 3);
+	return Inland * FMath::SmoothStep(-0.2f, 0.5f, N);
 }
 
 float APlanetWorld::SlopeAt(const FVector& D) const
@@ -285,12 +329,14 @@ FLinearColor APlanetWorld::ColorAt(const FVector& D, float H, float Slope) const
 
 	const FLinearColor Deep   = SRGB(16, 50, 82);
 	const FLinearColor Sea    = SRGB(74, 138, 157);
-	const FLinearColor Sand   = SRGB(220, 196, 143);
-	const FLinearColor Grass1 = SRGB(88, 139, 57);
-	const FLinearColor Grass2 = SRGB(47, 99, 56);
-	const FLinearColor Dry    = SRGB(166, 151, 91);
-	const FLinearColor Rock   = SRGB(135, 129, 119);
-	const FLinearColor Rock2  = SRGB(82, 91, 99);
+	const FLinearColor Sand   = SRGB(228, 206, 160);   // pale Pacific beach sand
+	const FLinearColor Grass1 = SRGB(98, 138, 56);     // green: lawns, creeks, the low damp ground
+	const FLinearColor Grass2 = SRGB(62, 102, 48);
+	const FLinearColor Gold1  = SRGB(198, 164, 100);    // the golden hills: dry summer grass
+	const FLinearColor Gold2  = SRGB(218, 188, 124);
+	const FLinearColor Scrub  = SRGB(112, 110, 66);    // chaparral on the hillsides
+	const FLinearColor Rock   = SRGB(176, 148, 112);   // sandstone
+	const FLinearColor Rock2  = SRGB(132, 112, 90);
 	const FLinearColor Snow   = SRGB(235, 243, 248);
 
 	FLinearColor Col;
@@ -306,9 +352,13 @@ FLinearColor APlanetWorld::ColorAt(const FVector& D, float H, float Slope) const
 	else
 	{
 		const float G = FMath::Clamp((Hm - 1.2f) / 1.5f, 0.f, 1.f);
-		FLinearColor Green = FMath::Lerp(Grass1, Grass2, FMath::Clamp(V * 2.5f + 0.5f + V2 * 0.6f, 0.f, 1.f));
-		Green = FMath::Lerp(Green, Dry, FMath::Clamp((Hm - 9.f) / 8.f, 0.f, 1.f));
-		Col = FMath::Lerp(Sand, Green, G);
+		const FLinearColor Green = FMath::Lerp(Grass1, Grass2, FMath::Clamp(V * 2.5f + 0.5f + V2 * 0.6f, 0.f, 1.f));
+		const FLinearColor Gold = FMath::Lerp(Gold1, Gold2, FMath::Clamp(V * 2.5f + 0.5f + V2 * 0.8f, 0.f, 1.f));
+		FLinearColor Ground = FMath::Lerp(Green, Gold, DrynessAt(D, H));
+		// scrub in patches up on the hills
+		const float ScrubT = FMath::Clamp((Hm - 8.f) / 3.f, 0.f, 1.f) * FMath::Clamp(Fbm(D * 14.f + Off * 1.3f, 2) * 4.f - 0.2f, 0.f, 0.85f);
+		Ground = FMath::Lerp(Ground, Scrub, ScrubT);
+		Col = FMath::Lerp(Sand, Ground, G);
 
 		const float RockT = FMath::Clamp((Slope - 0.3f) / 0.15f, 0.f, 1.f) + FMath::Clamp((Hm - 16.f) / 5.f, 0.f, 1.f);
 		const FLinearColor RockCol = FMath::Lerp(Rock, Rock2, FMath::Clamp(V * 3.f + 0.5f + V2, 0.f, 1.f));
@@ -322,6 +372,19 @@ FLinearColor APlanetWorld::ColorAt(const FVector& D, float H, float Slope) const
 		Col = FMath::Lerp(Col, Snow, FMath::Clamp((Hm - SnowLine) / 2.f, 0.f, 1.f));
 	}
 	return Col * (1.f + V2 * 0.12f);
+}
+
+float APlanetWorld::DrynessAt(const FVector& D, float H) const
+{
+	// golden almost everywhere, with greener swales, a green strip along the creeks and the low ground by the
+	// water, and a watered lawn round the villa
+	const float Patch = PlanetNoise::Fbm(D * 6.f + PlanetNoise::OffsetForSeed(Seed + 47), 2);
+	float Dry = FMath::Clamp(0.95f + Patch * 1.8f, 0.f, 1.f);
+	Dry *= FMath::SmoothStep(40.f, 200.f, H);
+	if (WaterCells.Num() > 0) Dry *= FMath::Lerp(0.25f, 1.f, FMath::SmoothStep(1200.f, 2600.f, WaterwayDistance(D)));
+	float X = 0.f, Y = 0.f;
+	if (HomeLocal(D, X, Y)) Dry *= FMath::SmoothStep(2600.f, 4400.f, FMath::Sqrt(X * X + Y * Y));
+	return Dry;
 }
 
 float APlanetWorld::GrassDensityAt(const FVector& D, float H, float Slope) const
@@ -342,6 +405,7 @@ FVector APlanetWorld::GetSurfacePoint(const FVector& Direction) const
 
 FVector APlanetWorld::FindSpawnDirection() const
 {
+	if (bSpawnCached) return SpawnCache;
 	FRandomStream R(Seed + 99);
 	FVector Best = FVector::UpVector;
 	float BestScore = -BIG_NUMBER;
@@ -349,8 +413,13 @@ FVector APlanetWorld::FindSpawnDirection() const
 	{
 		const float Spread = 0.05f + i * 0.004f;
 		const FVector D = (FVector::UpVector + R.GetUnitVector() * Spread).GetSafeNormal();
-		const float N = NormH(HeightAt(D));
-		const float Slope = SlopeAt(D);
+		// scored on the land as it was first laid out (higher), so the spot stays put
+		const float H = NoiseHeightAt(D, SitePlateauFrac);
+		FVector T1, T2;
+		PlanetNoise::TangentBasis(D, T1, T2);
+		const float E = 150.f / Radius;
+		const float Slope = (FMath::Abs(NoiseHeightAt((D + T1 * E).GetSafeNormal(), SitePlateauFrac) - H) + FMath::Abs(NoiseHeightAt((D + T2 * E).GetSafeNormal(), SitePlateauFrac) - H)) / 150.f;
+		const float N = NormH(H);
 		const float Score = (N > 300.f && N < 1100.f ? 1000.f : -FMath::Abs(N - 600.f)) - Slope * 600.f - Spread * 200.f;
 		if (Score > BestScore)
 		{
@@ -457,16 +526,16 @@ void APlanetWorld::BuildMeshLibrary()
 	using PlanetFlora::FTreeStyle;
 
 	TreeMeshes.Reset();
-	// 0: round broadleaf (oak-like)
+	// 0: coast live oak: a short stout trunk, long low limbs, a broad dome of dark olive leaves
 	{
 		B M;
 		FTreeStyle St;
-		St.TrunkH = 270.f; St.TrunkR = 21.f; St.Limbs = 5; St.LimbLen = 135.f; St.LimbRise = 0.7f; St.LimbFrom = 0.55f;
-		St.BarkDark = SRGB(58, 44, 34); St.BarkLight = SRGB(112, 88, 66);
-		St.LeafDark = SRGB(50, 104, 40); St.LeafLight = SRGB(134, 184, 66); St.LeafAccent = SRGB(180, 200, 76); St.AccentChance = 0.08f;
-		St.CellA = 0; St.CellB = 1; St.CardLen = 66.f; St.Cards = 42; St.ClusterR = FVector(92.f, 92.f, 74.f);
+		St.TrunkH = 175.f; St.TrunkR = 25.f; St.Limbs = 7; St.LimbLen = 205.f; St.LimbRise = 0.34f; St.LimbFrom = 0.42f;
+		St.BarkDark = SRGB(48, 42, 36); St.BarkLight = SRGB(104, 94, 82);
+		St.LeafDark = SRGB(40, 58, 28); St.LeafLight = SRGB(104, 122, 54); St.LeafAccent = SRGB(138, 140, 70); St.AccentChance = 0.07f;
+		St.CellA = 0; St.CellB = 1; St.CardLen = 60.f; St.Cards = 42; St.ClusterR = FVector(112.f, 112.f, 62.f);
 		PlanetFlora::Broadleaf(M, St, R);
-		TreeMeshes.Add(M.Build(this, TEXT("SM_TreeRound"), TreeMats, false));
+		TreeMeshes.Add(M.Build(this, TEXT("SM_TreeOak"), TreeMats, false));
 	}
 	// 1: pine
 	{
@@ -479,83 +548,57 @@ void APlanetWorld::BuildMeshLibrary()
 		PlanetFlora::Pine(M, St, R, 520.f, 185.f);
 		TreeMeshes.Add(M.Build(this, TEXT("SM_TreePine"), TreeMats, false));
 	}
-	// 2: cypress / poplar
+	// 2: fan palm (by the beaches)
 	{
 		B M;
 		FTreeStyle St;
-		St.TrunkH = 95.f; St.TrunkR = 15.f;
-		St.BarkDark = SRGB(62, 48, 38); St.BarkLight = SRGB(118, 96, 76);
-		St.LeafDark = SRGB(38, 88, 44); St.LeafLight = SRGB(110, 160, 64); St.LeafAccent = SRGB(146, 184, 76); St.AccentChance = 0.05f;
-		St.CellA = 1; St.CellB = 0; St.CardLen = 48.f; St.Cards = 30;
-		PlanetFlora::Columnar(M, St, R, 570.f, 82.f);
-		TreeMeshes.Add(M.Build(this, TEXT("SM_TreeTall"), TreeMats, false));
+		St.TrunkR = 19.f;
+		St.BarkDark = SRGB(92, 76, 58); St.BarkLight = SRGB(150, 130, 104);
+		St.LeafDark = SRGB(52, 96, 40); St.LeafLight = SRGB(132, 170, 70);
+		St.CellA = 1; St.CellB = 1;
+		PlanetFlora::Palm(M, St, R, 760.f, 230.f);
+		TreeMeshes.Add(M.Build(this, TEXT("SM_TreePalm"), TreeMats, false));
 	}
-	// 3: autumn broadleaf (maple-like)
+	// 3: eucalyptus: tall, pale peeling trunk, airy grey-green crown
 	{
 		B M;
 		FTreeStyle St;
-		St.TrunkH = 260.f; St.TrunkR = 20.f; St.Limbs = 5; St.LimbLen = 130.f; St.LimbRise = 0.65f; St.LimbFrom = 0.5f;
-		St.BarkDark = SRGB(50, 40, 34); St.BarkLight = SRGB(100, 82, 68);
-		St.LeafDark = SRGB(182, 70, 26); St.LeafLight = SRGB(246, 164, 48); St.LeafAccent = SRGB(252, 214, 84); St.AccentChance = 0.22f;
-		St.CellA = 0; St.CellB = 1; St.CardLen = 64.f; St.Cards = 38; St.ClusterR = FVector(88.f, 88.f, 70.f);
+		St.TrunkH = 500.f; St.TrunkR = 18.f; St.Limbs = 6; St.LimbLen = 135.f; St.LimbRise = 0.95f; St.LimbFrom = 0.55f;
+		St.BarkDark = SRGB(150, 138, 118); St.BarkLight = SRGB(222, 212, 192);
+		St.LeafDark = SRGB(66, 88, 68); St.LeafLight = SRGB(146, 166, 124); St.LeafAccent = SRGB(176, 170, 120); St.AccentChance = 0.08f;
+		St.CellA = 3; St.CellB = 1; St.CardLen = 62.f; St.Cards = 30; St.ClusterR = FVector(72.f, 72.f, 92.f);
 		PlanetFlora::Broadleaf(M, St, R);
-		TreeMeshes.Add(M.Build(this, TEXT("SM_TreeAutumn"), TreeMats, false));
+		TreeMeshes.Add(M.Build(this, TEXT("SM_TreeEucalyptus"), TreeMats, false));
 	}
 	// Bush
 	{
 		B M;
 		FTreeStyle St;
-		St.BarkDark = SRGB(56, 44, 34); St.BarkLight = SRGB(96, 78, 58);
-		St.LeafDark = SRGB(50, 104, 44); St.LeafLight = SRGB(140, 184, 74); St.LeafAccent = SRGB(184, 206, 92); St.AccentChance = 0.1f;
+		// chaparral: dusty olive scrub (sage, manzanita, chamise)
+		St.BarkDark = SRGB(70, 40, 30); St.BarkLight = SRGB(128, 70, 50);
+		St.LeafDark = SRGB(62, 76, 46); St.LeafLight = SRGB(132, 140, 86); St.LeafAccent = SRGB(170, 152, 96); St.AccentChance = 0.12f;
 		St.CellA = 1; St.CellB = 3; St.CardLen = 44.f; St.Cards = 26; St.ClusterR = FVector(50.f, 50.f, 34.f);
 		PlanetFlora::Bush(M, St, R);
 		BushMesh = M.Build(this, TEXT("SM_Bush"), TreeMats, false);
 	}
-	// Rocks: weathered boulders, darker in the cracks, moss where it stays damp on top
-	RockMeshes.Reset();
+	// Wind data for M_Grass on every triangle from Start on: UV = (the blade's own phase 0..1, its height in metres)
+	// (phases from their own stream, so the shapes of everything built after stay as they were)
+	FRandomStream WindR(Seed + 977);
+	auto StampWind = [&WindR](B& M, int32 Start, float HeightCm)
 	{
-		B M;
-		const FVector Off = PlanetNoise::OffsetForSeed(Seed + 201);
-		PlanetFlora::Rock(M, FVector(0, 0, 38), FVector(112, 92, 76), 18, 26,
-			[&](const FVector& D) { return PlanetNoise::Fbm(D * 1.5f + Off, 3) * 0.42f + (PlanetNoise::Ridged(D * 2.6f + Off, 2) - 0.5f) * 0.16f; },
-			SRGB(64, 62, 62), SRGB(160, 156, 148), SRGB(86, 112, 50), 0.35f);
-		RockMeshes.Add(M.Build(this, TEXT("SM_Rock0"), GroundMat, true));
-	}
-	{
-		B M;
-		const FVector Off = PlanetNoise::OffsetForSeed(Seed + 202);
-		auto N = [&](const FVector& D) { return PlanetNoise::Fbm(D * 1.9f + Off, 3) * 0.5f + (PlanetNoise::Ridged(D * 3.1f + Off, 2) - 0.5f) * 0.14f; };
-		PlanetFlora::Rock(M, FVector(0, 0, 44), FVector(88, 80, 92), 16, 22, N, SRGB(72, 62, 54), SRGB(166, 148, 126), SRGB(92, 110, 52), 0.2f);
-		PlanetFlora::Rock(M, FVector(74, 22, 24), FVector(52, 46, 46), 12, 16, [&](const FVector& D) { return N(D + FVector(3.f)); }, SRGB(72, 62, 54), SRGB(166, 148, 126), SRGB(92, 110, 52), 0.1f);
-		RockMeshes.Add(M.Build(this, TEXT("SM_Rock1"), GroundMat, true));
-	}
-	// Ore chunk (coloured by its material)
-	{
-		B M;
-		M.AddBlob(FVector(0, 0, 22), FVector(42, 36, 32), 0, 0.3f, R, [](const FVector&) { return FLinearColor::White; });
-		OreMesh = M.Build(this, TEXT("SM_Ore"), LitMat, true);
-	}
-	// Crystal cluster: hexagonal prisms with pointed tips
-	{
-		B M;
-		for (int32 k = 0; k < 6; ++k)
+		const float Phase = WindR.FRand();
+		for (int32 t = Start; t < M.Tris.Num(); ++t)
 		{
-			const float Ang = k * 60.f + R.FRandRange(-20.f, 20.f);
-			const FQuat Rot = FQuat(FRotator(k == 0 ? 0.f : R.FRandRange(18.f, 38.f), Ang, 0.f));
-			const FVector Base = FQuat(FRotator(0, Ang, 0)).RotateVector(FVector(k == 0 ? 0.f : 22.f, 0, 0));
-			const float Rad = R.FRandRange(14.f, 22.f) * (k == 0 ? 1.3f : 1.f);
-			const float H = R.FRandRange(70.f, 140.f) * (k == 0 ? 1.4f : 1.f);
-			M.AddFrustum(Base, Rad, Rad * 0.9f, H, 6, FLinearColor::White, R, 0.f, false, Rot);
-			M.AddFrustum(Base + Rot.RotateVector(FVector(0, 0, H)), Rad * 0.9f, 0.f, Rad * 2.2f, 6, FLinearColor::White, R, 0.f, false, Rot);
+			for (FVector2f& U : M.Tris[t].UV) U = FVector2f(Phase, HeightCm / 100.f);
 		}
-		CrystalMesh = M.Build(this, TEXT("SM_Crystals"), LitMat, true);
-	}
+	};
 	// A thin grass blade curving over at the tip: four cross-sections, single-faced (M_Grass is two-sided).
 	// Vertex alpha = height along the blade (drives the wind in M_Grass). Normals lean towards "up" so a
 	// meadow shades as one soft surface instead of thousands of glittering facets.
-	auto AddBlade = [&R](B& M, const FVector& P, float H, float W, float Lean,
+	auto AddBlade = [&R, &StampWind](B& M, const FVector& P, float H, float W, float Lean,
 		const FLinearColor& Base, const FLinearColor& MidC, const FLinearColor& TipC)
 	{
+		const int32 Start = M.Tris.Num();
 		const float FaceAng = R.FRandRange(0.f, 2.f * PI);
 		const FVector Side(FMath::Cos(FaceAng), FMath::Sin(FaceAng), 0.f);
 		const FVector Fwd = FVector::CrossProduct(Side, FVector::UpVector) * (R.FRand() < 0.5f ? 1.f : -1.f);
@@ -580,8 +623,9 @@ void APlanetWorld::BuildMeshLibrary()
 			M.AddTriSmooth(L0, R0, R1, Col[i], Col[i], Col[i + 1], Nh);
 			if (i < 2) M.AddTriSmooth(L0, R1, L1, Col[i], Col[i + 1], Col[i + 1], Nh);
 		}
+		StampWind(M, Start, H);
 	};
-	auto GrassTuft = [&](int32 Blades, float Spread, float MinH, float MaxH, float Bright)
+	auto GrassTuft = [&](int32 Blades, float Spread, float MinH, float MaxH, float Bright, bool bGolden)
 	{
 		B M;
 		for (int32 k = 0; k < Blades; ++k)
@@ -595,20 +639,31 @@ void APlanetWorld::BuildMeshLibrary()
 			FLinearColor BaseC = SRGB(26, 48, 22), MidC = SRGB(58, 104, 38), TipC = SRGB(104, 150, 60);
 			MidC = FMath::Lerp(MidC, SRGB(112, 118, 52), Dry); TipC = FMath::Lerp(TipC, SRGB(164, 160, 86), Dry);
 			MidC = FMath::Lerp(MidC, SRGB(48, 100, 62), Cool); TipC = FMath::Lerp(TipC, SRGB(92, 146, 92), Cool);
+			if (bGolden)
+			{
+				// summer-dry wild oats: straw and gold, a few blades still a little green
+				const float Green = FMath::Max(R.FRandRange(-2.f, 1.f), 0.f);
+				BaseC = SRGB(92, 74, 40);
+				MidC = FMath::Lerp(SRGB(178, 142, 72), SRGB(130, 132, 64), Green);
+				TipC = FMath::Lerp(SRGB(230, 200, 128), SRGB(176, 172, 96), Green);
+			}
 			const float H = FMath::Lerp(MinH, MaxH, FMath::Pow(R.FRand(), 1.4f));
 			AddBlade(M, P, H, R.FRandRange(1.1f, 2.1f), H * R.FRandRange(0.12f, 0.5f), BaseC, MidC * Bright, TipC * Bright);
 		}
 		return M;
 	};
-	GrassMesh = GrassTuft(30, 26.f, 22.f, 62.f, 1.f).Build(this, TEXT("SM_GrassTall"), GrassMat, false);
-	GrassShortMesh = GrassTuft(34, 24.f, 8.f, 26.f, 1.05f).Build(this, TEXT("SM_GrassShort"), GrassMat, false);
+	GrassMesh = GrassTuft(30, 26.f, 22.f, 62.f, 1.f, false).Build(this, TEXT("SM_GrassTall"), GrassMat, false);
+	GrassShortMesh = GrassTuft(34, 24.f, 8.f, 26.f, 1.05f, false).Build(this, TEXT("SM_GrassShort"), GrassMat, false);
+	GrassDryMesh = GrassTuft(30, 26.f, 26.f, 70.f, 1.f, true).Build(this, TEXT("SM_GrassDryTall"), GrassMat, false);
+	GrassDryShortMesh = GrassTuft(34, 24.f, 8.f, 28.f, 1.f, true).Build(this, TEXT("SM_GrassDryShort"), GrassMat, false);
 
 	// Cartoon grass, the way painted backgrounds and cel-shaded games draw it: a tuft is a handful of broad
 	// leaves, each a smooth pointed sweep, all in nearly the same clean green that runs from the colour of the
 	// ground at the root (so a meadow grows out of the terrain instead of sitting on it) to a bright
 	// yellow-green tip. No straw, no dark slivers: the variety is in the silhouettes.
-	auto AddLeaf = [&R](B& M, const FVector& P, float H, float W, float Lean, const FLinearColor& Root, const FLinearColor& MidC, const FLinearColor& TipC)
+	auto AddLeaf = [&R, &StampWind](B& M, const FVector& P, float H, float W, float Lean, const FLinearColor& Root, const FLinearColor& MidC, const FLinearColor& TipC)
 	{
+		const int32 Start = M.Tris.Num();
 		const float FaceAng = R.FRandRange(0.f, 2.f * PI);
 		const FVector Side(FMath::Cos(FaceAng), FMath::Sin(FaceAng), 0.f);
 		const FVector LeanDir = (FVector::CrossProduct(Side, FVector::UpVector) * (R.FRand() < 0.5f ? 1.f : -1.f) + Side * R.FRandRange(-0.3f, 0.3f)).GetSafeNormal();
@@ -632,8 +687,9 @@ void APlanetWorld::BuildMeshLibrary()
 			M.AddTriSmooth(L0, R0, R1, Col[i], Col[i], Col[i + 1], FVector::UpVector);
 			if (i + 2 < N) M.AddTriSmooth(L0, R1, L1, Col[i], Col[i + 1], Col[i + 1], FVector::UpVector);
 		}
+		StampWind(M, Start, H);
 	};
-	auto ToonTuft = [&](int32 Leaves, float Spread, float MinH, float MaxH)
+	auto ToonTuft = [&](int32 Leaves, float Spread, float MinH, float MaxH, bool bGolden)
 	{
 		B M;
 		for (int32 k = 0; k < Leaves; ++k)
@@ -642,23 +698,25 @@ void APlanetWorld::BuildMeshLibrary()
 			const float Rr = FMath::Sqrt(R.FRand()) * Spread;
 			const FVector P(FMath::Cos(A) * Rr, FMath::Sin(A) * Rr, -3.f);
 			const float Warm = R.FRandRange(0.f, 1.f);   // a little towards yellow or towards blue-green, never far
-			const FLinearColor RootC = SRGB(54, 104, 40);
-			const FLinearColor MidC = FMath::Lerp(SRGB(70, 140, 52), SRGB(84, 148, 48), Warm);
-			const FLinearColor TipC = FMath::Lerp(SRGB(108, 178, 74), SRGB(142, 192, 74), Warm);
+			const FLinearColor RootC = bGolden ? SRGB(172, 138, 76) : SRGB(54, 104, 40);
+			const FLinearColor MidC = bGolden ? FMath::Lerp(SRGB(204, 166, 92), SRGB(212, 176, 100), Warm) : FMath::Lerp(SRGB(70, 140, 52), SRGB(84, 148, 48), Warm);
+			const FLinearColor TipC = bGolden ? FMath::Lerp(SRGB(232, 206, 136), SRGB(240, 220, 156), Warm) : FMath::Lerp(SRGB(108, 178, 74), SRGB(142, 192, 74), Warm);
 			const float H = FMath::Lerp(MinH, MaxH, FMath::Pow(R.FRand(), 1.2f));
 			AddLeaf(M, P, H, R.FRandRange(1.9f, 3.2f) * FMath::Lerp(0.8f, 1.15f, H / MaxH), H * R.FRandRange(0.25f, 0.75f), RootC, MidC, TipC);
 		}
 		return M;
 	};
-	GrassToonMesh = ToonTuft(17, 24.f, 16.f, 38.f).Build(this, TEXT("SM_GrassToonTall"), GrassMat, false);
-	GrassToonShortMesh = ToonTuft(19, 24.f, 7.f, 18.f).Build(this, TEXT("SM_GrassToonShort"), GrassMat, false);
+	GrassToonMesh = ToonTuft(17, 24.f, 16.f, 38.f, false).Build(this, TEXT("SM_GrassToonTall"), GrassMat, false);
+	GrassToonShortMesh = ToonTuft(19, 24.f, 7.f, 18.f, false).Build(this, TEXT("SM_GrassToonShort"), GrassMat, false);
+	GrassToonDryMesh = ToonTuft(17, 24.f, 18.f, 42.f, true).Build(this, TEXT("SM_GrassToonDryTall"), GrassMat, false);
+	GrassToonDryShortMesh = ToonTuft(19, 24.f, 7.f, 20.f, true).Build(this, TEXT("SM_GrassToonDryShort"), GrassMat, false);
 
-	// Flower clusters: stems + small low-poly blossoms (white daisies, yellow buttercups, violet bells)
+	// Flower clusters: stems + small low-poly blossoms (orange poppies, yellow goldfields, blue lupines)
 	FlowerMeshes.Reset();
 	const FLinearColor Petals[3][2] = {
-		{ SRGB(250, 250, 244), SRGB(255, 214, 60) },   // white petals, yellow heart
-		{ SRGB(255, 212, 40),  SRGB(240, 150, 30) },   // yellow
-		{ SRGB(176, 110, 235), SRGB(250, 220, 255) },  // violet
+		{ SRGB(255, 124, 14),  SRGB(255, 200, 60) },   // California poppy: orange
+		{ SRGB(255, 212, 40),  SRGB(240, 150, 30) },   // goldfields: yellow
+		{ SRGB(112, 104, 232), SRGB(236, 236, 255) },  // lupine: blue-violet
 	};
 	for (int32 Kind = 0; Kind < 3; ++Kind)
 	{
@@ -670,6 +728,7 @@ void APlanetWorld::BuildMeshLibrary()
 			const float Rr = FMath::Sqrt(R.FRand()) * 22.f;
 			const FVector P(FMath::Cos(A) * Rr, FMath::Sin(A) * Rr, -3.f);
 			const float H = R.FRandRange(18.f, 34.f);
+			const int32 FlowerStart = M.Tris.Num();
 			AddBlade(M, P, H, 1.2f, 3.f, SRGB(50, 96, 36), SRGB(80, 140, 50), SRGB(90, 150, 56));
 			AddBlade(M, P + FVector(2, 1, 0), H * 0.5f, 3.5f, 6.f, SRGB(50, 96, 36), SRGB(96, 160, 58), SRGB(130, 190, 80)); // leaf
 			const FVector Head = P + FVector(0, 0, H);
@@ -690,20 +749,21 @@ void APlanetWorld::BuildMeshLibrary()
 				}
 			}
 			M.AddBlob(Head + FVector(0, 0, 1.f), FVector(Size * 0.45f), 0, 0.f, R, [HeartC](const FVector&) { return HeartC; });
+			StampWind(M, FlowerStart, H);   // the head nods with its stem
 		}
 		FlowerMeshes.Add(M.Build(this, *FString::Printf(TEXT("SM_Flowers%d"), Kind), GrassMat, false));
 	}
 
-	// Birch: slender white trunk with dark scars, a light airy crown of small leaves
+	// 4: blue oak: smaller, rounder, blue-grey leaves (the foothill oak of the golden hills)
 	{
 		B M;
 		FTreeStyle St;
-		St.TrunkH = 330.f; St.TrunkR = 13.f; St.Limbs = 5; St.LimbLen = 105.f; St.LimbRise = 1.0f; St.LimbFrom = 0.5f;
-		St.BarkDark = SRGB(176, 172, 164); St.BarkLight = SRGB(238, 234, 224); St.bBirch = true;
-		St.LeafDark = SRGB(96, 138, 50); St.LeafLight = SRGB(186, 210, 92); St.LeafAccent = SRGB(222, 214, 96); St.AccentChance = 0.12f;
-		St.CellA = 3; St.CellB = 3; St.CardLen = 60.f; St.Cards = 30; St.ClusterR = FVector(66.f, 66.f, 72.f);
+		St.TrunkH = 200.f; St.TrunkR = 18.f; St.Limbs = 6; St.LimbLen = 140.f; St.LimbRise = 0.55f; St.LimbFrom = 0.48f;
+		St.BarkDark = SRGB(96, 92, 86); St.BarkLight = SRGB(170, 164, 150);
+		St.LeafDark = SRGB(64, 88, 76); St.LeafLight = SRGB(140, 160, 128); St.LeafAccent = SRGB(168, 170, 120); St.AccentChance = 0.06f;
+		St.CellA = 0; St.CellB = 3; St.CardLen = 56.f; St.Cards = 34; St.ClusterR = FVector(82.f, 82.f, 64.f);
 		PlanetFlora::Broadleaf(M, St, R);
-		TreeMeshes.Add(M.Build(this, TEXT("SM_TreeBirch"), TreeMats, false));
+		TreeMeshes.Add(M.Build(this, TEXT("SM_TreeBlueOak"), TreeMats, false));
 	}
 
 	// Pebble
@@ -740,13 +800,11 @@ void APlanetWorld::BuildMeshLibrary()
 
 	for (int32 i = 0; i < TreeISMs.Num(); ++i) TreeISMs[i]->SetStaticMesh(TreeMeshes[i]);
 	Bushes->SetStaticMesh(BushMesh);
-	for (int32 i = 0; i < RockISMs.Num(); ++i) RockISMs[i]->SetStaticMesh(RockMeshes[i]);
-	IronOre->SetStaticMesh(OreMesh);
-	CopperOre->SetStaticMesh(OreMesh);
-	Crystals->SetStaticMesh(CrystalMesh);
 	const bool bToonGrass = bToonStyle && GrassToonMesh;
 	Grass->SetStaticMesh(bToonGrass ? GrassToonMesh : GrassMesh);
 	GrassShort->SetStaticMesh(bToonGrass ? GrassToonShortMesh : GrassShortMesh);
+	GrassDry->SetStaticMesh(bToonGrass ? GrassToonDryMesh : GrassDryMesh);
+	GrassDryShort->SetStaticMesh(bToonGrass ? GrassToonDryShortMesh : GrassDryShortMesh);
 	for (int32 i = 0; i < Flowers.Num(); ++i) Flowers[i]->SetStaticMesh(FlowerMeshes[i]);
 	Pebbles->SetStaticMesh(PebbleMesh);
 	Clouds->SetStaticMesh(CloudMesh);
@@ -754,9 +812,6 @@ void APlanetWorld::BuildMeshLibrary()
 	CloudMID = MakeLitMID(LitMat, FLinearColor(0.9f, 0.92f, 0.95f), 0.95f, 0.f, FLinearColor(0.55f, 0.58f, 0.66f));
 	Clouds->SetMaterial(0, CloudMID);
 
-	IronOre->SetMaterial(0, MakeLitMID(LitMat, SRGB(104, 128, 160), 0.5f, 0.45f, FLinearColor(0.0f, 0.015f, 0.04f)));
-	CopperOre->SetMaterial(0, MakeLitMID(LitMat, SRGB(220, 112, 58), 0.45f, 0.5f, FLinearColor(0.05f, 0.012f, 0.0f)));
-	Crystals->SetMaterial(0, MakeLitMID(LitMat, SRGB(120, 230, 255), 0.1f, 0.2f, FLinearColor(0.2f, 1.4f, 2.2f)));
 }
 
 void APlanetWorld::BuildTerrain()
@@ -869,19 +924,13 @@ void APlanetWorld::ScatterProps()
 {
 	using namespace PlanetNoise;
 	for (UInstancedStaticMeshComponent* ISM : TreeISMs) ISM->ClearInstances();
-	for (UInstancedStaticMeshComponent* ISM : RockISMs) ISM->ClearInstances();
-	for (UInstancedStaticMeshComponent* ISM : { TreeCollision.Get(), Bushes.Get(), IronOre.Get(), CopperOre.Get(), Crystals.Get() }) ISM->ClearInstances();
+	for (UInstancedStaticMeshComponent* ISM : { TreeCollision.Get(), Bushes.Get() }) ISM->ClearInstances();
 
 	FRandomStream R(Seed + 5);
 	const FVector SpawnDir = FindSpawnDirection();
 	FindDockSite();
 	auto Meters = [this](float M) { return M * 100.f / Radius; };              // meters -> radians on the surface
 	const float ClearCos = FMath::Cos(Meters(8.f));                            // clearing around the spawn point
-	auto Offset = [](const FVector& D, float Ang, float Dist)
-	{
-		FVector T1, T2; TangentBasis(D, T1, T2);
-		return (D + (T1 * FMath::Cos(Ang) + T2 * FMath::Sin(Ang)) * Dist).GetSafeNormal();
-	};
 	auto Forest = [this](const FVector& D) { return Fbm(D * 4.f + OffsetForSeed(Seed + 31), 3); };
 
 	// Trees
@@ -892,18 +941,22 @@ void APlanetWorld::ScatterProps()
 		if (IsNearHome(D, 19.5f) || IsOnHomePath(D, 3.5f) || IsNearDock(D, 4.f)) continue;
 		const float N = NormH(HeightAt(D));
 		if (N < 200.f || N > 1900.f) continue;
-		if (R.FRand() > FMath::Clamp(Forest(D) * 3.f + 0.45f, 0.06f, 1.f)) continue;
+		// oak savanna: groves here and there, single trees across open golden grass
+		if (R.FRand() > FMath::Clamp(Forest(D) * 2.2f + 0.3f, 0.1f, 0.85f)) continue;
 		if (SlopeAt(D) > 0.45f) continue;
 
-		// pines prefer the highlands
-		const float PineBias = FMath::Clamp((N - 700.f) / 800.f, 0.f, 1.f);
+		// palms along the low ground by the beaches, pines up on the hills, oaks and eucalyptus everywhere else
+		const float Coast = 1.f - FMath::SmoothStep(220.f, 560.f, N);
+		const float PineBias = FMath::Clamp((N - 900.f) / 700.f, 0.f, 1.f);
 		const float Pick = R.FRand();
 		int32 Type;
-		if (Pick < 0.22f + PineBias * 0.5f) Type = 1;          // pine
-		else if (Pick < 0.38f + PineBias * 0.4f) Type = 2;     // cypress
-		else if (Pick < 0.52f + PineBias * 0.3f) Type = 4;     // birch
-		else if (Pick < 0.89f) Type = 0;                       // round
-		else Type = 3;                                         // autumn
+		if (Pick < Coast * 0.6f) Type = 2;                                  // fan palm
+		else if (Pick < Coast * 0.6f + PineBias * 0.45f) Type = 1;          // pine
+		else
+		{
+			const float Rest = R.FRand();
+			Type = Rest < 0.55f ? 0 : Rest < 0.8f ? 4 : 3;                  // coast live oak, blue oak, eucalyptus
+		}
 
 		const float S = R.FRandRange(0.75f, 1.3f);
 		const float Yaw = R.FRandRange(0.f, 360.f);
@@ -939,60 +992,6 @@ void APlanetWorld::ScatterProps()
 		const float S = FMath::Pow(R.FRand(), 2.f) * 2.2f + 0.5f;
 		PlaceOnSurface(Pebbles, D, R.FRandRange(0.f, 360.f), FVector(S, S * R.FRandRange(0.7f, 1.2f), S * R.FRandRange(0.6f, 1.f)), S * 3.f,
 			FVector(R.FRandRange(-20.f, 20.f), 0.f, R.FRandRange(-20.f, 20.f)));
-		++Done;
-	}
-
-	// Rocks
-	for (int32 i = 0, Done = 0; i < RockCount * 6 && Done < RockCount; ++i)
-	{
-		const FVector D = R.GetUnitVector();
-		if (FVector::DotProduct(D, SpawnDir) > ClearCos) continue;
-		if (IsNearHome(D, 19.5f) || IsOnHomePath(D, 2.5f) || IsNearDock(D, 4.f)) continue;
-		if (NormH(HeightAt(D)) < -250.f) continue;
-		const float S = R.FRandRange(0.4f, 1.9f);
-		const FVector Sc(S * R.FRandRange(0.8f, 1.3f), S * R.FRandRange(0.8f, 1.3f), S * R.FRandRange(0.6f, 1.1f));
-		PlaceOnSurface(RockISMs[R.RandRange(0, 1)], D, R.FRandRange(0.f, 360.f), Sc, Sc.Z * 18.f,
-			FVector(R.FRandRange(-12.f, 12.f), 0.f, R.FRandRange(-12.f, 12.f)));
-		++Done;
-	}
-
-	// Ore veins: clusters of metallic chunks
-	auto Vein = [&](UInstancedStaticMeshComponent* ISM, const FVector& Center, int32 Count, float SpreadM)
-	{
-		for (int32 k = 0; k < Count; ++k)
-		{
-			const FVector D = Offset(Center, R.FRandRange(0.f, 2.f * PI), Meters(R.FRandRange(0.f, SpreadM)));
-			const float Sz = R.FRandRange(0.6f, 1.6f);
-			PlaceOnSurface(ISM, D, R.FRandRange(0.f, 360.f), FVector(Sz), Sz * 10.f,
-				FVector(R.FRandRange(-30.f, 30.f), 0.f, R.FRandRange(-30.f, 30.f)));
-		}
-	};
-	for (int32 v = 0, Done = 0; v < OreVeinCount * 20 && Done < OreVeinCount; ++v)
-	{
-		FVector D = R.GetUnitVector();
-		if (v == 0) D = Offset(SpawnDir, 0.6f, Meters(8.f));          // an iron vein near the start
-		if (v == 1) D = Offset(SpawnDir, 2.6f, Meters(9.f));          // and a copper vein
-		if (NormH(HeightAt(D)) < 160.f) continue;
-		if ((v >= 2 && IsNearHome(D, 22.f)) || IsNearDock(D, 5.f)) continue;
-		Vein((Done % 2 == 0) ? IronOre : CopperOre, D, R.RandRange(14, 22), 3.f);
-		++Done;
-	}
-
-	// Crystal clusters
-	for (int32 c = 0, Done = 0; c < CrystalClusterCount * 30 && Done < CrystalClusterCount; ++c)
-	{
-		FVector D = R.GetUnitVector();
-		if (c == 0) D = Offset(SpawnDir, 4.4f, Meters(10.f));
-		if (NormH(HeightAt(D)) < 250.f) continue;
-		if ((c >= 1 && IsNearHome(D, 21.f)) || IsNearDock(D, 5.f)) continue;
-		const int32 Count = R.RandRange(2, 4);
-		for (int32 k = 0; k < Count; ++k)
-		{
-			const FVector Dk = Offset(D, R.FRandRange(0.f, 2.f * PI), Meters(R.FRandRange(0.f, 1.6f)));
-			const float Sz = R.FRandRange(0.7f, 1.4f);
-			PlaceOnSurface(Crystals, Dk, R.FRandRange(0.f, 360.f), FVector(Sz), 10.f,
-				FVector(R.FRandRange(-15.f, 15.f), 0.f, R.FRandRange(-15.f, 15.f)));
-		}
 		++Done;
 	}
 }
@@ -1046,6 +1045,8 @@ void APlanetWorld::UpdateGrass(bool bForce)
 		{
 			Grass->ClearInstances();
 			GrassShort->ClearInstances();
+			GrassDry->ClearInstances();
+			GrassDryShort->ClearInstances();
 			for (UHierarchicalInstancedStaticMeshComponent* F : Flowers) F->ClearInstances();
 		}
 		LastGrassCenter = FVector(BIG_NUMBER);
@@ -1088,7 +1089,7 @@ void APlanetWorld::UpdateGrass(bool bForce)
 
 	TArray<FTransform> Out;
 	Out.SetNum(Cands.Num());
-	TArray<uint8> Keep; // 0 = none, 1 = tall grass, 2 = short grass, 3.. = flowers
+	TArray<uint8> Keep; // 0 = none, 1 = tall grass, 2 = short grass, 3..5 = flowers, 6 / 7 = tall / short golden grass
 	Keep.SetNumZeroed(Cands.Num());
 	ParallelFor(Cands.Num(), [&](int32 Idx)
 	{
@@ -1097,14 +1098,16 @@ void APlanetWorld::UpdateGrass(bool bForce)
 		const float H = HeightAt(C.Dir);
 		const float Pre = NormH(H);
 		if (Pre < 170.f || Pre > 1700.f) return;
-		if (IsHomeGround(C.Dir) || IsNearDock(C.Dir, 0.2f) || RoadAtDir(C.Dir, 28.f)) return;
+		if (IsHomeGround(C.Dir) || IsNearDock(C.Dir, 0.2f)) return;
 		const float Density = GrassDensityAt(C.Dir, H, SlopeAt(C.Dir));
 		// Short grass fills sparser ground; tall grass where it's lush; flowers in meadow patches
 		const float Roll = Rng.FRand();
 		if (Roll > FMath::Min(1.f, Density * 1.25f + 0.08f)) return;
 		const float Meadow = PlanetNoise::Fbm(C.Dir * 30.f + PlanetNoise::OffsetForSeed(Seed + 77), 2);
 		uint8 Type = (Roll < Density * 0.7f) ? 1 : 2;
-		if (Rng.FRand() < FMath::Clamp(Meadow * 1.6f + 0.06f, 0.f, 0.35f))
+		const float Dry = DrynessAt(C.Dir, H);
+		if (Rng.FRand() < Dry) Type += 5;
+		if (Rng.FRand() < FMath::Clamp(Meadow * 1.6f + 0.06f, 0.f, 0.35f) * FMath::Lerp(1.f, 0.45f, Dry))
 		{
 			const float FlowerPick = PlanetNoise::Fbm(C.Dir * 9.f + FVector(13.f), 1);
 			Type = 3 + FMath::Clamp(FMath::FloorToInt((FlowerPick + 0.5f) * 3.f), 0, 2);
@@ -1118,11 +1121,11 @@ void APlanetWorld::UpdateGrass(bool bForce)
 		Keep[Idx] = Type;
 	});
 
-	TArray<FTransform> PerType[5];
+	TArray<FTransform> PerType[7];
 	for (int32 i = 0; i < Out.Num(); ++i) if (Keep[i]) PerType[Keep[i] - 1].Add(Out[i]);
 
-	UHierarchicalInstancedStaticMeshComponent* Targets[5] = { Grass, GrassShort, Flowers[0], Flowers[1], Flowers[2] };
-	for (int32 t = 0; t < 5; ++t)
+	UHierarchicalInstancedStaticMeshComponent* Targets[7] = { Grass, GrassShort, Flowers[0], Flowers[1], Flowers[2], GrassDry, GrassDryShort };
+	for (int32 t = 0; t < 7; ++t)
 	{
 		Targets[t]->ClearInstances();
 		Targets[t]->AddInstances(PerType[t], false, false, false);
@@ -1226,8 +1229,12 @@ void APlanetWorld::ApplyStyle()
 		{
 			Grass->ClearInstances();
 			GrassShort->ClearInstances();
+			GrassDry->ClearInstances();
+			GrassDryShort->ClearInstances();
 			Grass->SetStaticMesh(Tall);
 			GrassShort->SetStaticMesh(bToon ? GrassToonShortMesh : GrassShortMesh);
+			GrassDry->SetStaticMesh(bToon ? GrassToonDryMesh : GrassDryMesh);
+			GrassDryShort->SetStaticMesh(bToon ? GrassToonDryShortMesh : GrassDryShortMesh);
 			LastGrassCenter = FVector(BIG_NUMBER);
 			UpdateGrass(true);
 		}
@@ -1333,6 +1340,7 @@ void APlanetWorld::Generate()
 	EnsureGeneratedComponents();
 	bHasHome = false;
 	bHasDock = false;
+	bSpawnCached = false;
 
 	// Atmosphere scaled down to a tiny planet (units are km)
 	const float RadiusKm = Radius / 100000.f;
@@ -1356,6 +1364,7 @@ void APlanetWorld::Generate()
 	BuildMeshLibrary();
 	PlanWaterways();
 	FindHomeSite(FindSpawnDirection());
+	FillPuddles();   // after the villa's ground is levelled, which can leave a dip of its own
 	BuildTerrain();
 	BuildOcean();
 	BuildGasGiant();
@@ -1364,6 +1373,46 @@ void APlanetWorld::Generate()
 	BuildDock();
 	BuildStars();
 	BuildClouds();
+	{
+		// How rolling the land is: share of dry ground steeper than a few slopes
+		const int32 NS = 20000;
+		const float Golden = PI * (3.f - FMath::Sqrt(5.f));
+		TArray<float> Sl;
+		Sl.SetNumZeroed(NS);
+		ParallelFor(NS, [&](int32 i)
+		{
+			const float Z = 1.f - 2.f * (i + 0.5f) / NS, Rr = FMath::Sqrt(1.f - Z * Z);
+			const FVector D(FMath::Cos(Golden * i) * Rr, FMath::Sin(Golden * i) * Rr, Z);
+			Sl[i] = HeightAt(D) > 0.f ? SlopeAt(D) : -1.f;
+		});
+		int32 Land = 0, Over[3] = { 0, 0, 0 };
+		for (const float S : Sl)
+		{
+			if (S < 0.f) continue;
+			++Land;
+			Over[0] += S > 0.36f; Over[1] += S > 0.70f; Over[2] += S > 1.19f;   // 20°, 35°, 50°
+		}
+		UE_LOG(LogTemp, Log, TEXT("TinyPlanet: land %.0f%% of the surface; steeper than 20° %.1f%%, 35° %.1f%%, 50° %.1f%% of it"),
+			100.f * Land / NS, 100.f * Over[0] / FMath::Max(Land, 1), 100.f * Over[1] / FMath::Max(Land, 1), 100.f * Over[2] / FMath::Max(Land, 1));
+	}
+	{
+		// Separate bits of water on a fine latitude/longitude grid (~1.3 m at the equator): puddles show up here
+		constexpr int32 NX = 720, NY = 360;
+		TArray<int32> Comp, Sizes;
+		ScanWater(NX, NY, Comp, Sizes);
+		TArray<FVector> Where;
+		Where.SetNumZeroed(Sizes.Num());
+		for (int32 i = 0; i < NX * NY; ++i) if (Comp[i] != INDEX_NONE) Where[Comp[i]] = LatLonCellDir(i % NX, i / NX, NX, NY);
+		const int32 Biggest = Sizes.Num() ? FMath::Max(Sizes) : 0;
+		FString Small;
+		for (int32 c = 0; c < Sizes.Num(); ++c)
+		{
+			if (Sizes[c] == Biggest) continue;
+			const float HomeM = bHasHome ? FMath::Acos(FMath::Clamp(float(FVector::DotProduct(Where[c], HomeDir)), -1.f, 1.f)) * Radius / 100.f : -1.f;
+			Small += FString::Printf(TEXT(" [%d cells, %.0f m from home, lat %.2f lon %.2f]"), Sizes[c], HomeM, FMath::RadiansToDegrees(FMath::Asin(Where[c].Z)), FMath::RadiansToDegrees(FMath::Atan2(Where[c].Y, Where[c].X)));
+		}
+		UE_LOG(LogTemp, Log, TEXT("TinyPlanet: fine check: %d separate bits of water besides the main one:%s"), Sizes.Num() - 1, *Small);
+	}
 	// Phase of the sun's orbit at which it passes closest to overhead at home, so TimeOfDay 0.5 is local noon.
 	{
 		const FVector Axis = FVector(0.25f, 1.f, 0.f).GetSafeNormal();
@@ -1511,6 +1560,7 @@ void APlanetWorld::BeginPlay()
 	}
 	SpawnCar();
 	SpawnBoat();
+	SpawnPlane();
 	SpawnHomeInteractables();
 }
 
@@ -1535,4 +1585,27 @@ void APlanetWorld::Tick(float DeltaSeconds)
 	UpdateExposure();
 	UpdateHomeLights();
 	UpdateGrass(false);
+}
+
+void APlanetWorld::GetTreeSpots(TArray<FVector4>& Out) const
+{
+	Out.Reset();
+	for (const UInstancedStaticMeshComponent* ISM : TreeISMs)
+	{
+		if (!ISM || !ISM->GetStaticMesh()) continue;
+		const FVector Ext = ISM->GetStaticMesh()->GetBounds().BoxExtent;
+		const float Canopy = FMath::Max(Ext.X, Ext.Y) * 0.85f;
+		for (int32 i = 0; i < ISM->GetInstanceCount(); ++i)
+		{
+			FTransform T;
+			if (!ISM->GetInstanceTransform(i, T, true)) continue;
+			const float R = Canopy * T.GetScale3D().GetMax();
+			if (R > 20.f) Out.Add(FVector4(T.GetLocation(), R));
+		}
+	}
+}
+
+bool APlanetWorld::IsTerrain(const UPrimitiveComponent* Comp) const
+{
+	return Comp && Comp == static_cast<const UPrimitiveComponent*>(TerrainMesh.Get());
 }

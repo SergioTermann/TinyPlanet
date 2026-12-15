@@ -56,7 +56,7 @@ protected:
 
 /** What E does with a loose prop. */
 UENUM()
-enum class EPlanetPropUse : uint8 { None, Sit, Eat, Remote, Drink, Read };
+enum class EPlanetPropUse : uint8 { None, Sit, Eat, Remote, Drink, Read, Action };
 
 /** A loose physics object: chairs, books, fruit, boxes, balls... Falls towards the planet centre, floats in the sea. */
 UCLASS()
@@ -110,6 +110,24 @@ public:
 		bool bLidOnTop = false;             // boxes: cannot be opened while something is stacked on the lid
 		FVector OpenCentre = FVector::ZeroVector;   // where the middle of the thing is once it is open, from the body centre (an open book: the gutter)
 		float OpenSeconds = 0.55f;
+		// What kind of thing it is (食物、饮品、餐具、厨具、文具、电子、玩具、工具、装饰、衣物、户外、读物、家具…), for lists and searches
+		FString Category;
+		// Everyday use (UseKind Action): E does what UseVerb says and shows one of UseLines.
+		//   bUseToggles: it switches on and off (UseLines[0] on switching on, [1] off; UseVerbOff is the prompt while on)
+		//   bUseOpens:   it opens and closes its parts instead (a candle's flame, an umbrella's canopy)
+		//   otherwise:   each use shows the next line
+		// Lines may say {time} (the clock), {date}, {place} (the city the sky follows) and {n} (how many times used).
+		FString UseVerb, UseVerbOff;
+		TArray<FString> UseLines;
+		bool bUseToggles = false;
+		bool bUseOpens = false;
+		// A small light that is on while the thing is switched on (or open, with bUseOpens): a torch, a candle, a power LED
+		float LightIntensity = 0.f;          // candelas; 0 = no light
+		FLinearColor LightColor = FLinearColor(1.f, 0.85f, 0.6f);
+		float LightRadius = 250.f;
+		FVector LightOffset = FVector::ZeroVector;   // in mesh space
+		bool bSpotLight = false;             // a beam along +X of the mesh (a torch)
+		bool bFlicker = false;               // a flame
 	};
 	void Init(APlanetWorld* InPlanet, const FSpec& Spec, const FTransform& Xf);
 
@@ -155,6 +173,15 @@ public:
 	int32 GetPageIndex() const { return Pages.Num() > 0 ? PageIndex % Pages.Num() : 0; }
 	FString GetPageText() const { return Pages.Num() > 0 ? Pages[PageIndex % Pages.Num()] : FString(); }
 
+	/** Everyday things that switch on and off (a torch, a kettle, a fan); with bUseOpens, whether it is open. */
+	bool CanSwitch() const { return Spec.UseKind == EPlanetPropUse::Action && (Spec.bUseToggles || Spec.bUseOpens); }
+	bool IsActive() const { return Spec.bUseOpens ? bOpen : bActive; }
+	/** Switches it on or off (no-op for things that do not switch). By gets the matching line. */
+	void SetActive(bool bOn, APlanetCharacter* By = nullptr);
+	int32 GetUseCount() const { return UseCount; }
+	/** The line a use would show, with {time} etc. filled in. */
+	FString FormatUseLine(const FString& Line) const;
+
 	/** For the TV remote. */
 	TWeakObjectPtr<class APlanetAppliance> RemoteTarget;
 	/** Lines shown when a book is read. */
@@ -197,6 +224,11 @@ private:
 	bool bOpen = false;
 	float OpenAlpha = 0.f;
 	void ApplyOpen();
+	bool bActive = false;
+	int32 UseCount = 0;
+	UPROPERTY() TObjectPtr<class ULocalLightComponent> Lamp;
+	float LampPhase = 0.f;
+	void UpdateLamp(float DeltaSeconds);
 };
 
 /** A panel that moves between a closed and an open pose: doors, the fridge door, drawers, the garage door. */
@@ -338,6 +370,13 @@ public:
 		float PenWidth = 4.f;                        // pixels
 		bool bRuled = false;                         // notebook lines
 		bool bChalk = false;
+		/** A typed board: you edit its text with the keyboard (IME included) instead of drawing on it.
+		 *  The text is word-wrapped onto the board and saved to Saved/Boards/<SaveKey>.txt. */
+		bool bTyped = false;
+		float TextCm = 7.f;                          // letter height before it shrinks to fit
+		FString Heading;                             // fixed title strip at the top (typed boards); empty = none
+		FLinearColor HeadingColor = FLinearColor(0.1f, 0.2f, 0.35f);
+		FString DefaultText;                         // shown until the first save
 	};
 	/** Surface: centre of the writing face, X = out of the face, Y = right, Z = up (world). Camera: world view to write from. */
 	void Init(APlanetWorld* InPlanet, const FSpec& InSpec, const FTransform& Surface, const FTransform& Camera,
@@ -355,6 +394,17 @@ public:
 	void Save();
 	/** Writes a line of text in the current ink: UV = top left corner (0..1), HeightCm = letter height. */
 	void DrawText(const FString& Text, const FVector2D& UV, float HeightCm);
+
+	// Typed boards
+	bool IsTyped() const { return Spec.bTyped; }
+	const FString& GetTypedText() const { return TypedText; }
+	/** Replaces the text and redraws the board (saved on Save()). */
+	void SetTypedText(const FString& InText);
+	/** After the last redraw: letter height actually used (shrinks to fit), lines drawn, and whether it all fit. */
+	float GetFittedTextCm() const { return FittedCm; }
+	int32 GetDrawnLines() const { return DrawnLines; }
+	bool IsTextOverflowing() const { return bOverflow; }
+	static constexpr int32 MaxTypedChars = 4000;
 
 	int32 Ink = 0;
 	float WidthScale = 1.f;
@@ -375,6 +425,11 @@ private:
 	UPROPERTY() TObjectPtr<UTextureRenderTarget2D> RT;
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> MID;
 	bool bDirty = false;
+	FString TypedText;
+	float FittedCm = 0.f;
+	int32 DrawnLines = 0;
+	bool bOverflow = false;
+	void RedrawTyped();
 	void Paint(TFunctionRef<void(class UCanvas*, const FVector2D&)> Fn);
 	void DrawBackground();
 	FString SavePath() const;

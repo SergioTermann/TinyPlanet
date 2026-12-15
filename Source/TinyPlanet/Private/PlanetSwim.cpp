@@ -126,7 +126,8 @@ void APlanetCharacter::UpdateSwimming(float DeltaSeconds)
 	{
 		const bool bInWater = Depth > EnterDepth && H < SwimFloatHeight + 22.f;
 		// A jetpack flight only ends in the sea when coming down into it
-		if (bInWater && (!IsFlyingMode() || Vr < -50.f || VerticalInput < -0.1f)) SetSwimming(true);
+		// and a leap out of the water isn't caught again on its way up
+		if (bInWater && Vr < 50.f && (!IsFlyingMode() || Vr < -50.f || VerticalInput < -0.1f)) SetSwimming(true);
 	}
 	else if (Depth < ExitDepth)
 	{

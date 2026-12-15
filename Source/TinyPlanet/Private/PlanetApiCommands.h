@@ -29,6 +29,8 @@ public:
 		TSharedPtr<FJsonObject> Args;
 		TSharedRef<FJsonObject> Out = MakeShared<FJsonObject>();
 		FString Error;
+		/** A command that applied `fields` to each item itself; Run then leaves the result alone. */
+		bool bFieldsUsed = false;
 
 		bool Fail(const FString& Why) { Error = Why; return false; }
 		bool Has(const TCHAR* Key) const { return Args.IsValid() && Args->HasField(Key); }
@@ -58,6 +60,8 @@ public:
 
 	static const TCHAR* KindOf(const APlanetInteractable* I);
 	static void StopWalk(APlanetCharacter* Me, const TCHAR* Status);
+	/** The recent calls (newest last), for the history command. */
+	static TArray<TSharedPtr<FJsonObject>>& History();
 
 private:
 	static FVector ThingLocation(const APlanetInteractable* I);
@@ -80,7 +84,28 @@ private:
 	static FPlanetApiDrive& Drive(APlanetCharacter* Me);
 
 	static bool DoAction(FCtx& C, int32 Index);
+	/** Typed boards: replace the text (keeping an open text box in step), save, and report it. */
+	static void SetBoardText(FCtx& C, class APlanetBoard* B, const FString& Text);
+	static void BoardTextJson(FCtx& C, const class APlanetBoard* B);
 	static bool DoPickup(FCtx& C, const FString& Target);
 	static bool SetPower(FCtx& C, int32 Want);
 	static bool ParseStrokes(const TSharedPtr<FJsonValue>& V, TArray<TArray<FVector2D>>& Strokes);
+
+	// PlanetApiQuery.cpp: rooms, categories, fuzzy names and the commands built on them
+	static FCommand& AddCommand(TArray<FCommand>& List, const TCHAR* Name, const TCHAR* Group, const TCHAR* Positional, const TCHAR* Params, const TCHAR* Help, TFunction<bool(FCtx&)> Fn);
+	static void AddQueryCommands(TArray<FCommand>& List);
+	static int32 RoomOfThing(FCtx& C, const APlanetInteractable* I);
+	static FString CategoryOf(const APlanetInteractable* I);
+	/** How well a query names a thing: 100 exact name, 80 part of the name, 70 the name inside the query,
+	 *  60 category or kind, 55 a common word for it ("喝的", "cup"), 35 description or material, 0 not at all. */
+	static int32 MatchScore(const APlanetInteractable* I, const FString& Query, FString* OutField = nullptr);
+	/** "沙发@living", "living:沙发", "客厅的沙发" -> name and room (INDEX_NONE when there is none). */
+	static void SplitRoomQuery(const FString& Key, FString& OutName, int32& OutRoom);
+	/** "是不是想找：A、B、C？" for a name that matched nothing. */
+	static FString Suggest(FCtx& C, const FString& Query, TFunctionRef<bool(APlanetInteractable*)> Filter);
+	/** Keep only the listed top-level keys ("id,name,room"). */
+	static void KeepFields(FJsonObject& J, const FString& Fields);
+	static bool IsSwitchable(const APlanetInteractable* I);
+	static bool IsUsable(const APlanetInteractable* I, APlanetCharacter* Me);
+	static bool IsCarryable(const APlanetInteractable* I);
 };

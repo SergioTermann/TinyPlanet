@@ -111,9 +111,11 @@ void APlanetWorld::FindHomeSite(const FVector& SpawnDir)
 {
 	using namespace PlanetHomeDetail;
 	auto Meters = [this](float M) { return M * 100.f / Radius; };
-	// Keep clear of the ore veins and crystals that ScatterProps puts near the spawn point.
+	// Three spots near the spawn point the villa keeps clear of (where ore veins and crystals used to be): the
+	// search stays as it was, so the villa doesn't move.
 	const FVector Avoid[3] = { OffsetDir(SpawnDir, 0.6f, Meters(8.f)), OffsetDir(SpawnDir, 2.6f, Meters(9.f)), OffsetDir(SpawnDir, 4.4f, Meters(10.f)) };
-	const float Flat = 445.f; // NormH of the land plateau is 450
+	// the same contour on the coast as when the land stood higher (SitePlateauFrac), so lowering it doesn't move the house
+	const float Flat = 445.f * LandPlateau() / (SitePlateauFrac * TerrainHeight);
 
 	FVector Best = OffsetDir(SpawnDir, 0.13f, Meters(22.f));
 	float BestScore = -BIG_NUMBER;
@@ -568,27 +570,12 @@ void APlanetWorld::BuildHome()
 		K.Box(Body, FVector(PX0 - 14.f, PY1, FT), FVector(PX1 + 14.f, PY1 + 14.f, FT + 3.f), K.White);
 		K.Box(Body, FVector(PX0 - 14.f, PY0, FT), FVector(PX0, PY1, FT + 3.f), K.White);
 		K.Box(Body, FVector(PX1, PY0, FT), FVector(PX1 + 14.f, PY1, FT + 3.f), K.White);
-		// Loungers and towels on the sandy inset, with striped parasols and small side tables.
+		// Loungers and towels on the sandy inset, and a small side table.
 		for (const float x : { 570.f, 690.f, 810.f }) K.Lounger(x, 700.f, FT);
 		K.Lounger(595.f, 390.f, FT);
 		K.Lounger(735.f, 390.f, FT);
 		K.Box(Body, FVector(684.f, 712.f, FT + 37.f), FVector(696.f, 780.f, FT + 39.f), B::VC(238, 110, 78));
 		K.Box(Body, FVector(586.f, 405.f, FT + 37.f), FVector(598.f, 475.f, FT + 39.f), B::VC(62, 150, 174));
-		auto Parasol = [&](float X, float Y, float Radius, const FLinearColor& A, const FLinearColor& C)
-		{
-			K.Box(Body, FVector(X - 3.f, Y - 3.f, FT), FVector(X + 3.f, Y + 3.f, FT + 208.f), K.Steel);
-			const FVector Center(X, Y, FT + 202.f);
-			for (int32 Panel = 0; Panel < 10; ++Panel)
-			{
-				const float A0 = 2.f * PI * Panel / 10.f, A1 = 2.f * PI * (Panel + 1.f) / 10.f;
-				const FVector P0 = Center + FVector(FMath::Cos(A0) * Radius, FMath::Sin(A0) * Radius, -25.f);
-				const FVector P1 = Center + FVector(FMath::Cos(A1) * Radius, FMath::Sin(A1) * Radius, -25.f);
-				K.Body.AddTri(Center, P0, P1, Panel % 2 ? A : C, Center + FVector(0, 0, -1.f));
-			}
-			K.Body.AddFrustum(FVector(X, Y, FT), 30.f, 26.f, 8.f, 8, K.Frame, K.Rng);
-		};
-		Parasol(930.f, 800.f, 140.f, B::VC(238, 92, 68), B::VC(250, 226, 178));
-		Parasol(675.f, 500.f, 125.f, B::VC(56, 154, 184), B::VC(248, 230, 190));
 		K.Body.AddFrustum(FVector(872.f, 452.f, FT), 4.f, 4.f, 36.f, 8, K.Frame, K.Rng);
 		K.Box(Body, FVector(846.f, 426.f, FT + 36.f), FVector(898.f, 478.f, FT + 42.f), K.Oak, true);
 		// Low hedge around the deck
@@ -627,40 +614,28 @@ void APlanetWorld::BuildHome()
 		}
 	}
 
-	// A pair of tall palms frame the resort terrace.
+	// A pair of tall fan palms frame the resort terrace (the same builder as the planet's palms).
 	{
-		auto AddPalm = [&](float X, float Y)
+		auto AddPalm = [&](float X, float Y, float Height)
 		{
-			const FVector Base(X, Y, -72.f);
-			K.Green.SetSection(0);
-			FVector Crown = Base;
-			for (int32 Segment = 0; Segment < 6; ++Segment)
+			B Tree;
+			PlanetFlora::FTreeStyle St;
+			St.TrunkR = 15.f;
+			// (linear colours: the builder converts them to vertex colours itself)
+			St.BarkDark = FLinearColor(FColor(92, 76, 58)); St.BarkLight = FLinearColor(FColor(150, 130, 104));
+			St.LeafDark = FLinearColor(FColor(52, 96, 40)); St.LeafLight = FLinearColor(FColor(132, 170, 70));
+			St.CellA = 1; St.CellB = 1;
+			PlanetFlora::Palm(Tree, St, K.Rng, Height, 205.f);
+			const int32 First = K.Green.Tris.Num();
+			for (const TPair<int32, int32>& Mk : Tree.SectionMarks) K.Green.SectionMarks.Add(TPair<int32, int32>(First + Mk.Key, Mk.Value));
+			for (B::FTri T : Tree.Tris)
 			{
-				const float H = 58.f;
-				const FVector Axis = FVector(0.08f, 0.f, 1.f).GetSafeNormal();
-				const FQuat Tilt = FQuat::FindBetweenNormals(FVector::UpVector, Axis);
-				const float R0 = FMath::Lerp(18.f, 10.f, Segment / 6.f);
-				K.Green.AddFrustum(Crown, R0, R0 - 1.2f, H, 8,
-					Segment % 2 ? B::VC(126, 86, 52) : B::VC(148, 103, 61), K.Rng, 0.025f, true, Tilt);
-				Crown += Axis * H;
-			}
-			K.Green.SetSection(1);
-			const FVector LeafCenter = Crown - FVector(0, 0, 55.f);
-			const FVector LeafRadii(260.f, 260.f, 180.f);
-			for (int32 Leaf = 0; Leaf < 10; ++Leaf)
-			{
-				const float A = 2.f * PI * Leaf / 10.f;
-				const FVector Radial(FMath::Cos(A), FMath::Sin(A), 0.f);
-				const FVector Along = (Radial * 0.82f + FVector(0, 0, -0.58f)).GetSafeNormal();
-				const FVector Across = FVector::CrossProduct(Along, FVector::UpVector).GetSafeNormal();
-				const FLinearColor LeafBase = B::VC(42, 112, 62);
-				const FLinearColor LeafTip = Leaf % 3 == 0 ? B::VC(120, 158, 70) : B::VC(70, 142, 68);
-				PlanetFlora::Card(K.Green, Crown, Along, Across, 235.f, 28.f, 2, LeafCenter, LeafRadii,
-					LeafBase, LeafTip, 0.f, 1.f, 0.2f);
+				for (FVector3f& V : T.P) V += FVector3f(X, Y, -72.f);
+				K.Green.Tris.Add(T);
 			}
 		};
-		AddPalm(1220.f, 140.f);
-		AddPalm(1220.f, 1010.f);
+		AddPalm(1220.f, 140.f, 560.f);
+		AddPalm(1220.f, 1010.f, 620.f);
 	}
 
 	// ---------------- Garage, driveway and car ----------------
@@ -1050,14 +1025,6 @@ void APlanetWorld::UpdateHomeLights()
 	{
 		DockLight->SetIntensity(1100.f * Night);
 		DockLight->SetVisibility(Night > 0.02f);
-	}
-	for (UPointLightComponent* L : RoadLights)
-	{
-		// each lantern goes by the sun where it stands (it can be day there while it is night at the villa)
-		if (!L) continue;
-		const float Dark = 1.f - FMath::SmoothStep(-0.12f, 0.1f, float(FVector::DotProduct(L->GetRelativeLocation().GetSafeNormal(), ToSun)));
-		L->SetIntensity(1000.f * Dark);
-		L->SetVisibility(Dark > 0.02f);
 	}
 }
 

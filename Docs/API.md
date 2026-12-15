@@ -2,6 +2,9 @@
 
 这份文档由游戏自动生成（`GET /api/docs`）。参数后面带 `?` 的是可选的。
 `target` 可以填物件的 id（如 `prop12`、`tv1`）、名字或名字的一部分（如 `沙发`，重名时取离人物最近的）、`focus`（准星对着的）、`held`（手里的）、`nearest`（最近的）。
+名字找不到时也认类别（`饮品`、`文具`）和常用说法（`喝的`、`杯子`、`cup`、`book`）；想限定房间就写 `杯子@kitchen`、`客厅的遥控器` 或加 `room=bedroom`（房间列表见 `rooms`）。找不到时错误信息会给出相近的名字。
+
+每个回答都带 `ms`（指令用了几毫秒）。任何指令都可以加 `fields=a,b` 只要结果里的这几项；HTTP 请求加 `?compact=1`（或请求头 `X-Compact: 1`）返回不带缩进的 JSON。
 
 ## 查询
 
@@ -9,14 +12,21 @@
 |---|---|---|
 | `commands` | — | 列出所有指令、参数和说明 |
 | `state` | — | 人物当前状态：位置、姿态、手里和背包里的东西、准星对着什么、正在做的动作、时间 |
-| `objects` | `name? kind? near? limit? detail?` | 列出能交互的东西。name=名字里包含的字；kind=prop/mover/switch/tv/lamp/faucet/seat/board；near=只看多少米以内；limit=最多几条（默认 300，按距离排序）；detail=true 带位置和详细属性 |
-| `object` | `target` | 详细信息，返回跨重启稳定的 persistent_id 和可调用的 methods。target 可以是 id、名字、focus、held、nearest |
+| `objects` | `name? kind? category? room? q? near? carryable? usable? switchable? on? sort? offset? limit? detail? brief? fields?` | 列出能交互的东西（可以叠加筛选）。name=名字里包含的字；kind=prop/mover/switch/tv/lamp/faucet/seat/board；category=类别（饮品、文具…，见 categories）；room=房间（kitchen / 卧室 / here…，见 rooms）；q=按叫法模糊找（同 search）；near=只看多少米以内；carryable / usable / switchable=true 只看能拿的 / 能用的 / 能开关的；on=true/false 只看开着 / 关着的；sort=distance（默认）/ name / mass / room；offset+limit 分页（默认 limit 300），返回 total 和 has_more；detail=true 带位置和详细属性；brief=true 只给 id、名字、类别、房间、距离；fields=id,name,on 只要这些字段 |
+| `object` | `target` | 一件东西的详细信息（位置、重量、尺寸、状态、能做什么）。target 可以是 id、名字、focus（准星对着的）、held（手里的）、nearest |
+| `search` | `q limit? room? category? kind? fields?` | 按叫法找东西，结果按匹配程度和距离排序：名字、名字的一部分、类别（饮品、文具…）、常用说法（喝的、吃的、杯子、cup、book…）、描述和材质都算。每条带 score 和 matched（命中的是哪一项）。q 可以带房间：杯子@kitchen、客厅的遥控器 |
+| `rooms` | `name?` | 别墅里的房间和户外区域：每个有多少东西、有哪些类别和物品、灯开没开，以及我现在在哪。name=房间（kitchen / 厨房 / here…）只看那一间，带上里面每件东西的 id |
+| `catalog` | `category? room? q?` | 物品图鉴：同名的东西合成一条，给出数量、所有 id、在哪些房间、重量、尺寸、材质、说明、能做什么（use / 开合 / 开关 / 能不能拿、易碎）。category=只看某一类；room=只看某个房间；q=按叫法筛 |
+| `categories` | — | 所有物品类别：每类有几件、举几个例子（可以拿去给 objects / search / catalog 的 category 参数） |
+| `visit` | `room` | 瞬间移动到某个房间（kitchen / 厨房 / bedroom / 书房 / garage / terrace …，见 rooms），站在房间里能看到东西的地方 |
+| `wait` | `until? seconds? timeout?` | 等一件事做完再回答（只有 HTTP 会真的等；控制台和 batch 里只报告现在的情况）。until=walk（walk_to 走完）/ move（move、walk_to、drive 都停了）/ landed（落地了）/ activity（日常动作做完）/ idle（以上全部）；seconds=至少等几秒；timeout=最多等几秒（默认 30，最大 120）。返回 done、waited_s 和那时的状态 |
+| `history` | `limit? errors?` | 最近调用过的指令（最多保留 200 条，新的在后）：指令、参数、成没成功、出错原因、用了几毫秒。errors=true 只看失败的 |
+| `memory_set` | `target key value` | 保存或覆盖一条物件记忆，value 支持 JSON，重启后保留 |
+| `memory_get` | `target key` | 读取物件记忆，返回 found 和命中时的 value |
+| `memory_list` | `target` | 返回此物件的全部记忆 memory |
+| `memory_delete` | `target key` | 删除一条记忆，返回 deleted |
+| `invoke` | `target method` | 调用物件 methods 中的动作，额外参数沿用原指令，如 method=tv_channel channel=2 |
 | `skills` | — | 技能栏两页（动作 / 生活）上的每一项：现在能不能用，不能用的原因 |
-| `invoke` | `target method` | 调用物件 methods 中的动作，附加参数沿用原指令 |
-| `memory_delete` | `target key` | 删除一条记忆 |
-| `memory_list` | `target` | 读取物件的全部记忆 |
-| `memory_get` | `target key` | 读取一条记忆，返回 found 和 value |
-| `memory_set` | `target key value` | 保存物件 JSON 记忆，重启后保留 |
 
 ## 移动
 
@@ -25,10 +35,10 @@
 | `move` | `forward? right? up? duration? sprint?` | 像按住 WASD 一样移动一段时间（相对镜头方向）。forward/right 取 -1..1；up 是飞行时的升降；duration 秒（默认 1，最长 600）；sprint=true 冲刺。开车时请用 drive |
 | `stop` | — | 停下 API 发起的移动（move、walk_to、drive） |
 | `walk_to` | `target? lat? lon? position? run? radius? timeout?` | 朝一个目标直线走过去（不会绕墙）。target=物件 id/名字、car、boat、home、dock、传送塔；或给 lat/lon，或 position=[x,y,z]。run=true 跑；radius 到多近算到（米，默认 1.2）；timeout 秒（默认 30）。进度看 state.walk.status：walking / arrived / blocked / timeout |
-| `teleport` | `target? lat? lon? alt? position? at? car? reverse? fade? force?` | 瞬间移动。target=home / dock / car / boat / 传送塔的 id 或名字 / 任何物件的 id 或名字（会站到它旁边并面向它）；bridge、bridge2…（第几座桥，从长到短）或 road、road2…（第几条路），at=0–1 选站在它的哪一段（默认正中），car=true 连车一起带过去、人坐在车里；waterway、waterway2…（第几条水道，从长到短）连船一起带过去、人坐在船上，at=0–1，reverse=true 船头朝另一头；或 lat/lon（alt 给了就悬停在那个海拔，米）；或 position=[x,y,z]（脚的位置，厘米）。传送塔加 fade=true 走游戏里的黑屏过渡；没点亮的塔要 force=true |
+| `teleport` | `target? lat? lon? alt? position? at? reverse? fade? force?` | 瞬间移动。target=home / dock / car / boat / plane / 传送塔的 id 或名字 / 任何物件的 id 或名字（会站到它旁边并面向它）；waterway、waterway2…（第几条水道，从长到短）连船一起带过去、人坐在船上，at=0–1，reverse=true 船头朝另一头；或 lat/lon（alt 给了就悬停在那个海拔，米）；或 position=[x,y,z]（脚的位置，厘米）。传送塔加 fade=true 走游戏里的黑屏过渡；没点亮的塔要 force=true |
 | `turn` | `yaw? pitch?` | 转动视线：yaw 向右为正、pitch 向上为正（度，相对当前方向）。人物也会跟着转身 |
 | `look_at` | `target? lat? lon? position?` | 把视线（和准星）对准一个目标：物件、car、boat、传送塔，或 lat/lon、position |
-| `jump` | — | 跳一下（空中再调一次 = 喷气背包推一下；坐着时 = 站起来） |
+| `jump` | `hold?` | 跳一下；hold=秒 = 按住空格这么久：喷气背包一直往上飞，松开后展翼滑翔下来（水里先跃出水面；坐着时 = 站起来） |
 | `dash` | — | 朝移动方向（站着就朝视线方向）冲刺约 5 米 |
 | `sprint` | `on?` | 开 / 关奔跑（不给 on 就切换） |
 | `fly` | `on?` | 开 / 关喷气背包飞行（不给 on 就切换）。飞行中用 move 的 up 升降 |
@@ -46,7 +56,7 @@
 | `stash` | `target?` | 把东西收进背包。不给 target = 手里的；给了就先拿起那一件再收 |
 | `take_out` | `item?` | 从背包里拿一件到手上。item=背包里的序号（1 起）、id 或名字；不给 = 最后放进去的那件 |
 | `backpack` | — | 背包里有什么、重量和容积 |
-| `use` | `target?` | 使用一件东西，等于按 E。不给 target = 手里的 / 准星对着的 / 身边的车船（和游戏里一样）。给了 target 就直接用那一件，不用走过去：坐椅子、吃、喝、读书、按遥控器、开关门、按开关、开电器、在板子上写字、上车（car / boat） |
+| `use` | `target?` | 使用一件东西，等于按 E。不给 target = 手里的 / 准星对着的 / 身边的车、船、飞机（和游戏里一样）。给了 target 就直接用那一件，不用走过去：坐椅子、吃、喝、读书、按遥控器、开关门、按开关、开电器、在板子上写字、上车（car / boat / plane） |
 | `respawn` | `target` | 把一件东西放回它最初的位置（吃掉的、摔碎的、丢远了的都能恢复原位） |
 | `upright` | `target` | 把倒了的椅子 / 凳子扶起来 |
 | `inspect` | `target? yaw? pitch? roll? distance? zoom?` | 观察一件东西（游戏里按 X）：小东西举到眼前并切到第一人称，大件（箱子、椅子）原地用第一人称看。target 不给 = 手里的 / 准星对着的 / 身边最近的。已经在观察时再调用可以转着看：yaw（向右转，度）、pitch（向后仰）、roll；distance = 眼睛到它的距离（cm，举在手里时），zoom = 0..1 拉近（原地看大件时） |
@@ -70,20 +80,21 @@
 
 | 指令 | 参数 | 说明 |
 |---|---|---|
-| `write` | `target?` | 走到白板 / 笔记本 / 小黑板 / 便签前进入手写模式（之后用鼠标写）。不给 target = 最近的 |
+| `write` | `target?` | 走到白板 / 笔记本 / 小黑板 / 便签前进入手写模式（之后用鼠标写）；打字板（公告栏、留言板、告示牌）会打开输入框，用键盘打字。不给 target = 最近的 |
 | `write_stop` | — | 退出手写模式（内容自动保存） |
 | `board_draw` | `target points ink? width? erase?` | 直接在板子上画线，不用进入手写模式。points=一笔的点 [[u,v],[u,v],...] 或多笔 [[[u,v],...],[...]]，坐标 0..1（u 向右、v 向下）；也可以写成字符串 "0.1,0.2;0.5,0.5\|0.2,0.8;0.6,0.8"（; 分点，\| 分笔）。ink=第几种颜色（从 0 起）；width=笔粗倍数（0.35–5）；erase=true 用板擦 |
 | `board_text` | `target text x? y? size? ink?` | 在板子上写一行或几行印刷体文字（\n 换行，支持中文）。x、y=左上角位置 0..1（默认 0.06, 0.08）；size=字高（厘米，默认板子高度的 1/10）；ink=第几种颜色 |
 | `board_clear` | `target` | 把板子擦干净 |
+| `board_type` | `target? text? append? clear?` | 打字板（院子公告栏、车库留言板、海边告示牌、露台留言板）：给 text 就把板上的字换成它（\n 换行，支持中文，最多 4000 字）；append=true 接在后面另起一行；clear=true 擦掉；都不给就读出板上的字。字会自动换行，太多时自动缩小。不给 target = 最近的打字板 |
 
-## 车和船
+## 车、船和飞机
 
 | 指令 | 参数 | 说明 |
 |---|---|---|
-| `enter` | `vehicle?` | 上车或上船：vehicle=car / boat（不给 = 离得近的那个）。不用先走过去 |
-| `exit` | — | 下车 / 下船 |
-| `drive` | `throttle? steer? duration? handbrake? boost?` | 开车 / 开船：像按住按键一段时间。throttle -1..1（负 = 刹车 / 倒车）；steer -1..1（右为正）；duration 秒（默认 1）；handbrake=true 手刹；boost=true 加速。时间到自动松开 |
-| `park` | `vehicle?` | 把车放回车库前的车道 / 把船放回码头，停稳（开丢了、卡住了的时候用）。vehicle=car / boat / all（默认 all）；人在车上会一起回去 |
+| `enter` | `vehicle?` | 上车、上船或上飞机：vehicle=car / boat / plane（不给 = 离得近的那个）。不用先走过去 |
+| `exit` | — | 下车 / 下船 / 下飞机（在天上下去会掉下去，喷气背包和滑翔翼照样能用） |
+| `drive` | `throttle? steer? lift? duration? handbrake? boost?` | 开车 / 开船 / 开飞机：像按住按键一段时间。throttle -1..1（负 = 刹车 / 倒车；飞机在天上 = 减速）；steer -1..1（右为正）；lift -1..1 只对飞机：正 = 拉升（空格，地面上 54 km/h 以上才离地），负 = 俯冲（Ctrl）；duration 秒（默认 1）；handbrake=true 手刹；boost=true 加速 / 加力。时间到自动松开。飞机在天上松开油门会保持速度和高度 |
+| `park` | `vehicle?` | 把车放回车库前的车道 / 把船放回码头 / 把飞机放回停机的草地，停稳（开丢了、卡住了的时候用）。vehicle=car / boat / plane / all（默认 all）；人在上面会一起回去 |
 
 ## 日常动作
 
@@ -103,7 +114,7 @@
 | 指令 | 参数 | 说明 |
 |---|---|---|
 | `waypoints` | — | 所有传送塔：id、名字、类型、点亮没有、位置和距离 |
-| `roads` | — | 路和桥：每条路从哪到哪、多长；每座桥多长、桥面多高、在哪（teleport target=bridge / road2 … 可以直接站上去） |
+| `boat_route` | `lat? lon? position?` | 船能走的水路：从船现在的位置到 lat/lon 或 position（不给 = 船能开到的最远的水面），每隔约 6 米一个点；reachable=false 表示开不过去 |
 | `waterways` | `points?` | 水道：把所有海和湖连起来的人工河道，每条多长、两头和中间在哪（teleport target=waterway2 at=0.5 连船带过去）；points=true 再给出每条的中心线（每 2 米一个点） |
 | `waypoint_unlock` | `target` | 点亮传送塔：target=塔的 id / 名字，或 all（全部）。会存档 |
 | `map` | `open? select?` | 打开 / 关闭星图（不给 open 就切换）。select=传送塔的 id 或名字：打开星图并把星球转到那座塔 |
@@ -112,4 +123,3 @@
 | `clock` | `city` | 让天空跟随某座城市的真实时间：city=城市英文名或中文名（见 cities），local = 这台电脑的时间。会存档 |
 | `cities` | — | 世界时钟里的所有城市 |
 | `fast_forward` | `on` | 开 / 关时间快进预览（等于按住 T）：一天在十几秒里过完；关掉后回到真实时间 |
-

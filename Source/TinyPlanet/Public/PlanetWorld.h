@@ -19,6 +19,7 @@ class UStaticMeshComponent;
 class UPointLightComponent;
 class APlanetCar;
 class APlanetBoat;
+class APlanetPlane;
 
 /**
  * A small procedural planet in the spirit of Dyson Sphere Program:
@@ -84,42 +85,26 @@ public:
 	float GetGroundHeight(const FVector& WorldPos) const { return HeightAt((WorldPos - GetActorLocation()).GetSafeNormal()); }
 	/** The boat moored at the dock (spawned at play time; null in the editor or if there is no dock). */
 	APlanetBoat* GetBoat() const { return Boat; }
+	/** The bush plane parked near the villa (spawned at play time; null in the editor). */
+	APlanetPlane* GetPlane() const { return Plane; }
 	/** A spot on the dock next to the boat, and the direction facing the boat. */
 	bool GetDockSpot(FVector& OutPos, FVector& OutFacing) const;
 	FVector GetHomeRight() const { return HomeR; }
-
-	// ---------- Roads and bridges (see PlanetRoads.cpp) ----------
-	/** One road: its centre line, sampled every metre. */
-	struct FRoad
-	{
-		FString From, To;
-		TArray<FVector> Dirs;     // unit directions from the planet centre
-		TArray<float> Top;        // road surface above sea level (cm)
-		TArray<float> Ground;     // lowest ground across the road there (cm)
-		TArray<uint8> Deck;       // 1 where the road is carried above the ground (bridge, ramp)
-	};
-	/** A stretch of road carried above the ground: samples First..Last of a road. */
-	struct FBridge { int32 Road = 0, First = 0, Last = 0; float Length = 0.f; bool bOverWater = false; };
-	/** A place the roads know about: bConnect lays a road to it (ending in a paved circle), otherwise roads only keep clear of it. */
-	struct FRoadStop { FVector Dir; FString Name; bool bConnect = true; };
-	/** Lays roads from the villa's driveway to the dock and to every stop, bridging the sea where the land gives out. Play time only. */
-	void BuildRoads(const TArray<FRoadStop>& Stops);
-	const TArray<FRoad>& GetRoads() const { return Roads; }
-	const TArray<FBridge>& GetBridges() const { return Bridges; }
-	/** World position on a road's surface at one of its samples, and the direction the road runs there. */
-	FVector GetRoadPoint(int32 Road, int32 Sample, FVector* OutForward = nullptr) const;
-	/** Is this spot on (or within MarginCm of) the paving? OutTop = the surface above sea level there (cm), bOutDeck = carried above the ground. */
-	bool FindRoad(const FVector& WorldPos, float MarginCm, float* OutTop = nullptr, bool* bOutDeck = nullptr) const;
 
 	// ---------- Waterways (see PlanetWaterways.cpp) ----------
 	/** A channel dug through the land so every sea and lake joins up: its centre line, every 2 m. */
 	struct FWaterway { TArray<FVector> Dirs; float Length = 0.f; };
 	const TArray<FWaterway>& GetWaterways() const { return Waterways; }
+	/** A route through water deep enough for the boat, from one place to another (or, with no ToDir, to the
+	 *  farthest water it can reach): unit directions about 6 m apart. False when the start is not in such water. */
+	bool FindBoatRoute(const FVector& FromDir, const FVector* ToDir, TArray<FVector>& OutDirs, bool& bOutReached) const;
 	/** Distance (cm, along the surface) from this direction to the nearest waterway's centre line; huge when none is near. */
 	float WaterwayDistance(const FVector& UnitDir) const;
 	/** Half the width of a waterway's navigable bed and of the whole cut, banks included (cm). */
 	static constexpr float WaterwayBedHalf = 320.f;
-	static constexpr float WaterwayCutHalf = 900.f;
+	static constexpr float WaterwayCutHalf = 1400.f;   // wide, gentle banks (you can walk out of the water anywhere)
+	static constexpr float WaterwayHillReach = 2600.f;  // where a channel cuts through a hill, the bank keeps rising this far out (a slope of 0.4)
+	static constexpr float HillFrac = 0.42f;           // the rolling hills inland rise this share of TerrainHeight above the plain
 
 	FVector GetPlanetCenter() const { return GetActorLocation(); }
 	float GetRadius() const { return Radius; }
@@ -170,19 +155,10 @@ public:
 	int32 Seed = 1337;
 
 	UPROPERTY(EditAnywhere, Category = "Planet|Props")
-	int32 TreeCount = 950;
+	int32 TreeCount = 760;
 
 	UPROPERTY(EditAnywhere, Category = "Planet|Props")
 	int32 BushCount = 600;
-
-	UPROPERTY(EditAnywhere, Category = "Planet|Props")
-	int32 RockCount = 260;
-
-	UPROPERTY(EditAnywhere, Category = "Planet|Props")
-	int32 OreVeinCount = 10;
-
-	UPROPERTY(EditAnywhere, Category = "Planet|Props")
-	int32 CrystalClusterCount = 6;
 
 	UPROPERTY(EditAnywhere, Category = "Planet|Props")
 	int32 PebbleCount = 3500;
@@ -231,13 +207,12 @@ private:
 	UPROPERTY(Transient) TArray<TObjectPtr<UInstancedStaticMeshComponent>> TreeISMs;
 	UPROPERTY(Transient) TObjectPtr<UInstancedStaticMeshComponent> TreeCollision;
 	UPROPERTY(Transient) TObjectPtr<UInstancedStaticMeshComponent> Bushes;
-	UPROPERTY(Transient) TArray<TObjectPtr<UInstancedStaticMeshComponent>> RockISMs;
-	UPROPERTY(Transient) TObjectPtr<UInstancedStaticMeshComponent> IronOre;
-	UPROPERTY(Transient) TObjectPtr<UInstancedStaticMeshComponent> CopperOre;
-	UPROPERTY(Transient) TObjectPtr<UInstancedStaticMeshComponent> Crystals;
 	UPROPERTY(Transient) TObjectPtr<UInstancedStaticMeshComponent> Stars;
 	UPROPERTY(Transient) TObjectPtr<UHierarchicalInstancedStaticMeshComponent> Grass;
 	UPROPERTY(Transient) TObjectPtr<UHierarchicalInstancedStaticMeshComponent> GrassShort;
+	/** Golden summer-dry grass (most of the open land); Grass / GrassShort are the green kind. */
+	UPROPERTY(Transient) TObjectPtr<UHierarchicalInstancedStaticMeshComponent> GrassDry;
+	UPROPERTY(Transient) TObjectPtr<UHierarchicalInstancedStaticMeshComponent> GrassDryShort;
 	UPROPERTY(Transient) TArray<TObjectPtr<UHierarchicalInstancedStaticMeshComponent>> Flowers;
 	UPROPERTY(Transient) TObjectPtr<UInstancedStaticMeshComponent> Pebbles;
 	UPROPERTY(Transient) TObjectPtr<USceneComponent> CloudPivot;
@@ -272,6 +247,8 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UInstancedStaticMeshComponent> DockCollision;
 	UPROPERTY(Transient) TObjectPtr<UPointLightComponent> DockLight;
 	UPROPERTY(Transient) TObjectPtr<APlanetBoat> Boat;
+	UPROPERTY(Transient) TObjectPtr<APlanetPlane> Plane;
+	void SpawnPlane();   // PlanetPlane.cpp
 	bool bHasDock = false;
 	FVector DockT = FVector::ZeroVector;
 	float DockS0 = 0.f, DockS1 = 0.f, BoatS = 0.f, BoatLat = 0.f;
@@ -285,30 +262,31 @@ private:
 	bool IsNearDock(const FVector& UnitDir, float MeterMargin) const;
 	float DockDeckTop(float S) const;
 
-	// Roads and bridges (see PlanetRoads.cpp)
-	UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> RoadMesh;
-	UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> RoadGlow;
-	/** What you walk and drive on: the paving, the bridge decks, parapets and piers. */
-	UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> RoadCollision;
-	UPROPERTY(Transient) TArray<TObjectPtr<UPointLightComponent>> RoadLights;
-	TArray<FRoad> Roads;
 	// Waterways (see PlanetWaterways.cpp)
 	TArray<FWaterway> Waterways;
 	TArray<FVector> WaterSegA, WaterSegB;                  // centre-line segments, on the unit sphere
 	TMap<FIntVector, TArray<int32>> WaterCells;           // segments that come near each cell
 	/** Digs channels so every body of water deep enough for the boat joins the others. Runs before the terrain is built. */
 	void PlanWaterways();
-	float RawHeightAt(const FVector& UnitDir) const;      // the terrain before the channels are dug
-	TArray<FBridge> Bridges;
-	TArray<FVector> RoadPlazas;                           // paved circles around the towers (unit directions)
-	TArray<FVector> RoadLamps;                            // lantern positions, relative to the planet centre
-	TMap<FIntVector, TArray<FIntPoint>> RoadCells;        // (road, sample) by position, for FindRoad
-	TSet<FIntVector> RoadNear;                            // cells with a road in them or next door (quick "no road here")
-	bool RoadAtDir(const FVector& UnitDir, float MarginCm, float* OutTop = nullptr, bool* bOutDeck = nullptr) const;
-	void AddRoadToCells(int32 Road);
-	void BuildRoadMeshes();
-	/** Takes away the trees, bushes, rocks and pebbles standing where a road now runs. */
-	void ClearRoadside();
+	/** Fills every bit of water too small for the lattice PlanWaterways works on (puddles in little dips), up to the ground around it. */
+	void FillPuddles();
+	/** Water on a latitude/longitude grid (NX by NY cells): each wet cell's piece of water (or INDEX_NONE), and each piece's size in cells. */
+	void ScanWater(int32 NX, int32 NY, TArray<int32>& OutPiece, TArray<int32>& OutSize) const;
+	static FVector LatLonCellDir(int32 X, int32 Y, int32 NX, int32 NY);
+	float RawHeightAt(const FVector& UnitDir) const;      // the terrain before the channels are dug (pits already filled)
+	float NoiseHeightAt(const FVector& UnitDir, float PlateauFrac = -1.f) const;    // the bare noise terrain, pits and all (PlateauFrac: land level as a share of TerrainHeight)
+	static constexpr float SitePlateauFrac = 0.45f;   // the land level the villa's site was chosen on; the search keeps using it, so lowering the land doesn't move the house
+	// Small hollows that dipped under the sea (ponds and puddles away from the villa) are filled up to the
+	// land around them: lattice points inside them, the height each is raised to, and a grid to find them.
+	TArray<FVector> PitDirs;
+	TArray<float> PitTarget;
+	TMap<FIntVector, TArray<int32>> PitCells;
+	float PitSpacing = 0.f;
+	int32 NumPitsFilled = 0;
+	float FillPit(const FVector& UnitDir, float H) const;
+	/** FindSpawnDirection, fixed before the pits are filled so filling cannot move the start (and the villa). */
+	bool bSpawnCached = false;
+	FVector SpawnCache = FVector::UpVector;
 	float NightAmount = 0.f;
 	UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> GarageInterior;
 	/** Inward-facing window glass (does not glow at night, unlike the outside faces). */
@@ -326,9 +304,15 @@ private:
 
 	float HeightAt(const FVector& UnitDir) const;           // cm above sea level
 	float NormH(float H) const { return H / TerrainHeight * 2600.f; } // height in design units (26 m relief)
+	/** Height of the open land above sea level (cm): low, so the coasts and banks stay gentle. */
+	float LandPlateau() const { return 0.25f * TerrainHeight; }
+	/** Inland rolling hills (0..1): low, round, golden ones like California's coast ranges. */
+	float HillAt(const FVector& UnitDir, float Continent) const;
 	float SlopeAt(const FVector& UnitDir) const;
 	FLinearColor ColorAt(const FVector& UnitDir, float Height, float Slope) const;
 	float GrassDensityAt(const FVector& UnitDir, float Height, float Slope) const;
+	/** 0 = green (lawn, creek side, damp low ground) to 1 = golden summer-dry grass. */
+	float DrynessAt(const FVector& UnitDir, float Height) const;
 
 	void EnsureGeneratedComponents();
 	void BuildMeshLibrary();
@@ -366,15 +350,16 @@ private:
 	void PlaceOnSurface(UInstancedStaticMeshComponent* ISM, const FVector& Dir, float Yaw, const FVector& Scale, float Sink, const FVector& Tilt = FVector::ZeroVector);
 
 	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMesh>> TreeMeshes;
-	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMesh>> RockMeshes;
 	UPROPERTY(Transient) TObjectPtr<UStaticMesh> BushMesh;
-	UPROPERTY(Transient) TObjectPtr<UStaticMesh> OreMesh;
-	UPROPERTY(Transient) TObjectPtr<UStaticMesh> CrystalMesh;
 	UPROPERTY(Transient) TObjectPtr<UStaticMesh> GrassMesh;
 	UPROPERTY(Transient) TObjectPtr<UStaticMesh> GrassShortMesh;
 	/** The cartoon look's grass: tufts of a few broad, pointed leaves in clean greens (see ApplyStyle). */
 	UPROPERTY(Transient) TObjectPtr<UStaticMesh> GrassToonMesh;
 	UPROPERTY(Transient) TObjectPtr<UStaticMesh> GrassToonShortMesh;
+	UPROPERTY(Transient) TObjectPtr<UStaticMesh> GrassDryMesh;
+	UPROPERTY(Transient) TObjectPtr<UStaticMesh> GrassDryShortMesh;
+	UPROPERTY(Transient) TObjectPtr<UStaticMesh> GrassToonDryMesh;
+	UPROPERTY(Transient) TObjectPtr<UStaticMesh> GrassToonDryShortMesh;
 	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMesh>> FlowerMeshes;
 	UPROPERTY(Transient) TObjectPtr<UStaticMesh> PebbleMesh;
 	UPROPERTY(Transient) TObjectPtr<UStaticMesh> CloudMesh;
@@ -426,8 +411,32 @@ private:
 	TArray<float> HomeLightLevel = { 1.f, 1.f, 1.f, 1.f };
 	/** Spawns the doors, switches, appliances, seats, boards and loose props of the villa (play only). */
 	void SpawnHomeInteractables();
+	/** The everyday things around the villa (PlanetHomeItems.cpp), spawned at the end of SpawnHomeInteractables. */
+	void SpawnEverydayItems(UMaterialInterface* VertexMat);
 public:
+	// ---------- Rooms (PlanetHomeItems.cpp) ----------
+	/** Which room a point is in: an index into the room table (kitchen, hall, ... garage, beach, yard, outdoors). */
+	int32 RoomAt(const FVector& WorldPos) const;
+	static int32 NumRooms();
+	static FString RoomKey(int32 Index);
+	static FString RoomName(int32 Index);
+	/** The villa light zone that lights the room (0 kitchen & hall, 1 living & dining, 2 upstairs, 3 garage; -1 none). */
+	static int32 RoomLightZone(int32 Index);
+	/** A room by its key ("kitchen") or Chinese name ("厨房"); INDEX_NONE if unknown. */
+	static int32 FindRoom(const FString& KeyOrName);
 	/** World transforms of the villa and garage frames (X = front, Y = right, Z = up). */
 	FTransform GetHouseXf() const;
 	FTransform GetGarageXf() const;
+
+	// ---------- For the minimap (safe to call from a worker thread once the world is built) ----------
+	float MapHeightAt(const FVector& UnitDir) const { return HeightAt(UnitDir); }
+	FLinearColor MapGroundColor(const FVector& UnitDir, float Height, float Slope) const { return ColorAt(UnitDir, Height, Slope); }
+	/** Every tree standing: XYZ = world position of its base, W = canopy radius (cm). Game thread. */
+	void GetTreeSpots(TArray<FVector4>& Out) const;
+	/** Is this the ground itself (the terrain mesh), not a building, rock or tree on it? */
+	bool IsTerrain(const UPrimitiveComponent* Comp) const;
+	/** The gravel path across the yard, in the house frame (cm). */
+	void GetHomePath(FVector2D& OutA, FVector2D& OutB) const { OutA = HomePathA; OutB = HomePathB; }
+	/** The dock's deck: unit directions of its two ends and its half width (cm). False when there is no dock. */
+	bool GetDockDeck(FVector& OutDir0, FVector& OutDir1, float& OutHalfWidth) const;
 };

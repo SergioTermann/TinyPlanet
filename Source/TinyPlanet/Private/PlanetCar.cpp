@@ -184,10 +184,7 @@ void APlanetCar::Tick(float DeltaSeconds)
 	{
 		const FVector Target = Start + Delta;
 		const FVector Nose = Target + Fwd * FMath::Sign(Speed) * HalfLength;
-		// A bridge carries the car over the water, as long as it is up on the deck and not on the beach underneath
-		float RoadTop = 0.f;
-		const bool bOnRoad = P->FindRoad(Nose, 40.f, &RoadTop) && (Start - Center).Size() - P->GetRadius() - RideHeight > RoadTop - 120.f;
-		if (P->IsUnderwater(Nose) && !bOnRoad)
+		if (P->IsUnderwater(Nose))
 		{
 			Speed = -Speed * 0.2f;   // shoreline: no driving into the sea (roll back a little)
 		}

@@ -21,7 +21,7 @@ namespace PlanetActions
 		{ TEXT("从背包取出"), TEXT("取出"), TEXT("把最后放进背包的东西拿到手上"),                                 FLinearColor(1.f, 0.66f, 0.3f) },
 		{ TEXT("放下"),     TEXT("放下"),   TEXT("把手里的东西轻轻放在面前的地上 / 桌上"),                        FLinearColor(0.75f, 0.8f, 0.9f) },
 		{ TEXT("丢掉"),     TEXT("丢掉"),   TEXT("把手里的东西扔出去；空手时从背包里拿一件扔掉"),                 FLinearColor(1.f, 0.48f, 0.42f) },
-		{ TEXT("跳跃"),     TEXT("跳跃"),   TEXT("跳起来（空中再按 = 喷气背包推一下）"),                           FLinearColor(0.7f, 0.7f, 1.f) },
+		{ TEXT("跳跃"),     TEXT("跳跃"),   TEXT("跳起来（按住 = 喷气背包一直往上飞，松开后展翼滑翔下来）"),                           FLinearColor(0.7f, 0.7f, 1.f) },
 		{ TEXT("使用"),     TEXT("使用"),   TEXT("和 E 一样：使用对着的东西、手里的东西，或上车 / 上船"),         FLinearColor(1.f, 0.86f, 0.4f) },
 	};
 	const FActionInfo& Get(int32 Index) { return Infos[FMath::Clamp(Index, 0, Num - 1)]; }

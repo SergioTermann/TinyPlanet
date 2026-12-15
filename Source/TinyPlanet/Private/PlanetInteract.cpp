@@ -11,6 +11,7 @@
 #include "Components/SphereComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/PointLightComponent.h"
+#include "Components/SpotLightComponent.h"
 #include "Camera/CameraComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/Canvas.h"
@@ -31,6 +32,10 @@
 #include "Styling/CoreStyle.h"
 #include "Fonts/SlateFontInfo.h"
 #include "PlanetFont.h"
+#include "Misc/FileHelper.h"
+#include "Framework/Application/SlateApplication.h"
+#include "Fonts/FontMeasure.h"
+#include "Rendering/SlateRenderer.h"
 
 namespace PlanetInteractDetail
 {
@@ -219,6 +224,79 @@ void APlanetProp::Init(APlanetWorld* InPlanet, const FSpec& InSpec, const FTrans
 		PartComps.Add(P.Mesh ? AddMesh(Visual, P.Mesh, MID, false) : nullptr);
 	}
 	ApplyOpen();
+
+	// A torch's beam, a candle flame's glow, a kettle's power light: off until it is switched on
+	if (Spec.LightIntensity > 0.f)
+	{
+		ULocalLightComponent* L = nullptr;
+		if (Spec.bSpotLight)
+		{
+			USpotLightComponent* Spot = NewObject<USpotLightComponent>(this, TEXT("Lamp"));
+			Spot->SetInnerConeAngle(12.f);
+			Spot->SetOuterConeAngle(26.f);
+			L = Spot;
+		}
+		else
+		{
+			L = NewObject<UPointLightComponent>(this, TEXT("Lamp"));
+		}
+		L->SetupAttachment(Visual);
+		L->SetRelativeLocation(Spec.LightOffset);
+		L->SetIntensityUnits(ELightUnits::Candelas);
+		L->SetIntensity(Spec.LightIntensity);
+		L->SetLightColor(Spec.LightColor);
+		L->SetAttenuationRadius(Spec.LightRadius);
+		L->SetCastShadows(Spec.bSpotLight);
+		L->SetVisibility(false);
+		L->RegisterComponent();
+		Lamp = L;
+	}
+}
+
+void APlanetProp::UpdateLamp(float DeltaSeconds)
+{
+	if (!Lamp) return;
+	const bool bOn = IsActive() && !bBroken && !bEaten && !bStashed;
+	if (Lamp->IsVisible() != bOn) Lamp->SetVisibility(bOn);
+	if (bOn && Spec.bFlicker)
+	{
+		LampPhase += DeltaSeconds;
+		const float F = 0.82f + 0.1f * FMath::Sin(LampPhase * 13.f) + 0.08f * FMath::Sin(LampPhase * 31.f + 1.3f);
+		Lamp->SetIntensity(Spec.LightIntensity * F);
+	}
+}
+
+void APlanetProp::SetActive(bool bOn, APlanetCharacter* By)
+{
+	if (!CanSwitch() || bBroken || bEaten || bStashed) return;
+	if (Spec.bUseOpens)
+	{
+		if (bOpen == bOn) return;
+		SetOpen(bOn);
+	}
+	else
+	{
+		if (bActive == bOn) return;
+		bActive = bOn;
+	}
+	if (By && Spec.UseLines.Num() > 0) By->Toast(FormatUseLine(Spec.UseLines[bOn ? 0 : FMath::Min(1, Spec.UseLines.Num() - 1)]));
+	UpdateLamp(0.f);
+}
+
+FString APlanetProp::FormatUseLine(const FString& Line) const
+{
+	FString Out = Line;
+	if (Planet)
+	{
+		const FDateTime T = Planet->GetClockLocalTime();
+		static const TCHAR* Week[] = { TEXT("一"), TEXT("二"), TEXT("三"), TEXT("四"), TEXT("五"), TEXT("六"), TEXT("日") };
+		Out.ReplaceInline(TEXT("{time}"), *FString::Printf(TEXT("%02d:%02d"), T.GetHour(), T.GetMinute()));
+		Out.ReplaceInline(TEXT("{date}"), *FString::Printf(TEXT("%d 月 %d 日 星期%s"), T.GetMonth(), T.GetDay(), Week[int32(T.GetDayOfWeek())]));
+		Out.ReplaceInline(TEXT("{place}"), *Planet->GetClockPlaceName());
+	}
+	Out.ReplaceInline(TEXT("{n}"), *FString::FromInt(UseCount));
+	Out.ReplaceInline(TEXT("{name}"), *DisplayName);
+	return Out;
 }
 
 void APlanetProp::ApplyOpen()
@@ -301,6 +379,7 @@ void APlanetProp::RespawnAtHome()
 {
 	if (bIsHeld) return;
 	SetOpen(false, nullptr, true);
+	bActive = false;
 	SetActorHiddenInGame(false);
 	SetActorEnableCollision(true);
 	Body->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
@@ -475,6 +554,7 @@ void APlanetProp::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 	if (!Planet || !Body || bStashed) return;
+	UpdateLamp(DeltaSeconds);
 
 	// Lids and covers swing open and shut
 	const float OpenTarget = bOpen ? 1.f : 0.f;
@@ -583,6 +663,10 @@ FString APlanetProp::GetUsePrompt(const APlanetCharacter* By) const
 	case EPlanetPropUse::Drink:  return TEXT("喝一口");
 	case EPlanetPropUse::Remote: return TEXT("按遥控器 (换台)");
 	case EPlanetPropUse::Read:   return bOpen ? TEXT("翻到下一页") : TEXT("翻开看看");
+	case EPlanetPropUse::Action:
+		if (bBroken) return FString();
+		if (CanSwitch() && IsActive() && !Spec.UseVerbOff.IsEmpty()) return Spec.UseVerbOff;
+		return Spec.UseVerb;
 	default: return FString();
 	}
 }
@@ -613,6 +697,18 @@ void APlanetProp::Use(APlanetCharacter* By)
 		{
 			if (!TV->IsOn()) TV->Toggle();
 			else TV->NextChannel();
+		}
+		break;
+	case EPlanetPropUse::Action:
+		if (bBroken) break;
+		++UseCount;
+		if (CanSwitch())
+		{
+			SetActive(!IsActive(), By);
+		}
+		else if (By && Spec.UseLines.Num() > 0)
+		{
+			By->Toast(FormatUseLine(Spec.UseLines[(UseCount - 1) % Spec.UseLines.Num()]));
 		}
 		break;
 	case EPlanetPropUse::Read:
@@ -1073,6 +1169,15 @@ void APlanetBoard::Init(APlanetWorld* InPlanet, const FSpec& InSpec, const FTran
 	Camera->RegisterComponent();
 	Camera->SetWorldTransform(CameraXf);
 
+	if (Spec.bTyped)
+	{
+		// Typed board: the text file is the board
+		if (!FFileHelper::LoadFileToString(TypedText, *SavePath())) TypedText = Spec.DefaultText;
+		TypedText.ReplaceInline(TEXT("\r\n"), TEXT("\n"));
+		RedrawTyped();
+		return;
+	}
+
 	// Pick up where the last session left off
 	UTexture2D* Saved = FPaths::FileExists(SavePath()) ? FImageUtils::ImportFileAsTexture2D(SavePath()) : nullptr;
 	if (Saved)
@@ -1096,6 +1201,7 @@ void APlanetBoard::EndPlay(const EEndPlayReason::Type Reason)
 
 FString APlanetBoard::GetUsePrompt(const APlanetCharacter* By) const
 {
+	if (Spec.bTyped) return TEXT("编辑文字");
 	return Spec.bChalk ? TEXT("用粉笔写字") : (Spec.bRuled ? TEXT("坐下写字") : TEXT("写字 / 画画"));
 }
 
@@ -1216,17 +1322,161 @@ void APlanetBoard::DrawText(const FString& Text, const FVector2D& UV, float Heig
 
 void APlanetBoard::Clear()
 {
+	if (Spec.bTyped) { SetTypedText(FString()); return; }
 	DrawBackground();
 	bDirty = true;
 }
 
+namespace PlanetBoardText
+{
+	/** Characters that may break a line anywhere (CJK, kana, hangul, full-width forms). */
+	bool IsWide(TCHAR Ch) { return Ch >= 0x2E80 && !(Ch >= 0xFF61 && Ch <= 0xFFDC); }
+	/** Punctuation that must not start a line. */
+	bool NoLineStart(TCHAR Ch)
+	{
+		static const FString Closers = TEXT("，。、；：！？）》」』】〕…—,.;:!?)]}%’”");
+		int32 Idx;
+		return Closers.FindChar(Ch, Idx);
+	}
+
+	/** Greedy word wrap: Latin words stay whole when they can, CJK breaks between any two characters. */
+	void Wrap(const FString& Text, const FSlateFontInfo& Font, float MaxW, TArray<FString>& Out)
+	{
+		const TSharedRef<FSlateFontMeasure> M = FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
+		auto Width = [&](const FString& P, int32 Start, int32 Num) { return float(M->Measure(P.Mid(Start, Num), Font).X); };
+		TArray<FString> Paras;
+		Text.ParseIntoArray(Paras, TEXT("\n"), false);
+		for (FString P : Paras)
+		{
+			P.ReplaceInline(TEXT("\r"), TEXT(""));
+			P.ReplaceInline(TEXT("\t"), TEXT("    "));
+			int32 Start = 0;
+			if (P.IsEmpty()) { Out.Add(FString()); continue; }
+			while (Start < P.Len())
+			{
+				const int32 Left = P.Len() - Start;
+				if (Width(P, Start, Left) <= MaxW) { Out.Add(P.Mid(Start)); break; }
+				// Longest prefix that fits (binary search on its length)
+				int32 Lo = 1, Hi = Left;
+				while (Lo < Hi)
+				{
+					const int32 Mid = (Lo + Hi + 1) / 2;
+					if (Width(P, Start, Mid) <= MaxW) Lo = Mid; else Hi = Mid - 1;
+				}
+				int32 N = Lo;
+				const int32 Next = Start + N;   // first character of the next line
+				if (Next < P.Len())
+				{
+					const TCHAR A = P[Next - 1], Bc = P[Next];
+					if (!IsWide(A) && !IsWide(Bc) && !FChar::IsWhitespace(A) && !FChar::IsWhitespace(Bc))
+					{
+						// In the middle of a word: go back to the last space, if the line has one
+						for (int32 k = Next - 1; k > Start; --k)
+						{
+							if (FChar::IsWhitespace(P[k]) || IsWide(P[k])) { N = k + 1 - Start; break; }
+						}
+					}
+					else if (NoLineStart(Bc) && N > 1)
+					{
+						--N;   // keep the comma with its sentence
+					}
+				}
+				Out.Add(P.Mid(Start, N).TrimEnd());
+				Start += N;
+				while (Start < P.Len() && P[Start] == TEXT(' ')) ++Start;
+			}
+		}
+	}
+}
+
+void APlanetBoard::SetTypedText(const FString& InText)
+{
+	FString T = InText.Left(MaxTypedChars);
+	T.ReplaceInline(TEXT("\r\n"), TEXT("\n"));
+	if (T == TypedText) return;
+	TypedText = MoveTemp(T);
+	RedrawTyped();
+	bDirty = true;
+}
+
+void APlanetBoard::RedrawTyped()
+{
+	if (!RT) return;
+	UKismetRenderingLibrary::ClearRenderTarget2D(this, RT, Spec.Paper);
+	const float Ppc = Spec.PixelsPerCm;
+	const FLinearColor InkCol = GetInkColor();
+	const bool bMeasure = FSlateApplication::IsInitialized();
+	Paint([&](UCanvas* C, const FVector2D& Size)
+	{
+		const float Margin = FMath::Clamp(Spec.Size.Y * 0.06f, 2.f, 9.f) * Ppc;
+		float Top = Margin;
+		if (!Spec.Heading.IsEmpty())
+		{
+			// Title strip across the top, in the board's own colours
+			const float HH = FMath::Clamp(Spec.Size.Y * 0.13f, 4.f, 16.f) * Ppc;
+			FCanvasTileItem Strip(FVector2D::ZeroVector, FVector2D(Size.X, HH), Spec.HeadingColor);
+			Strip.BlendMode = SE_BLEND_Opaque;
+			C->DrawItem(Strip);
+			const FSlateFontInfo HF = PlanetFont::Get(HH * 0.55f * 0.75f, true);
+			FCanvasTextItem Title(FVector2D(Size.X * 0.5f, HH * 0.5f), FText::FromString(Spec.Heading), HF, Spec.bChalk ? InkCol : Spec.Paper);
+			Title.bCentreX = true;
+			Title.bCentreY = true;
+			Title.BlendMode = SE_BLEND_Translucent;
+			C->DrawItem(Title);
+			Top = HH + Margin * 0.7f;
+		}
+		const float MaxW = Size.X - Margin * 2.f;
+		const float AvailH = Size.Y - Top - Margin * 0.8f;
+
+		// Shrink the letters until the whole text fits (down to a quarter of the normal size)
+		TArray<FString> Lines;
+		float Cm = Spec.TextCm;
+		const float MinCm = FMath::Max(1.2f, Spec.TextCm * 0.25f);
+		for (int32 Pass = 0; Pass < 16; ++Pass)
+		{
+			Lines.Reset();
+			const FSlateFontInfo F = PlanetFont::Get(Cm * Ppc * 0.75f);
+			if (bMeasure) PlanetBoardText::Wrap(TypedText, F, MaxW, Lines);
+			else TypedText.ParseIntoArray(Lines, TEXT("\n"), false);
+			if (Lines.Num() * Cm * Ppc * 1.3f <= AvailH || Cm <= MinCm) break;
+			Cm = FMath::Max(MinCm, Cm * 0.88f);
+		}
+		const float Px = Cm * Ppc, LineH = Px * 1.3f;
+		const int32 Fit = FMath::Max(1, FMath::FloorToInt(AvailH / LineH));
+		bOverflow = Lines.Num() > Fit;
+		if (bOverflow)
+		{
+			Lines.SetNum(Fit);
+			Lines.Last() += TEXT("…");
+		}
+		const FSlateFontInfo F = PlanetFont::Get(Px * 0.75f);
+		for (int32 i = 0; i < Lines.Num(); ++i)
+		{
+			if (Lines[i].IsEmpty()) continue;
+			FCanvasTextItem Item(FVector2D(Margin, Top + i * LineH), FText::FromString(Lines[i]), F, InkCol);
+			Item.BlendMode = SE_BLEND_Translucent;
+			C->DrawItem(Item);
+		}
+		FittedCm = Cm;
+		DrawnLines = Lines.Num();
+	});
+}
+
 FString APlanetBoard::SavePath() const
 {
-	return FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("Boards"), Spec.SaveKey + TEXT(".png"));
+	return FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("Boards"), Spec.SaveKey + (Spec.bTyped ? TEXT(".txt") : TEXT(".png")));
 }
 
 void APlanetBoard::Save()
 {
+	if (Spec.bTyped)
+	{
+		if (!bDirty) return;
+		IFileManager::Get().MakeDirectory(*FPaths::GetPath(SavePath()), true);
+		FFileHelper::SaveStringToFile(TypedText, *SavePath(), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+		bDirty = false;
+		return;
+	}
 	if (!bDirty || !RT) return;
 	const FString Path = SavePath();
 	IFileManager::Get().MakeDirectory(*FPaths::GetPath(Path), true);

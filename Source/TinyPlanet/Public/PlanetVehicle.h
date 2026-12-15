@@ -7,7 +7,7 @@
 class APlanetWorld;
 
 /**
- * Something the player can get into with E and drive: the car or the boat.
+ * Something the player can get into with E and drive: the car, the boat or the plane.
  * The character only talks to this interface (input, entering, getting out).
  */
 UCLASS(Abstract)
@@ -21,7 +21,7 @@ public:
 		Driver = InDriver;
 		if (!Driver)
 		{
-			Throttle = Steer = 0.f;
+			Throttle = Steer = Lift = 0.f;
 			bHandbrake = bBoost = false;
 		}
 	}
@@ -29,6 +29,9 @@ public:
 	void SetDriveInput(float InThrottle, float InSteer) { Throttle = InThrottle; Steer = InSteer; }
 	void SetHandbrake(bool bOn) { bHandbrake = bOn; }
 	void SetBoost(bool bOn) { bBoost = bOn; }
+	/** Climb (+1) / dive (-1): only the plane uses it (Space / Ctrl). */
+	void SetLift(float InLift) { Lift = FMath::Clamp(InLift, -1.f, 1.f); }
+	float GetLift() const { return Lift; }
 	float GetSpeedKmh() const { return FMath::Abs(Speed) * 0.036f; }
 	float GetThrottle() const { return Throttle; }
 	float GetSteer() const { return Steer; }
@@ -46,14 +49,20 @@ public:
 	virtual FVector GetDriverEyeOffset() const { return GetSeatOffset() + FVector(0.f, 0.f, 75.f); }
 	/** How close the player has to be to get in. */
 	virtual float GetEnterRadius() const { return 380.f; }
-	/** "car" / "boat" for the HUD. */
+	/** How far back the chase camera sits while driving it. */
+	virtual float GetChaseDistance() const { return 950.f; }
+	/** Off the ground (the plane in flight). */
+	virtual bool IsAirborne() const { return false; }
+	/** Height above sea level, for the HUD (only the plane reports one). */
+	virtual float GetAltitudeMeters() const { return 0.f; }
+	/** "car" / "boat" / "plane" for the HUD. */
 	virtual const TCHAR* GetNoun() const { return TEXT("vehicle"); }
 
 	/** Puts it back where it started (the garage, the dock), standing still. The driver, if any, comes along. */
 	void ReturnToStart()
 	{
 		if (!bHasStart) return;
-		Throttle = Steer = Speed = 0.f;
+		Throttle = Steer = Speed = Lift = 0.f;
 		bHandbrake = bBoost = false;
 		SetActorTransform(StartAt, false, nullptr, ETeleportType::TeleportPhysics);
 		OnPlaced();
@@ -61,7 +70,7 @@ public:
 	/** Puts it down somewhere else, standing still. The driver, if any, comes along. */
 	void PlaceAt(const FTransform& At)
 	{
-		Throttle = Steer = Speed = 0.f;
+		Throttle = Steer = Speed = Lift = 0.f;
 		bHandbrake = bBoost = false;
 		SetActorTransform(At, false, nullptr, ETeleportType::TeleportPhysics);
 		OnPlaced();
@@ -81,6 +90,7 @@ protected:
 	float Throttle = 0.f;
 	float Steer = 0.f;
 	float Speed = 0.f;        // cm/s along the heading (negative = reversing)
+	float Lift = 0.f;
 	bool bHandbrake = false;
 	bool bBoost = false;
 };
