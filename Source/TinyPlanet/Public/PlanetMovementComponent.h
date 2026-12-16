@@ -36,7 +36,11 @@ public:
 	static float PushSpeedFor(float Mass) { return FMath::Lerp(170.f, 55.f, FMath::Clamp((Mass - 0.5f) / 7.5f, 0.f, 1.f)); }
 
 	void UpdatePlanetGravity();
+	/** The planet you are on (the nearer one). */
 	APlanetWorld* GetPlanet() const { return Planet.Get(); }
+	/** The home planet, whichever one you stand on: home, vehicles, the map, the clock and the look live there. */
+	APlanetWorld* GetHomePlanet() const;
+	bool IsOnSatellite() const;
 
 private:
 	TWeakObjectPtr<APlanetWorld> Planet;

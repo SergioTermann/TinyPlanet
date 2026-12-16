@@ -19,6 +19,7 @@
 #include "Engine/CollisionProfile.h"
 #include "Engine/World.h"
 #include "Kismet/GameplayStatics.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Async/ParallelFor.h"
 
 namespace PlanetNoise
@@ -229,6 +230,7 @@ void APlanetWorld::EnsureGeneratedComponents()
 
 float APlanetWorld::HeightAt(const FVector& D) const
 {
+	if (bSatellite) return SatHeightAt(D);   // PlanetSatellite.cpp
 	float H = RawHeightAt(D);
 	if (WaterCells.Num() > 0)
 	{
@@ -322,6 +324,7 @@ float APlanetWorld::SlopeAt(const FVector& D) const
 
 FLinearColor APlanetWorld::ColorAt(const FVector& D, float H, float Slope) const
 {
+	if (bSatellite) return SatColorAt(D, H, Slope);
 	using namespace PlanetNoise;
 	const FVector Off = OffsetForSeed(Seed + 7);
 	const float V = Fbm(D * 9.f + Off, 2);           // patchiness
@@ -405,6 +408,7 @@ FVector APlanetWorld::GetSurfacePoint(const FVector& Direction) const
 
 FVector APlanetWorld::FindSpawnDirection() const
 {
+	if (bSatellite) return SatSiteDir.IsNearlyZero() ? FVector::UpVector : SatSiteDir;
 	if (bSpawnCached) return SpawnCache;
 	FRandomStream R(Seed + 99);
 	FVector Best = FVector::UpVector;
@@ -1152,9 +1156,10 @@ void APlanetWorld::UpdateExposure()
 	// a view full of dark sea until the water turns pale turquoise. A little range is left for interiors.
 	if (!PostProcess || !Sun) return;
 	FVector Up = FindSpawnDirection();
+	const APlanetWorld* Under = ViewerPlanet();   // two planets: the one you are on
 	if (const APawn* Pawn = UGameplayStatics::GetPlayerPawn(this, 0))
 	{
-		Up = (Pawn->GetActorLocation() - GetActorLocation()).GetSafeNormal();
+		Up = (Pawn->GetActorLocation() - Under->GetActorLocation()).GetSafeNormal();
 	}
 	const float Day = FMath::SmoothStep(-0.15f, 0.25f, (float)FVector::DotProduct(Up, -Sun->GetForwardVector()));
 	DayFactor = Day;
@@ -1321,13 +1326,23 @@ void APlanetWorld::UpdateStarBrightness()
 {
 	if (!StarMID) return;
 	FVector Up = FindSpawnDirection();
-	if (const APawn* Pawn = UGameplayStatics::GetPlayerPawn(this, 0))
+	const APlanetWorld* Under = ViewerPlanet();
+	float Altitude = 0.f;
+	if (const APlayerCameraManager* Cam = UGameplayStatics::GetPlayerCameraManager(this, 0))
 	{
-		Up = (Pawn->GetActorLocation() - GetActorLocation()).GetSafeNormal();
+		const FVector Rel = Cam->GetCameraLocation() - Under->GetActorLocation();
+		Up = Rel.GetSafeNormal();
+		Altitude = Rel.Size() - Under->Radius;
+	}
+	else if (const APawn* Pawn = UGameplayStatics::GetPlayerPawn(this, 0))
+	{
+		Up = (Pawn->GetActorLocation() - Under->GetActorLocation()).GetSafeNormal();
 	}
 	const FVector ToSun = -Sun->GetForwardVector();
 	const float Elev = FVector::DotProduct(Up, ToSun);
-	const float Intensity = FMath::Lerp(30.f, 0.f, FMath::SmoothStep(-0.2f, 0.12f, Elev));
+	// Out in space (the rocket ride) the stars are out by day too
+	const float Space = FMath::SmoothStep(60000.f, 130000.f, Altitude);
+	const float Intensity = FMath::Max(FMath::Lerp(30.f, 0.f, FMath::SmoothStep(-0.2f, 0.12f, Elev)), 30.f * Space);
 	StarMID->SetScalarParameterValue(TEXT("Intensity"), Intensity);
 	// Opaque star quads would show as dark specks against the day sky: hide them entirely.
 	if (Stars) Stars->SetVisibility(Intensity > 0.5f);
@@ -1337,29 +1352,14 @@ void APlanetWorld::UpdateStarBrightness()
 
 void APlanetWorld::Generate()
 {
+	if (bSatellite) { GenerateSatellite(); return; }   // PlanetSatellite.cpp
 	EnsureGeneratedComponents();
 	bHasHome = false;
 	bHasDock = false;
 	bSpawnCached = false;
 
-	// Atmosphere scaled down to a tiny planet (units are km)
-	const float RadiusKm = Radius / 100000.f;
-	const float K = 0.15f / FMath::Max(RadiusKm, 0.1f);  // tuned for 150 m
-	Atmosphere->BottomRadius = FMath::Max(0.1f, RadiusKm * 0.995f);
-	Atmosphere->AtmosphereHeight = 1.5f / K;
-	Atmosphere->RayleighExponentialDistribution = 0.22f / K;
-	// RayleighScattering stays at the engine default colour; the scale is the per-km coefficient.
-	// Earth is 0.033/km over an 8 km scale height; this keeps a similar optical depth over the
-	// compressed 220 m one, so the sky is a clear blue rather than the grey of very thick air.
-	Atmosphere->RayleighScatteringScale = 4.2f * K;
-	Atmosphere->MieExponentialDistribution = 0.04f / K;
-	Atmosphere->MieScatteringScale = 0.14f * K;
-	Atmosphere->MieAbsorptionScale = 0.01f * K;
-	Atmosphere->MultiScatteringFactor = 1.f;
-	// A shade brighter than physical, so the daytime sky reads as open blue rather than dusk.
-	Atmosphere->SkyLuminanceFactor = FLinearColor(2.1f, 2.2f, 2.4f);
-	Atmosphere->AerialPespectiveViewDistanceScale = 0.4f;
-	Atmosphere->MarkRenderStateDirty();
+	SkyOn = nullptr;
+	TuneAtmosphere(this);
 
 	BuildMeshLibrary();
 	PlanWaterways();
@@ -1557,12 +1557,19 @@ void APlanetWorld::BeginPlay()
 	{
 		Generate();
 	}
+	if (bSatellite)
+	{
+		SetActorTickEnabled(false);   // nothing moves on it by itself; the home planet runs the sky
+		return;
+	}
 	SpawnCar();
 	SpawnBoat();
 	SpawnPlane();
 	SpawnSkyDeck();
 	SpawnHomeInteractables();
 	SpawnInfoScreen();
+	SpawnSatellite();        // PlanetSatellite.cpp
+	SpawnRocketStations();   // PlanetRocket.cpp
 }
 
 void APlanetWorld::Tick(float DeltaSeconds)
@@ -1582,6 +1589,7 @@ void APlanetWorld::Tick(float DeltaSeconds)
 	{
 		CloudPivot->AddLocalRotation(FQuat(FVector(0.2f, 0.f, 1.f).GetSafeNormal(), FMath::DegreesToRadians(CloudDriftSpeed * DeltaSeconds)));
 	}
+	UpdateSkyForViewer();
 	UpdateStarBrightness();
 	UpdateExposure();
 	UpdateHomeLights();

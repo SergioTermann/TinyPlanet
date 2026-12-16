@@ -8,6 +8,7 @@
 // "-" and "=" zoom out and in.
 
 #include "PlanetHUD.h"
+#include "PlanetRocket.h"
 #include "PlanetWorld.h"
 #include "PlanetCharacter.h"
 #include "PlanetWaypoint.h"
@@ -339,7 +340,7 @@ void APlanetHUD::DrawMiniMap(APlanetWorld* Planet, const APlanetCharacter* C)
 	// The villa and the dock are built a moment after the planet: repaint when they appear
 	FVector DockA, DockB;
 	float DockW = 0.f;
-	const int32 Stamp = (Planet->HasHome() ? 1000 : 0) + (Planet->GetDockDeck(DockA, DockB, DockW) ? 2000 : 0);
+	const int32 Stamp = (Planet->HasHome() ? 1000 : 0) + (Planet->GetDockDeck(DockA, DockB, DockW) ? 2000 : 0) + (Planet->IsSatellite() ? 4000 : 0);
 	bool bRepaint = !MiniTex || !FMath::IsNearlyEqual(MiniShown.Half, WantHalf) || MiniShown.Stamp != Stamp;
 	if (!bRepaint) bRepaint = MiniProject(MeDir, MiniShown.Up, MiniShown.North, MiniShown.East, Rad).Size() > WantView * MiniReanchor;
 	if (bRepaint && !MiniJob.IsValid() && LocalE.IsNormalized())
@@ -494,10 +495,33 @@ void APlanetHUD::DrawMiniMap(APlanetWorld* Planet, const APlanetCharacter* C)
 		}
 	}
 
-	// ---- Towers ----
+	// ---- The rocket station on this planet ----
+	if (const APlanetRocketStation* St = Planet->GetRocketStation())
+	{
+		const FVector2D P = WorldToScreen(St->GetActorLocation());
+		const FLinearColor RocketCol(1.f, 0.5f, 0.28f);
+		if (Inside(P, 8.f * S))
+		{
+			if (FVector2D::Distance(P, Mc) > 16.f * S)
+			{
+				Tri(P + FVector2D(0.f, -8.f) * S, P + FVector2D(-3.5f, 3.f) * S, P + FVector2D(3.5f, 3.f) * S, RocketCol);
+				Tri(P + FVector2D(-3.5f, 3.f) * S, P + FVector2D(-6.f, 6.f) * S, P + FVector2D(-2.f, 3.f) * S, RocketCol);
+				Tri(P + FVector2D(3.5f, 3.f) * S, P + FVector2D(2.f, 3.f) * S, P + FVector2D(6.f, 6.f) * S, RocketCol);
+				if (MiniZoom < 2) Text(TEXT("火箭站"), P.X, P.Y + 7.f * S, 8.f, RocketCol, true, true);
+			}
+		}
+		else
+		{
+			const FVector2D Lp = RimPin(P, RocketCol);
+			const float Dist = Rad * FMath::Acos(FMath::Clamp(float(FVector::DotProduct(MeDir, (St->GetActorLocation() - PCtr).GetSafeNormal())), -1.f, 1.f)) / 100.f;
+			Text(FString::Printf(TEXT("火箭站 %.0fm"), Dist), Lp.X, Lp.Y - 6.f * S, 8.f, RocketCol, true, true);
+		}
+	}
+
+	// ---- Towers (on the home planet) ----
 	for (const APlanetWaypoint* W : C->Waypoints)
 	{
-		if (!W) continue;
+		if (!W || Planet->IsSatellite()) continue;
 		const bool bLit = W->IsActive();
 		const FVector2D P = WorldToScreen(W->GetActorLocation());
 		const FLinearColor Col = bLit ? FLinearColor(0.3f, 0.87f, 1.f) : FLinearColor(0.78f, 0.83f, 0.84f);

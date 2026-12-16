@@ -164,8 +164,8 @@ void APlanetPlayerController::LayoutTouch()
 				const FMore Items[] = {
 					{ "Home", TEXT("回家"), EKeys::H }, { "Boat", TEXT("去码头"), EKeys::B },
 					{ "Plane", TEXT("去飞机"), EKeys::J }, { "Sky", TEXT("去空中平台"), EKeys::K },
+					{ "Rocket", TEXT("去火箭站"), EKeys::L }, { "Style", TEXT("画风"), EKeys::P },
 					{ "Inspect", TEXT("观察"), EKeys::X }, { "Open", TEXT("打开/合上"), EKeys::Z },
-					{ "Style", TEXT("画风"), EKeys::P },
 					{ "Page", TEXT("生活技能"), EKeys::G }, { "Time", TEXT("按住快进"), EKeys::T },
 					{ "MiniIn", TEXT("小地图 +"), EKeys::Equals }, { "MiniOut", TEXT("小地图 −"), EKeys::Hyphen },
 				};

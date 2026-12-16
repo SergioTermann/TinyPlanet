@@ -21,6 +21,8 @@ class APlanetCar;
 class APlanetBoat;
 class APlanetPlane;
 class APlanetSkyDeck;
+class APlanetRocketStation;
+class APlanetRocket;
 
 /**
  * A small procedural planet in the spirit of Dyson Sphere Program:
@@ -71,7 +73,27 @@ public:
 	/** The drivable car (spawned at play time; null in the editor). */
 	APlanetCar* GetCar() const { return Car; }
 	/** 0 by day, 1 at night (at the villa). */
-	float GetNightAmount() const { return NightAmount; }
+	float GetNightAmount() const { return bSatellite ? GetNightAt(GetActorLocation() + FindSpawnDirection() * Radius) : NightAmount; }
+
+	// ---------- Two planets (see PlanetSatellite.cpp) ----------
+	/** The second planet: a red desert world about 3 km away, reached by rocket. It has no sun, sky, clock or
+	 *  look of its own: the home planet's sun lights it and the home planet's atmosphere moves over to it while
+	 *  you are there. */
+	UPROPERTY(EditAnywhere, Category = "Planet")
+	bool bSatellite = false;
+	bool IsSatellite() const { return bSatellite; }
+	/** The home planet (the one with the villa, the clock and the look). */
+	static APlanetWorld* FindMain(const UObject* Context);
+	/** The planet whose ground is nearest to a point: whose gravity applies there. */
+	static APlanetWorld* FindNearest(const UObject* Context, const FVector& WorldPos);
+	FString GetPlanetName() const { return bSatellite ? FString(TEXT("赤砂星")) : FString(TEXT("小星球")); }
+	/** 0 by day .. 1 at night at any point on either planet (from the home planet's sun). */
+	float GetNightAt(const FVector& WorldPos) const;
+	APlanetWorld* GetSatellite() const { return Satellite; }
+	APlanetRocketStation* GetRocketStation() const { return RocketStation; }
+	APlanetRocket* GetRocket() const;
+	/** Satellite only: straight up at its rocket station (set by the home planet before it is built). */
+	FVector SatSiteDir = FVector::ZeroVector;
 	/** True where the ground is under the sea. */
 	bool IsUnderwater(const FVector& WorldPos) const;
 
@@ -254,6 +276,27 @@ private:
 	UPROPERTY(Transient) TObjectPtr<APlanetSkyDeck> SkyDeck;
 	void SpawnSkyDeck();   // PlanetSkyDeck.cpp
 	void SpawnInfoScreen();   // PlanetInfoScreen.cpp: Beijing time and weather by the front door
+
+	// Two planets (PlanetSatellite.cpp)
+	UPROPERTY(Transient) TObjectPtr<APlanetWorld> Satellite;
+	UPROPERTY(Transient) TObjectPtr<APlanetRocketStation> RocketStation;
+	UPROPERTY(Transient) TObjectPtr<APlanetRocket> Rocket;
+	UPROPERTY(Transient) TArray<TObjectPtr<UInstancedStaticMeshComponent>> SatRocks;
+	UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> SatDecor;     // crystals and arches (looks; collision on the solid parts)
+	UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> SatGlow;
+	TWeakObjectPtr<APlanetWorld> SkyOn;      // which planet the atmosphere is wrapped round now
+	void SpawnSatellite();
+	void SpawnRocketStations();
+	void GenerateSatellite();
+	void ScatterSatellite();
+	void UpdateSkyForViewer();
+	float SatHeightAt(const FVector& UnitDir) const;
+	FLinearColor SatColorAt(const FVector& UnitDir, float H, float Slope) const;
+	void TuneAtmosphere(const APlanetWorld* For);
+	/** The planet the viewer (camera) is nearer to: this one or the satellite. */
+	const APlanetWorld* ViewerPlanet() const;
+	float SatSiteH = 0.f;
+	TArray<FVector4> SatCraters;   // direction (xyz) and radius in cm (w); depth is a fifth of the radius
 	bool bHasDock = false;
 	FVector DockT = FVector::ZeroVector;
 	float DockS0 = 0.f, DockS1 = 0.f, BoatS = 0.f, BoatLat = 0.f;

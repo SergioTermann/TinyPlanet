@@ -9,6 +9,16 @@ UPlanetMovementComponent::UPlanetMovementComponent()
 	bOrientRotationToMovement = true;
 }
 
+APlanetWorld* UPlanetMovementComponent::GetHomePlanet() const
+{
+	return APlanetWorld::FindMain(this);
+}
+
+bool UPlanetMovementComponent::IsOnSatellite() const
+{
+	return Planet.IsValid() && Planet->IsSatellite();
+}
+
 void UPlanetMovementComponent::BeginPlay()
 {
 	Super::BeginPlay();
@@ -17,13 +27,11 @@ void UPlanetMovementComponent::BeginPlay()
 
 void UPlanetMovementComponent::UpdatePlanetGravity()
 {
-	if (!Planet.IsValid() && GetWorld())
+	// Two planets: you fall towards whichever ground is nearer. Nothing changes while gravity is off
+	// (riding the rocket), so you arrive still standing the way the rocket stood.
+	if (UpdatedComponent && (MovementMode != MOVE_None || !Planet.IsValid()))
 	{
-		for (TActorIterator<APlanetWorld> It(GetWorld()); It; ++It)
-		{
-			Planet = *It;
-			break;
-		}
+		if (APlanetWorld* Near = APlanetWorld::FindNearest(this, UpdatedComponent->GetComponentLocation())) Planet = Near;
 	}
 	if (Planet.IsValid() && UpdatedComponent)
 	{

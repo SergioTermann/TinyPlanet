@@ -1,4 +1,5 @@
 #include "PlanetCharacter.h"
+#include "PlanetRocket.h"
 #include "PlanetSkyDeck.h"
 #include "PlanetDaily.h"
 
@@ -311,6 +312,7 @@ void APlanetCharacter::EnsureInput()
 	BoatAction   = NewAction(TEXT("IA_Boat"), EInputActionValueType::Boolean);
 	PlaneAction  = NewAction(TEXT("IA_Plane"), EInputActionValueType::Boolean);
 	SkyAction    = NewAction(TEXT("IA_Sky"), EInputActionValueType::Boolean);
+	RocketAction = NewAction(TEXT("IA_Rocket"), EInputActionValueType::Boolean);
 	InteractAction = NewAction(TEXT("IA_Interact"), EInputActionValueType::Boolean);
 
 	auto Map = [this](UInputAction* A, const FKey& Key, bool bSwizzle = false, bool bNegate = false)
@@ -353,6 +355,7 @@ void APlanetCharacter::EnsureInput()
 	Map(BoatAction, EKeys::B);
 	Map(PlaneAction, EKeys::J);
 	Map(SkyAction, EKeys::K);
+	Map(RocketAction, EKeys::L);
 	Map(InteractAction, EKeys::E);   // get in / out of the car (E is also "up" while flying)
 	Map(InteractAction, EKeys::Gamepad_FaceButton_Left);
 }
@@ -393,6 +396,7 @@ void APlanetCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCom
 		EIC->BindAction(BoatAction, ETriggerEvent::Started, this, &APlanetCharacter::GoToBoat);
 		EIC->BindAction(PlaneAction, ETriggerEvent::Started, this, &APlanetCharacter::GoToPlane);
 		EIC->BindAction(SkyAction, ETriggerEvent::Started, this, &APlanetCharacter::GoToSkyDeck);
+		EIC->BindAction(RocketAction, ETriggerEvent::Started, this, &APlanetCharacter::GoToRocketStation);
 		EIC->BindAction(InteractAction, ETriggerEvent::Started, this, &APlanetCharacter::Interact);
 		EIC->BindAction(MoveAction, ETriggerEvent::Completed, this, &APlanetCharacter::MoveStopped);
 	}
@@ -400,6 +404,7 @@ void APlanetCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCom
 
 void APlanetCharacter::Move(const FInputActionValue& Value)
 {
+	if (IsOnRocket()) return;
 	const FVector2D In = Value.Get<FVector2D>();
 	if (DrivenCar)
 	{
@@ -482,6 +487,7 @@ void APlanetCharacter::Zoom(const FInputActionValue& Value)
 void APlanetCharacter::VerticalFly(const FInputActionValue& Value)
 {
 	VerticalInput = Value.Get<float>();
+	if (IsOnRocket()) { VerticalInput = 0.f; return; }
 	if (DrivenCar) { DrivenCar->SetLift(bMapOpen ? 0.f : VerticalInput); return; }   // the plane: Space climbs, Ctrl dives
 	if (!IsFlyingMode()) return;
 
@@ -509,6 +515,7 @@ void APlanetCharacter::VerticalStopped(const FInputActionValue& Value)
 
 void APlanetCharacter::JumpPressed()
 {
+	if (IsOnRocket()) return;
 	if (DrivenCar) { DrivenCar->SetHandbrake(true); return; }
 	if (Board.IsValid() || IsPanelOpen()) return;
 	if (Seat.IsValid()) { StandUp(); return; }
@@ -543,26 +550,26 @@ void APlanetCharacter::JumpReleased()
 
 void APlanetCharacter::ToggleFly()
 {
-	if (DrivenCar || Seat.IsValid() || Board.IsValid()) return;
+	if (DrivenCar || Seat.IsValid() || Board.IsValid() || IsOnRocket()) return;
 	bJetpackHold = false;
 	SetFlying(!IsFlyingMode());
 }
 
 void APlanetCharacter::TimeSkipOn()
 {
-	if (UPlanetMovementComponent* M = GetPlanetMovement()) if (APlanetWorld* P = M->GetPlanet()) P->SetTimeFastForward(true);
+	if (UPlanetMovementComponent* M = GetPlanetMovement()) if (APlanetWorld* P = M->GetHomePlanet()) P->SetTimeFastForward(true);
 }
 
 void APlanetCharacter::TimeSkipOff()
 {
-	if (UPlanetMovementComponent* M = GetPlanetMovement()) if (APlanetWorld* P = M->GetPlanet()) P->SetTimeFastForward(false);
+	if (UPlanetMovementComponent* M = GetPlanetMovement()) if (APlanetWorld* P = M->GetHomePlanet()) P->SetTimeFastForward(false);
 }
 
 void APlanetCharacter::GoHome()
 {
 	UPlanetMovementComponent* M = GetPlanetMovement();
-	APlanetWorld* P = M ? M->GetPlanet() : nullptr;
-	if (!P || !P->HasHome() || bMapOpen) return;
+	APlanetWorld* P = M ? M->GetHomePlanet() : nullptr;
+	if (!P || !P->HasHome() || bMapOpen || IsOnRocket()) return;
 
 	LeaveInteractions();
 	if (DrivenCar) ExitCar();
@@ -580,9 +587,9 @@ void APlanetCharacter::GoHome()
 void APlanetCharacter::GoToBoat()
 {
 	UPlanetMovementComponent* M = GetPlanetMovement();
-	APlanetWorld* P = M ? M->GetPlanet() : nullptr;
+	APlanetWorld* P = M ? M->GetHomePlanet() : nullptr;
 	FVector Spot, Facing;
-	if (!P || bMapOpen || !P->GetDockSpot(Spot, Facing)) return;
+	if (!P || bMapOpen || IsOnRocket() || !P->GetDockSpot(Spot, Facing)) return;
 
 	LeaveInteractions();
 	if (DrivenCar) ExitCar();
@@ -605,9 +612,9 @@ void APlanetCharacter::GoToBoat()
 void APlanetCharacter::GoToPlane()
 {
 	UPlanetMovementComponent* M = GetPlanetMovement();
-	APlanetWorld* P = M ? M->GetPlanet() : nullptr;
+	APlanetWorld* P = M ? M->GetHomePlanet() : nullptr;
 	const APlanetPlane* Pl = P ? P->GetPlane() : nullptr;
-	if (!Pl || bMapOpen || DrivenCar == Pl) return;
+	if (!Pl || bMapOpen || DrivenCar == Pl || IsOnRocket()) return;
 
 	LeaveInteractions();
 	if (DrivenCar) ExitCar();
@@ -633,9 +640,9 @@ void APlanetCharacter::GoToPlane()
 void APlanetCharacter::GoToSkyDeck()
 {
 	UPlanetMovementComponent* M = GetPlanetMovement();
-	APlanetWorld* P = M ? M->GetPlanet() : nullptr;
+	APlanetWorld* P = M ? M->GetHomePlanet() : nullptr;
 	const APlanetSkyDeck* Deck = P ? P->GetSkyDeck() : nullptr;
-	if (!Deck || bMapOpen || Deck->IsLifting()) return;
+	if (!Deck || bMapOpen || Deck->IsLifting() || IsOnRocket()) return;
 
 	LeaveInteractions();
 	if (DrivenCar) ExitCar();
@@ -652,6 +659,78 @@ void APlanetCharacter::GoToSkyDeck()
 	else if (Controller) Controller->SetControlRotation(Rot);
 }
 
+void APlanetCharacter::GoToRocketStation()
+{
+	UPlanetMovementComponent* M = GetPlanetMovement();
+	APlanetWorld* P = M ? M->GetPlanet() : nullptr;
+	if (P && !P->GetRocketStation()) P = M->GetHomePlanet();
+	const APlanetRocketStation* St = P ? P->GetRocketStation() : nullptr;
+	if (!St || bMapOpen || IsOnRocket()) return;
+
+	LeaveInteractions();
+	if (DrivenCar) ExitCar();
+	SetFlying(false);
+	FVector Facing;
+	const FVector Feet = St->GetVisitorFeet(Facing);
+	const FVector Up = (Feet - P->GetPlanetCenter()).GetSafeNormal();
+	const float HalfH = GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+	const FRotator Rot = FRotationMatrix::MakeFromXZ(FVector::VectorPlaneProject(Facing, Up), Up).Rotator();
+	M->Velocity = FVector::ZeroVector;
+	M->SetGravityDirection(-Up);
+	SetActorLocationAndRotation(Feet + Up * (HalfH + 5.f), Rot, false, nullptr, ETeleportType::TeleportPhysics);
+	if (APlanetPlayerController* PPC = Cast<APlanetPlayerController>(Controller)) PPC->SnapView(Rot, -Up);
+	else if (Controller) Controller->SetControlRotation(Rot);
+}
+
+void APlanetCharacter::BoardRocket(AActor* Rocket)
+{
+	if (!Rocket || IsOnRocket()) return;
+	if (bMapOpen) ToggleMap();
+	LeaveInteractions();
+	if (DrivenCar) ExitCar();
+	SetFlying(false);
+	bJetting = false;
+	bJetGlide = false;
+	bClimbing = false;
+	UCharacterMovementComponent* M = GetCharacterMovement();
+	M->StopMovementImmediately();
+	M->SetMovementMode(MOVE_None);
+	SetActorEnableCollision(false);
+	SetActorHiddenInGame(true);
+	AttachToActor(Rocket, FAttachmentTransformRules::KeepWorldTransform);
+	SetActorRelativeLocation(FVector(0.f, 0.f, 930.f));   // in the cabin
+	RocketRide = Rocket;
+}
+
+void APlanetCharacter::LeaveRocket(const FVector& Feet, const FVector& Facing)
+{
+	DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
+	RocketRide = nullptr;
+	UPlanetMovementComponent* M = GetPlanetMovement();
+	const APlanetWorld* P = APlanetWorld::FindNearest(this, Feet);
+	const FVector Up = P ? (Feet - P->GetPlanetCenter()).GetSafeNormal() : FVector::UpVector;
+	const float HalfH = GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+	FVector F = FVector::VectorPlaneProject(Facing, Up);
+	if (F.IsNearlyZero()) F = FVector::VectorPlaneProject(FVector::ForwardVector, Up);
+	const FRotator Rot = FRotationMatrix::MakeFromXZ(F, Up).Rotator();
+	SetActorHiddenInGame(false);
+	SetActorEnableCollision(true);
+	SetActorLocationAndRotation(Feet + Up * (HalfH + 5.f), Rot, false, nullptr, ETeleportType::TeleportPhysics);
+	if (M)
+	{
+		M->Velocity = FVector::ZeroVector;
+		M->SetGravityDirection(-Up);
+		M->SetMovementMode(MOVE_Falling);
+		M->UpdatePlanetGravity();
+	}
+	if (APlanetPlayerController* PPC = Cast<APlanetPlayerController>(Controller))
+	{
+		PPC->SetViewTargetWithBlend(this, 1.f, VTBlend_Cubic);
+		PPC->SnapView(Rot, -Up);
+	}
+	else if (Controller) Controller->SetControlRotation(Rot);
+}
+
 void APlanetCharacter::SprintOn()  { bSprinting = true;  ApplySpeeds(); if (DrivenCar) DrivenCar->SetBoost(true); }
 void APlanetCharacter::SprintOff() { bSprinting = false; ApplySpeeds(); if (DrivenCar) DrivenCar->SetBoost(false); }
 
@@ -662,7 +741,7 @@ void APlanetCharacter::SprintOff() { bSprinting = false; ApplySpeeds(); if (Driv
 APlanetVehicle* APlanetCharacter::FindNearbyVehicle() const
 {
 	const UPlanetMovementComponent* M = GetPlanetMovement();
-	const APlanetWorld* P = M ? M->GetPlanet() : nullptr;
+	const APlanetWorld* P = M ? M->GetHomePlanet() : nullptr;
 	if (!P) return nullptr;
 	APlanetVehicle* Best = nullptr;
 	float BestDist = BIG_NUMBER;
@@ -682,6 +761,7 @@ APlanetVehicle* APlanetCharacter::GetEnterableVehicle() const
 
 void APlanetCharacter::Interact()
 {
+	if (IsOnRocket()) return;
 	if (Board.IsValid()) { StopWriting(); return; }
 	if (bClockPanel) { ToggleClockPanel(); return; }
 	if (Seat.IsValid()) { StandUp(); return; }
@@ -954,6 +1034,12 @@ void APlanetCharacter::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 	ApiTick(DeltaSeconds);
+	if (IsOnRocket())
+	{
+		// Strapped in: the rocket flies and its camera shows it; only the messages keep counting down
+		if (ToastTime > 0.f) ToastTime -= DeltaSeconds;
+		return;
+	}
 	TickInteraction(DeltaSeconds);
 	TickDaily(DeltaSeconds);
 	TickWaypoints(DeltaSeconds);

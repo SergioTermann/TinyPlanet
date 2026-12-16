@@ -35,7 +35,7 @@ void APlanetCharacter::TickWaypoints(float DeltaSeconds)
 {
 	using namespace PlanetMapDetail;
 	UPlanetMovementComponent* M = GetPlanetMovement();
-	APlanetWorld* P = M ? M->GetPlanet() : nullptr;
+	APlanetWorld* P = M ? M->GetHomePlanet() : nullptr;
 	APlayerController* PC = Cast<APlayerController>(Controller);
 	if (!P) return;
 
@@ -93,8 +93,8 @@ void APlanetCharacter::ToggleMap()
 	using namespace PlanetMapDetail;
 	APlayerController* PC = Cast<APlayerController>(Controller);
 	UPlanetMovementComponent* M = GetPlanetMovement();
-	APlanetWorld* P = M ? M->GetPlanet() : nullptr;
-	if (!PC || !P) return;
+	APlanetWorld* P = M ? M->GetHomePlanet() : nullptr;
+	if (!PC || !P || (IsOnRocket() && !bMapOpen)) return;
 
 	if (bMapOpen)
 	{
@@ -105,6 +105,11 @@ void APlanetCharacter::ToggleMap()
 		return;
 	}
 
+	if (M->IsOnSatellite())
+	{
+		Toast(TEXT("赤砂星上没有传送塔：坐火箭回去，或按 H 直接回家"));
+		return;
+	}
 	if (bClockPanel) ToggleClockPanel();
 	if (Board.IsValid()) StopWriting();
 	if (IsPhotoMode()) StopActivity();
@@ -152,7 +157,7 @@ void APlanetCharacter::ToggleMap()
 void APlanetCharacter::UpdateMapCamera()
 {
 	UPlanetMovementComponent* M = GetPlanetMovement();
-	const APlanetWorld* P = M ? M->GetPlanet() : nullptr;
+	const APlanetWorld* P = M ? M->GetHomePlanet() : nullptr;
 	if (!MapCam || !P) return;
 	const FVector Pos = P->GetPlanetCenter() - MapQ.GetForwardVector() * MapDist;
 	MapCam->SetActorLocationAndRotation(Pos, MapQ.Rotator());
@@ -162,7 +167,7 @@ void APlanetCharacter::MapZoom(float Wheel)
 {
 	using namespace PlanetMapDetail;
 	UPlanetMovementComponent* M = GetPlanetMovement();
-	const APlanetWorld* P = M ? M->GetPlanet() : nullptr;
+	const APlanetWorld* P = M ? M->GetHomePlanet() : nullptr;
 	if (!P || Wheel == 0.f) return;
 	MapDistTarget = FMath::Clamp(MapDistTarget * (Wheel > 0.f ? 0.85f : 1.18f), P->GetRadius() * MinDist, P->GetRadius() * MaxDist);
 }
@@ -174,7 +179,7 @@ void APlanetCharacter::SelectWaypoint(int32 Index, bool bTurnGlobe)
 	if (bTurnGlobe)
 	{
 		UPlanetMovementComponent* M = GetPlanetMovement();
-		const APlanetWorld* P = M ? M->GetPlanet() : nullptr;
+		const APlanetWorld* P = M ? M->GetHomePlanet() : nullptr;
 		if (!P) return;
 		const FVector Target = -(Waypoints[Index]->GetActorLocation() - P->GetPlanetCenter()).GetSafeNormal();
 		MapQTarget = (FQuat::FindBetweenNormals(MapQ.GetForwardVector(), Target) * MapQ).GetNormalized();
@@ -187,7 +192,7 @@ void APlanetCharacter::TickMap(float DeltaSeconds)
 	using namespace PlanetMapDetail;
 	APlayerController* PC = Cast<APlayerController>(Controller);
 	UPlanetMovementComponent* M = GetPlanetMovement();
-	const APlanetWorld* P = M ? M->GetPlanet() : nullptr;
+	const APlanetWorld* P = M ? M->GetHomePlanet() : nullptr;
 	if (!PC || !P) return;
 	MapTime += DeltaSeconds;
 	MapDist = FMath::FInterpTo(MapDist, MapDistTarget, DeltaSeconds, 8.f);
@@ -286,7 +291,7 @@ void APlanetCharacter::StartTeleport(int32 Index)
 void APlanetCharacter::ArriveAt(APlanetWaypoint* W)
 {
 	UPlanetMovementComponent* M = GetPlanetMovement();
-	APlanetWorld* P = M ? M->GetPlanet() : nullptr;
+	APlanetWorld* P = M ? M->GetHomePlanet() : nullptr;
 	APlayerController* PC = Cast<APlayerController>(Controller);
 	if (!P || !W) return;
 

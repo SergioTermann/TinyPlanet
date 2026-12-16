@@ -311,7 +311,7 @@ void APlanetCharacter::TickDaily(float DeltaSeconds)
 	PhotoThumbTime = FMath::Max(0.f, PhotoThumbTime - DeltaSeconds);
 
 	UCharacterMovementComponent* M = GetCharacterMovement();
-	APlanetWorld* Planet = GetPlanetMovement() ? GetPlanetMovement()->GetPlanet() : nullptr;
+	APlanetWorld* Planet = GetPlanetMovement() ? GetPlanetMovement()->GetHomePlanet() : nullptr;
 	if (!bNotesLoaded && Planet) LoadStickyNotes();
 	const float Speed = FVector::VectorPlaneProject(M->Velocity, -M->GetGravityDirection()).Size();
 	if (M->IsMovingOnGround() && !Seat.IsValid()) WalkedCm += Speed * DeltaSeconds;
@@ -879,7 +879,7 @@ void APlanetCharacter::TakePhoto()
 	const FString Dir = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("Photos"));
 	IFileManager::Get().MakeDirectory(*Dir, true);
 	FDateTime Now = FDateTime::Now();
-	if (APlanetWorld* P = GetPlanetMovement() ? GetPlanetMovement()->GetPlanet() : nullptr) Now = P->GetClockLocalTime();
+	if (APlanetWorld* P = GetPlanetMovement() ? GetPlanetMovement()->GetHomePlanet() : nullptr) Now = P->GetClockLocalTime();
 	FString Name = FString::Printf(TEXT("IMG_%s.png"), *Now.ToString(TEXT("%Y%m%d_%H%M%S")));
 	for (int32 k = 2; FPaths::FileExists(Dir / Name); ++k) Name = FString::Printf(TEXT("IMG_%s_%d.png"), *Now.ToString(TEXT("%Y%m%d_%H%M%S")), k);
 	// Without the HUD: the viewfinder is not part of the picture
@@ -972,7 +972,7 @@ void APlanetCharacter::DrawLaptopScreen()
 APlanetBoard* APlanetCharacter::SpawnStickyNote(const FString& Key, const FTransform& Surface, int32 Color)
 {
 	UWorld* W = GetWorld();
-	APlanetWorld* P = GetPlanetMovement() ? GetPlanetMovement()->GetPlanet() : nullptr;
+	APlanetWorld* P = GetPlanetMovement() ? GetPlanetMovement()->GetHomePlanet() : nullptr;
 	UMaterialInterface* VertexMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_Terrain.M_Terrain"), nullptr, LOAD_NoWarn | LOAD_Quiet);
 	if (!W || !P || !VertexMat) return nullptr;
 	Color = ((Color % 4) + 4) % 4;

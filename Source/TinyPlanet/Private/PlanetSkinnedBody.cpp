@@ -198,7 +198,7 @@ void APlanetCharacter::RefreshSkinStyle()
 {
 	if (!SkinMesh || !SkinAssetReal || !SkinAssetToon) return;
 	const UPlanetMovementComponent* M = GetPlanetMovement();
-	const APlanetWorld* Planet = M ? M->GetPlanet() : nullptr;
+	const APlanetWorld* Planet = M ? M->GetHomePlanet() : nullptr;
 	if (!Planet || Planet->IsToonStyle() == bSkinToon) return;
 	bSkinToon = Planet->IsToonStyle();
 	const bool bVisible = SkinMesh->IsVisible();
@@ -273,7 +273,7 @@ void APlanetCharacter::UpdateSkinnedBody()
 
 	if (const UPlanetMovementComponent* M = GetPlanetMovement())
 	{
-		if (const APlanetWorld* Planet = M->GetPlanet())
+		if (const APlanetWorld* Planet = M->GetHomePlanet())
 		{
 			const float Day = Planet->GetDayFactor();
 			if (!FMath::IsNearlyEqual(Day, SkinAmbientDay, 0.01f))

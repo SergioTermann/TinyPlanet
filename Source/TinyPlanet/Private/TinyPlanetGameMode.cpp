@@ -16,7 +16,7 @@ APlanetWorld* ATinyPlanetGameMode::GetOrSpawnPlanet()
 {
 	for (TActorIterator<APlanetWorld> It(GetWorld()); It; ++It)
 	{
-		return *It;
+		if (!It->IsSatellite()) return *It;   // you start on the home planet
 	}
 	// Works on any empty map: spawn the planet if the level doesn't contain one.
 	FActorSpawnParameters Params;

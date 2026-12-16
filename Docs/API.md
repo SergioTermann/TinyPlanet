@@ -35,7 +35,7 @@
 | `move` | `forward? right? up? duration? sprint?` | 像按住 WASD 一样移动一段时间（相对镜头方向）。forward/right 取 -1..1；up 是飞行时的升降；duration 秒（默认 1，最长 600）；sprint=true 冲刺。开车时请用 drive |
 | `stop` | — | 停下 API 发起的移动（move、walk_to、drive） |
 | `walk_to` | `target? lat? lon? position? run? radius? timeout?` | 朝一个目标直线走过去（不会绕墙）。target=物件 id/名字、car、boat、home、dock、传送塔；或给 lat/lon，或 position=[x,y,z]。run=true 跑；radius 到多近算到（米，默认 1.2）；timeout 秒（默认 30）。进度看 state.walk.status：walking / arrived / blocked / timeout |
-| `teleport` | `target? lat? lon? alt? position? at? reverse? fade? force?` | 瞬间移动。target=home / dock / car / boat / plane / 传送塔的 id 或名字 / 任何物件的 id 或名字（会站到它旁边并面向它）；waterway、waterway2…（第几条水道，从长到短）连船一起带过去、人坐在船上，at=0–1，reverse=true 船头朝另一头；或 lat/lon（alt 给了就悬停在那个海拔，米）；或 position=[x,y,z]（脚的位置，厘米）。传送塔加 fade=true 走游戏里的黑屏过渡；没点亮的塔要 force=true |
+| `teleport` | `target? lat? lon? alt? position? at? reverse? fade? force?` | 瞬间移动。target=home / dock / car / boat / plane / rocket（所在星球的火箭站）/ satellite（直接到赤砂星的火箭站）/ 传送塔的 id 或名字 / 任何物件的 id 或名字（会站到它旁边并面向它）；waterway、waterway2…（第几条水道，从长到短）连船一起带过去、人坐在船上，at=0–1，reverse=true 船头朝另一头；或 lat/lon（alt 给了就悬停在那个海拔，米）；或 position=[x,y,z]（脚的位置，厘米）。传送塔加 fade=true 走游戏里的黑屏过渡；没点亮的塔要 force=true |
 | `turn` | `yaw? pitch?` | 转动视线：yaw 向右为正、pitch 向上为正（度，相对当前方向）。人物也会跟着转身 |
 | `look_at` | `target? lat? lon? position?` | 把视线（和准星）对准一个目标：物件、car、boat、传送塔，或 lat/lon、position |
 | `jump` | `hold?` | 跳一下；hold=秒 = 按住空格这么久：喷气背包一直往上飞，松开后展翼滑翔下来（水里先跃出水面；坐着时 = 站起来） |
@@ -95,6 +95,7 @@
 | `exit` | — | 下车 / 下船 / 下飞机（在天上下去会掉下去，喷气背包和滑翔翼照样能用） |
 | `drive` | `throttle? steer? lift? duration? handbrake? boost?` | 开车 / 开船 / 开飞机：像按住按键一段时间。throttle -1..1（负 = 刹车 / 倒车；飞机在天上 = 减速）；steer -1..1（右为正）；lift -1..1 只对飞机：正 = 拉升（空格，地面上 54 km/h 以上才离地），负 = 俯冲（Ctrl）；duration 秒（默认 1）；handbrake=true 手刹；boost=true 加速 / 加力。时间到自动松开。飞机在天上松开油门会保持速度和高度 |
 | `park` | `vehicle?` | 把车放回车库前的车道 / 把船放回码头 / 把飞机放回停机的草地，停稳（开丢了、卡住了的时候用）。vehicle=car / boat / plane / all（默认 all）；人在上面会一起回去 |
+| `rocket` | `action?` | 可回收火箭（两颗星球之间）：action=status（默认：火箭停在哪、在做什么、飞到百分之几）/ ride（人在火箭站时登船，飞去另一颗星球，约 30 秒，用 state 的 mode=rocket 看是否还在路上）/ call（把火箭叫到你所在星球的火箭站） |
 
 ## 日常动作
 

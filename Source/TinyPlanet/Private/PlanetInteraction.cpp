@@ -123,7 +123,7 @@ void APlanetCharacter::TickInteraction(float DeltaSeconds)
 		if (PC->WasInputKeyJustPressed(EKeys::P))
 		{
 			const UPlanetMovementComponent* StyleMove = GetPlanetMovement();
-			if (APlanetWorld* World = StyleMove ? StyleMove->GetPlanet() : nullptr)
+			if (APlanetWorld* World = StyleMove ? StyleMove->GetHomePlanet() : nullptr)
 			{
 				World->SetToonStyle(!World->IsToonStyle());
 				Toast(World->IsToonStyle() ? TEXT("画风：卡通") : TEXT("画风：写实"));
@@ -972,7 +972,7 @@ void APlanetCharacter::ToggleClockPanel()
 	{
 		if (Board.IsValid()) StopWriting();
 		const UPlanetMovementComponent* M = GetPlanetMovement();
-		const APlanetWorld* P = M ? M->GetPlanet() : nullptr;
+		const APlanetWorld* P = M ? M->GetHomePlanet() : nullptr;
 		PanelSel = P ? P->GetClockCity() : -1;
 	}
 	SetCursorMode(bClockPanel);
@@ -982,7 +982,7 @@ void APlanetCharacter::TickClockPanel()
 {
 	APlayerController* PC = Cast<APlayerController>(Controller);
 	UPlanetMovementComponent* M = GetPlanetMovement();
-	APlanetWorld* P = M ? M->GetPlanet() : nullptr;
+	APlanetWorld* P = M ? M->GetHomePlanet() : nullptr;
 	if (!PC || !P) return;
 	const int32 N = PlanetClock::Cities().Num();
 	auto Apply = [&](int32 City)

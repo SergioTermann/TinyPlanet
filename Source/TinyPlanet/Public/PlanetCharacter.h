@@ -66,6 +66,11 @@ public:
 	/** A short message shown in the middle of the screen. */
 	void Toast(const FString& Message);
 
+	/** The rocket (PlanetRocket.cpp): you sit inside, hidden, while it flies; nothing else takes keys meanwhile. */
+	void BoardRocket(AActor* Rocket);
+	void LeaveRocket(const FVector& Feet, const FVector& Facing);
+	bool IsOnRocket() const { return RocketRide.IsValid(); }
+
 	APlanetInteractable* GetFocus() const { return Focus.Get(); }
 	/** Usable things within reach, best first (touch UI: they show up without aiming at them). */
 	void GatherNearby(TArray<APlanetInteractable*>& Out, int32 MaxCount) const;
@@ -157,6 +162,8 @@ private:
 	/** J: next to the plane, wherever it is parked. */
 	void GoToPlane();
 	void GoToSkyDeck();
+	/** L: beside the rocket station's console on the planet you are on. */
+	void GoToRocketStation();
 	void Interact();
 	void MoveStopped(const FInputActionValue& Value);
 	APlanetVehicle* FindNearbyVehicle() const;
@@ -421,6 +428,8 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UInputAction> BoatAction;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> PlaneAction;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> SkyAction;
+	UPROPERTY(Transient) TObjectPtr<UInputAction> RocketAction;
+	TWeakObjectPtr<AActor> RocketRide;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> InteractAction;
 
 	UPROPERTY(Transient) TObjectPtr<APlanetVehicle> DrivenCar;

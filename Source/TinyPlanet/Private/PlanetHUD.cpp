@@ -4,6 +4,8 @@
 #include "PlanetCharacter.h"
 #include "PlanetInteract.h"
 #include "PlanetWorld.h"
+#include "PlanetMovementComponent.h"
+#include "PlanetRocket.h"
 #include "PlanetClock.h"
 #include "PlanetFont.h"
 #include "PlanetDaily.h"
@@ -50,7 +52,7 @@ namespace
 
 APlanetWorld* APlanetHUD::FindPlanet() const
 {
-	for (TActorIterator<APlanetWorld> It(GetWorld()); It; ++It) return *It;
+	if (APlanetWorld* Main = APlanetWorld::FindMain(this)) return Main;   // the clock, the look and the map live on the home planet
 	return nullptr;
 }
 
@@ -132,7 +134,7 @@ void APlanetHUD::DrawHUD()
 	if (!bBusy && !bTouch)
 	{
 		Text(TEXT("WASD 移动 · 鼠标 视角 · 滚轮 缩放（推到最近 = 第一人称）· V 切换人称 · Shift 冲刺"), X, Y, 10.5f, Soft); Y += Line;
-		Text(TEXT("空格 跳（按住 = 喷气背包一直往上飞，松开 = 展翼滑翔下来，Ctrl 收翅）· 走向峭壁 = 攀爬· F 悬停飞行 · 按住 T 预览一天 · Tab 世界时钟 · M 星图传送 · H 回家 · B 去码头 · J 去飞机 · K 去空中平台 · P 画风（卡通 / 写实）"), X, Y, 10.5f, Soft); Y += Line;
+		Text(TEXT("空格 跳（按住 = 喷气背包一直往上飞，松开 = 展翼滑翔下来，Ctrl 收翅）· 走向峭壁 = 攀爬· F 悬停飞行 · 按住 T 预览一天 · Tab 世界时钟 · M 星图传送 · H 回家 · B 去码头 · J 去飞机 · K 去空中平台 · L 去火箭站 · P 画风（卡通 / 写实）"), X, Y, 10.5f, Soft); Y += Line;
 		Text(TEXT("E 使用 / 上下车 · 左键 拿起·放下 · 右键 扔 · 按住 R + 鼠标 转动手里的东西 · Esc 退出当前操作"), X, Y, 10.5f, Soft); Y += Line;
 		Text(TEXT("X 观察（小东西举到眼前、切到第一人称，鼠标转着看，滚轮拉近）· Z 打开 / 合上（箱盖、书、瓶盖、切水果……）"), X, Y, 10.5f, Soft); Y += Line;
 		Text(TEXT("技能栏 1–8：冲刺 · 拾取 · 收进背包 · 取出 · 放下 · 丢掉 · 跳跃 · 使用 · G 切换到生活（打电话、拍照、喝咖啡……）"), X, Y, 10.5f, Soft); Y += Line;
@@ -175,6 +177,14 @@ void APlanetHUD::DrawHUD()
 			     : bBoat ? TEXT("W/S 油门 / 倒车 · A/D 舵 · Shift 全速 · 空格 熄火 · E 下船（在码头或岸边）")
 			           : TEXT("W/S 油门·刹车 / 倒车 · A/D 转向 · Shift 加速 · 空格 手刹 · E 下车"), X, Y, 10.5f, Soft);
 		}
+		else if (const APlanetRocket* Ride = Cast<APlanetRocket>(C->RocketRide.Get()))
+		{
+			const APlanetRocketStation* To = Ride->GetDestination();
+			const float Km = To ? FVector::Dist(Ride->GetActorLocation(), To->GetPadPoint()) / 100000.f : 0.f;
+			Text(FString::Printf(TEXT("乘火箭 · %s · 离着陆点 %.2f km"), *Ride->Describe(), Km), X, Y, 11.5f, Accent, true);
+			Y += Line;
+			Text(Clock, X, Y, 10.5f, Soft);
+		}
 		else
 		{
 			const FString Mode = C->IsSeated() ? (C->GetSeatPose() == uint8(EPlanetSeatPose::Sit) ? TEXT("坐着") : TEXT("躺着"))
@@ -209,7 +219,13 @@ void APlanetHUD::DrawHUD()
 		}
 	}
 	DrawPhotoThumb(C);
-	if (Planet && !C->IsClockPanelOpen() && !C->GetBoard()) DrawMiniMap(Planet, C);
+	if (Planet && !C->IsClockPanelOpen() && !C->GetBoard())
+	{
+		// The minimap shows the ground you are on, whichever planet that is
+		const UPlanetMovementComponent* PM = Cast<UPlanetMovementComponent>(C->GetCharacterMovement());
+		APlanetWorld* Here = PM && PM->GetPlanet() ? PM->GetPlanet() : Planet;
+		DrawMiniMap(Here, C);
+	}
 	if (C->IsClockPanelOpen() && Planet) DrawClockPanel(Planet, C);
 	else ClockHits.Reset();
 
