@@ -172,10 +172,33 @@ void APlanetWorld::SpawnHomeInteractables()
 		// ==================================================================================
 		// Light switches (and the garage door button)
 		// ==================================================================================
-		UStaticMesh* Plate = MakeMesh([&](FKit& K, B& M) { K.Box(M, FVector(0.f, -4.5f, -6.5f), FVector(0.8f, 4.5f, 6.5f), White); });
-		UStaticMesh* Rocker = MakeMesh([&](FKit& K, B& M) { K.Box(M, FVector(-0.5f, -2.6f, -3.8f), FVector(0.6f, 2.6f, 3.8f), B::VC(232, 232, 228)); });
-		UStaticMesh* GreyPlate = MakeMesh([&](FKit& K, B& M) { K.Box(M, FVector(0.f, -4.5f, -6.5f), FVector(0.8f, 4.5f, 6.5f), B::VC(90, 92, 96)); });
-		UStaticMesh* Button = MakeMesh([&](FKit& K, B& M) { K.Box(M, FVector(-0.5f, -2.2f, -2.2f), FVector(0.9f, 2.2f, 2.2f), B::VC(60, 190, 90)); });
+		// Rounded wall plates with a recessed rocker (X = out of the wall); the rocker rocks about its centre
+		auto PlateMesh = [&](const FLinearColor& Col, float HalfW, float HalfH)
+		{
+			return MakeMesh([&](FKit& K, B& M)
+			{
+				PlanetShapes::SoftBox(M, FVector(0.45f, 0.f, 0.f), FVector(0.45f, 4.5f, 6.5f), 0.4f, Col);
+				const FLinearColor Rim = B::VC(Col.R > 0.5f ? 214 : 70, Col.R > 0.5f ? 214 : 72, Col.R > 0.5f ? 210 : 76);
+				K.Box(M, FVector(0.8f, -HalfW - 0.5f, HalfH), FVector(0.95f, HalfW + 0.5f, HalfH + 0.5f), Rim);     // recess frame
+				K.Box(M, FVector(0.8f, -HalfW - 0.5f, -HalfH - 0.5f), FVector(0.95f, HalfW + 0.5f, -HalfH), Rim);
+				K.Box(M, FVector(0.8f, -HalfW - 0.5f, -HalfH), FVector(0.95f, -HalfW, HalfH), Rim);
+				K.Box(M, FVector(0.8f, HalfW, -HalfH), FVector(0.95f, HalfW + 0.5f, HalfH), Rim);
+			});
+		};
+		UStaticMesh* Plate = PlateMesh(White, 2.7f, 3.9f);
+		UStaticMesh* Rocker = MakeMesh([&](FKit& K, B& M)
+		{
+			PlanetShapes::SoftBox(M, FVector(0.f, 0.f, 0.f), FVector(0.55f, 2.6f, 3.8f), 0.45f, B::VC(236, 236, 232));
+			K.Box(M, FVector(0.5f, -0.9f, 2.4f), FVector(0.62f, 0.9f, 2.8f), B::VC(240, 150, 60));   // the "on" side mark
+		});
+		UStaticMesh* GreyPlate = PlateMesh(B::VC(90, 92, 96), 2.6f, 2.6f);
+		UStaticMesh* Button = MakeMesh([&](FKit& K, B& M)
+		{
+			const FQuat AlongX(FVector::YAxisVector, FMath::DegreesToRadians(90.f));
+			PlanetShapes::Lathe(M, FVector(-0.5f, 0.f, 0.f), { {2.2f, 0.f}, {2.2f, 0.9f}, {1.9f, 1.3f}, {0.f, 1.4f} }, 20, B::VC(60, 190, 90), true, true, AlongX);
+			K.Box(M, FVector(-0.3f, -2.f, -4.6f), FVector(0.1f, 2.f, -3.4f), B::VC(240, 200, 60));   // label: up / down
+			K.Box(M, FVector(0.1f, -1.4f, -4.2f), FVector(0.2f, 1.4f, -3.8f), B::VC(40, 40, 44));
+		});
 		auto Switch = [&](const FTransform& Xf, UStaticMesh* P, UStaticMesh* R, UMaterialInterface* Mat, TArray<int32> Zones, APlanetMover* Door, const TCHAR* Name)
 		{
 			APlanetSwitch* S = SpawnInteractable<APlanetSwitch>(World, HomeInteractables);
@@ -208,8 +231,8 @@ void APlanetWorld::SpawnHomeInteractables()
 		Lamp(FVector(100.f, -IY + 50.f, F2 + 106.f), 6.f, 500.f, TEXT("台灯"), FVector(0.f, -10.f, -6.f), FVector(12.f, 22.f, 18.f), true);
 
 		APlanetAppliance* Tap = SpawnInteractable<APlanetAppliance>(World, HomeInteractables);
-		Tap->Init(this, EPlanetApplianceKind::Faucet, HX(FVector(-75.f, -IY + 30.f, FT + 118.f)), FVector2D(27.f, 0.f), TEXT("水龙头"),
-			FVector(-4.f, -12.f, -2.f), FVector(10.f, 16.f, 10.f), false);
+		Tap->Init(this, EPlanetApplianceKind::Faucet, HX(FVector(-75.f, -IY + 30.f, FT + 119.f)), FVector2D(49.f, 0.f), TEXT("水龙头"),
+			FVector(0.f, -12.f, 0.f), FVector(10.f, 16.f, 12.f), false);   // the water falls into the sink bowl (FT + 70)
 	}
 
 	// ==================================================================================

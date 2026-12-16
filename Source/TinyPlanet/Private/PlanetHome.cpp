@@ -19,6 +19,7 @@
 
 #include "PlanetHomeKit.h"
 #include "PlanetMeshShapes.h"
+#include "PlanetHomeFurniture.h"
 
 // ==========================================================================================
 
@@ -333,8 +334,8 @@ void APlanetWorld::BuildHome()
 		K.CollOnly(FVector(GX - 10.f, UY1, RZ0), FVector(GX - 4.f, GY, RZ1 + 4.f));
 		K.CollOnly(FVector(-GX + 4.f, UY1, RZ0), FVector(-GX + 10.f, GY, RZ1 + 4.f));
 		K.CollOnly(FVector(-GX, GY - 10.f, RZ0), FVector(GX, GY - 4.f, RZ1 + 4.f));
-		K.Lounger(-240.f, 420.f, F2 + 3.f);
-		K.Lounger(-140.f, 420.f, F2 + 3.f);
+		PlanetHomeFurniture::Lounger(K, -240.f, 420.f, F2 + 3.f);
+		PlanetHomeFurniture::Lounger(K, -140.f, 420.f, F2 + 3.f);
 		K.Body.AddFrustum(FVector(170.f, 520.f, F2 + 3.f), 30.f, 30.f, 72.f, 10, K.White, K.Rng, 0.f, true);
 		K.CollOnly(FVector(146.f, 496.f, F2 + 3.f), FVector(194.f, 544.f, F2 + 75.f));                          // terrace table
 		K.Planter(FVector(GX - 50.f, GY - 50.f, F2 + 3.f), 28.f, 45.f);
@@ -368,18 +369,14 @@ void APlanetWorld::BuildHome()
 	// Kitchen: counter under the side window, fridge, island with stools and pendants
 	{
 		const FLinearColor Cab = B::VC(238, 238, 234), Top = B::VC(60, 62, 66);
-		K.Box(Body, FVector(-IX, -IY, FT), FVector(180.f, -IY + 62.f, FT + 86.f), Cab, true);
-		K.Box(Body, FVector(-IX, -IY, FT + 86.f), FVector(184.f, -IY + 66.f, FT + 90.f), Top, true);
+		PlanetHomeFurniture::CounterWithSink(K, Cab, Top, -110.f, -40.f, -IY + 14.f, -IY + 52.f, FT + 70.f);
 		for (float x = -IX + 60.f; x < 180.f; x += 60.f)
 		{
 			K.Box(Body, FVector(x - 0.5f, -IY + 62.f, FT + 8.f), FVector(x + 0.5f, -IY + 63.f, FT + 84.f), B::VC(150, 150, 150));
 			K.Box(Body, FVector(x - 14.f, -IY + 62.f, FT + 74.f), FVector(x - 6.f, -IY + 65.f, FT + 76.f), K.Steel);
 		}
-		K.Box(Body, FVector(-110.f, -IY + 10.f, FT + 88.f), FVector(-40.f, -IY + 52.f, FT + 90.5f), K.Steel);
 		K.Box(Body, FVector(40.f, -IY + 10.f, FT + 90.f), FVector(110.f, -IY + 52.f, FT + 91.f), K.Black);
-		K.Box(Body, FVector(-78.f, -IY + 6.f, FT + 90.f), FVector(-72.f, -IY + 12.f, FT + 124.f), K.Steel);       // tap
-		K.Box(Body, FVector(-78.f, -IY + 6.f, FT + 118.f), FVector(-72.f, -IY + 32.f, FT + 124.f), K.Steel);      // spout
-		K.Box(Body, FVector(-90.f, -IY + 8.f, FT + 108.f), FVector(-80.f, -IY + 11.f, FT + 111.f), K.Black);      // handle
+		PlanetHomeFurniture::KitchenTap(K, FVector(-75.f, -IY + 8.f, FT + 90.f), FVector(-75.f, -IY + 30.f, FT + 119.f));   // its water is an APlanetAppliance
 		// Fridge at the window end of the counter, so the foot of the stairs stays clear
 		{
 			const float X0 = 186.f, X1 = 262.f, Y0 = -IY, Y1 = -IY + 70.f, Z0 = FT, Z1 = FT + 205.f;
@@ -435,22 +432,12 @@ void APlanetWorld::BuildHome()
 
 	// Living: L-sofa facing the TV wall, coffee table, rug, floor lamp, big plants
 	{
-		K.Box(Body, FVector(-IX, 460.f, FT), FVector(-IX + 42.f, 720.f, FT + 45.f), K.Walnut, true);
-		K.Box(Body, FVector(-IX, 500.f, FT + 110.f), FVector(-IX + 6.f, 690.f, FT + 215.f), K.Black);
+		PlanetHomeFurniture::TVWall(K);
 		K.Box(Body, FVector(-200.f, 440.f, FT + 2.f), FVector(170.f, 722.f, FT + 3.f), B::VC(214, 204, 184));
 		K.Box(Body, FVector(-190.f, 450.f, FT + 2.f), FVector(160.f, 712.f, FT + 3.4f), B::VC(196, 184, 160));
-		K.Box(Body, FVector(40.f, 460.f, FT + 10.f), FVector(130.f, 715.f, FT + 44.f), K.Fabric, true);
-		K.Box(Body, FVector(130.f, 460.f, FT + 10.f), FVector(158.f, 715.f, FT + 92.f), K.Fabric, true);
-		K.Box(Body, FVector(-140.f, 640.f, FT + 10.f), FVector(40.f, 715.f, FT + 44.f), K.Fabric, true);
-		K.Box(Body, FVector(40.f, 440.f, FT + 10.f), FVector(158.f, 460.f, FT + 64.f), K.Fabric);
-		K.Box(Body, FVector(40.f, 460.f, FT), FVector(158.f, 715.f, FT + 10.f), K.Black);
-		K.Box(Body, FVector(-140.f, 640.f, FT), FVector(40.f, 715.f, FT + 10.f), K.Black);
-		K.Box(Body, FVector(-120.f, 510.f, FT + 30.f), FVector(-10.f, 610.f, FT + 36.f), K.Oak);
-		K.Box(Body, FVector(-110.f, 520.f, FT), FVector(-20.f, 600.f, FT + 30.f), K.Walnut);
-		K.CollOnly(FVector(-120.f, 510.f, FT), FVector(-10.f, 610.f, FT + 36.f));                                // coffee table
-		K.Body.AddFrustum(FVector(170.f, 430.f, FT), 14.f, 12.f, 2.f, 8, K.Black, K.Rng);
-		K.Box(Body, FVector(169.f, 429.f, FT), FVector(171.f, 431.f, FT + 150.f), K.Black);
-		K.Body.AddFrustum(FVector(170.f, 430.f, FT + 150.f), 20.f, 12.f, 26.f, 8, B::VC(240, 226, 196), K.Rng);
+		PlanetHomeFurniture::Sofa(K);
+		PlanetHomeFurniture::CoffeeTable(K);
+		PlanetHomeFurniture::FloorLamp(K, FVector(170.f, 430.f, FT));
 		K.Body.AddFrustum(FVector(330.f, 690.f, FT), 22.f, 26.f, 45.f, 8, B::VC(60, 62, 66), K.Rng, 0.f, true);
 		K.Leaves(FVector(330.f, 690.f, FT + 92.f), FVector(34.f, 34.f, 52.f), 40, 34.f);
 		K.Leaves(FVector(322.f, 700.f, FT + 138.f), FVector(24.f), 16, 28.f, false);
@@ -474,19 +461,7 @@ void APlanetWorld::BuildHome()
 	{
 		// Bedroom: bed with its headboard on the terrace-side wall, leaving a clear landing at the top of the stairs
 		{
-			const float BY1 = UY1 - WT;   // 225
-			K.Box(Body, FVector(-312.f, BY1 - 10.f, F2), FVector(-108.f, BY1, F2 + 110.f), K.Walnut);
-			K.Box(Body, FVector(-310.f, 45.f, F2), FVector(-110.f, BY1 - 10.f, F2 + 30.f), K.Walnut, true);
-			K.Box(Body, FVector(-306.f, 49.f, F2 + 30.f), FVector(-114.f, BY1 - 14.f, F2 + 52.f), K.White, true);
-			K.Box(Body, FVector(-308.f, 47.f, F2 + 50.f), FVector(-112.f, 160.f, F2 + 57.f), B::VC(204, 194, 172));
-			K.Box(Body, FVector(-308.6f, 47.f, F2 + 51.f), FVector(-111.4f, 80.f, F2 + 57.6f), B::VC(96, 120, 150));
-			K.Box(Body, FVector(-300.f, 165.f, F2 + 52.f), FVector(-215.f, BY1 - 18.f, F2 + 66.f), K.White);
-			K.Box(Body, FVector(-205.f, 165.f, F2 + 52.f), FVector(-120.f, BY1 - 18.f, F2 + 66.f), K.White);
-			for (const float x0 : { -355.f, -103.f })
-			{
-				K.Box(Body, FVector(x0, BY1 - 40.f, F2), FVector(x0 + 40.f, BY1, F2 + 50.f), K.Oak, true);
-				K.Body.AddFrustum(FVector(x0 + 20.f, BY1 - 20.f, F2 + 50.f), 6.f, 3.f, 14.f, 6, K.Frame, K.Rng);
-			}
+			PlanetHomeFurniture::Bed(K);   // with its bedside tables and globe lamps
 			K.Box(Body, FVector(-340.f, 0.f, F2 + 2.f), FVector(-80.f, 210.f, F2 + 3.f), B::VC(176, 160, 140));
 		}
 		// Study: desk under the side window, chair, bookshelf, reading chair
@@ -498,21 +473,10 @@ void APlanetWorld::BuildHome()
 		K.Box(K.Glow, FVector(-42.f, -IY + 17.f, F2 + 89.f), FVector(42.f, -IY + 17.5f, F2 + 133.f), K.Plain);
 		K.Box(Body, FVector(-3.f, -IY + 8.f, F2 + 76.f), FVector(3.f, -IY + 14.f, F2 + 90.f), K.Black);
 		K.Box(Body, FVector(-25.f, -IY + 18.f, F2 + 76.f), FVector(25.f, -IY + 30.f, F2 + 78.f), B::VC(60, 60, 64));
-		{
-			const float CY = -630.f;   // office chair, pulled in to the desk
-			K.Body.AddFrustum(FVector(0.f, CY, F2), 26.f, 4.f, 6.f, 5, K.Black, K.Rng);
-			K.Box(Body, FVector(-2.f, CY - 2.f, F2 + 6.f), FVector(2.f, CY + 2.f, F2 + 44.f), K.Steel);
-			K.Box(Body, FVector(-25.f, CY - 23.f, F2 + 44.f), FVector(25.f, CY + 23.f, F2 + 52.f), K.Black);
-			K.Box(Body, FVector(-23.f, CY + 23.f, F2 + 52.f), FVector(23.f, CY + 29.f, F2 + 110.f), K.Black);
-		}
-		// Desk lamp (its bulb is an APlanetAppliance)
-		K.Body.AddFrustum(FVector(100.f, -IY + 20.f, F2 + 76.f), 8.f, 7.f, 2.f, 10, K.Frame, K.Rng, 0.f, true);
-		K.OBox(Body, FVector(100.f, -IY + 26.f, F2 + 96.f), FVector(1.f, 1.f, 21.f), FQuat(FVector::XAxisVector, FMath::DegreesToRadians(-18.f)), K.Frame);
-		K.OBox(Body, FVector(100.f, -IY + 40.f, F2 + 114.f), FVector(1.f, 12.f, 1.f), FQuat(FVector::XAxisVector, FMath::DegreesToRadians(-25.f)), K.Frame);
-		K.Body.AddFrustum(FVector(100.f, -IY + 50.f, F2 + 109.f), 7.f, 3.f, 7.f, 10, K.Frame, K.Rng, 0.f, false);
+		PlanetHomeFurniture::OfficeChair(K, -630.f);   // pulled in to the desk
+		PlanetHomeFurniture::DeskLamp(K, FVector(100.f, -IY + 20.f, F2 + 76.f), FVector(100.f, -IY + 50.f, F2 + 106.f));   // its bulb is an APlanetAppliance
 		K.Books(-IX, -IX + 34.f, -IY + 10.f, -IY + 150.f, F2, F2 + 205.f, 5);
-		K.Box(Body, FVector(230.f, -560.f, F2 + 12.f), FVector(300.f, -490.f, F2 + 40.f), B::VC(206, 150, 64), true);
-		K.Box(Body, FVector(300.f, -560.f, F2 + 12.f), FVector(316.f, -490.f, F2 + 96.f), B::VC(206, 150, 64));
+		PlanetHomeFurniture::ReadingChair(K);
 		K.Body.AddFrustum(FVector(200.f, -660.f, F2), 18.f, 22.f, 40.f, 8, B::VC(196, 104, 70), K.Rng, 0.f, true);
 		K.Leaves(FVector(200.f, -660.f, F2 + 72.f), FVector(28.f, 28.f, 38.f), 34, 30.f);
 		// Low shelf between bedroom and study
@@ -571,9 +535,9 @@ void APlanetWorld::BuildHome()
 		K.Box(Body, FVector(PX0 - 14.f, PY0, FT), FVector(PX0, PY1, FT + 3.f), K.White);
 		K.Box(Body, FVector(PX1, PY0, FT), FVector(PX1 + 14.f, PY1, FT + 3.f), K.White);
 		// Loungers and towels on the sandy inset, and a small side table.
-		for (const float x : { 570.f, 690.f, 810.f }) K.Lounger(x, 700.f, FT);
-		K.Lounger(595.f, 390.f, FT);
-		K.Lounger(735.f, 390.f, FT);
+		for (const float x : { 570.f, 690.f, 810.f }) PlanetHomeFurniture::Lounger(K, x, 700.f, FT);
+		PlanetHomeFurniture::Lounger(K, 595.f, 390.f, FT);
+		PlanetHomeFurniture::Lounger(K, 735.f, 390.f, FT);
 		K.Box(Body, FVector(684.f, 712.f, FT + 37.f), FVector(696.f, 780.f, FT + 39.f), B::VC(238, 110, 78));
 		K.Box(Body, FVector(586.f, 405.f, FT + 37.f), FVector(598.f, 475.f, FT + 39.f), B::VC(62, 150, 174));
 		K.Body.AddFrustum(FVector(872.f, 452.f, FT), 4.f, 4.f, 36.f, 8, K.Frame, K.Rng);

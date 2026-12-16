@@ -270,4 +270,174 @@ namespace PlanetShapes
 			M.AddTriN(W(A, Z0), W(Bv, Z0 + T), W(A, Z0 + T), UseA, UseB, UseA, Col);
 		}
 	}
+
+	/**
+	 * Soft box for upholstery (cushions, mattresses, pillows, padded arms): every edge rounded by R with smooth
+	 * normals. Bulge puffs the middle of the top and bottom faces out (cm), the way a filled cushion does.
+	 * Centre C, half size Half in the box's own frame, turned by Rot. ColorFn gets the box-local outward normal.
+	 */
+	inline void SoftBox(B& M, const FVector& C, const FVector& Half, float R, TFunctionRef<FLinearColor(const FVector&)> ColorFn,
+		const FQuat& Rot = FQuat::Identity, float Bulge = 0.f, int32 Seg = 3, int32 Mid = 4)
+	{
+		R = FMath::Clamp(R, 0.05f, FMath::Min3(Half.X, Half.Y, Half.Z));
+		const FVector In = Half - FVector(R);
+		// A point Q on the plain box -> the point on the soft surface (and its normal)
+		auto Surf = [&](const FVector& Q, FVector& OutN)
+		{
+			const FVector I(FMath::Clamp(Q.X, -In.X, In.X), FMath::Clamp(Q.Y, -In.Y, In.Y), FMath::Clamp(Q.Z, -In.Z, In.Z));
+			const FVector D = (Q - I).GetSafeNormal();
+			FVector P = I + D * R;
+			OutN = D;
+			if (Bulge != 0.f)
+			{
+				const float U = Q.X / Half.X, V = Q.Y / Half.Y;
+				const float Fu = FMath::Max(0.f, 1.f - U * U), Fv = FMath::Max(0.f, 1.f - V * V);
+				const float Sz = FMath::Abs(D.Z);
+				P.Z += FMath::Sign(Q.Z) * Bulge * Fu * Fv * Sz;
+				// Tilt the normal with the slope of the puff
+				const float Gx = -2.f * U / Half.X * Fv * Bulge * Sz, Gy = -2.f * V / Half.Y * Fu * Bulge * Sz;
+				OutN = (D - FMath::Sign(Q.Z) * FVector(Gx, Gy, 0.f) * Sz).GetSafeNormal();
+			}
+			return P;
+		};
+		// Samples along one axis, packed into the rounded edges so they curve smoothly
+		auto Axis = [&](float H, float I)
+		{
+			TArray<float> S;
+			for (int32 k = Seg; k >= 1; --k) S.Add(-(I + R * FMath::Tan(FMath::DegreesToRadians(45.f * k / Seg))));
+			S.Add(-I);
+			if (I > 0.01f) { for (int32 k = 1; k < Mid; ++k) S.Add(-I + 2.f * I * k / Mid); S.Add(I); }
+			for (int32 k = 1; k <= Seg; ++k) S.Add(I + R * FMath::Tan(FMath::DegreesToRadians(45.f * k / Seg)));
+			return S;
+		};
+		const TArray<float> Ax[3] = { Axis(Half.X, In.X), Axis(Half.Y, In.Y), Axis(Half.Z, In.Z) };
+		for (int32 a = 0; a < 3; ++a)
+		{
+			const int32 b = (a + 1) % 3, c = (a + 2) % 3;
+			for (const float s : { -1.f, 1.f })
+			{
+				const TArray<float>& Sb = Ax[b];
+				const TArray<float>& Sc = Ax[c];
+				auto At = [&](int32 i, int32 j, FVector& N)
+				{
+					FVector Q;
+					Q[a] = s * Half[a]; Q[b] = Sb[i]; Q[c] = Sc[j];
+					return Surf(Q, N);
+				};
+				for (int32 i = 0; i + 1 < Sb.Num(); ++i)
+				{
+					for (int32 j = 0; j + 1 < Sc.Num(); ++j)
+					{
+						FVector N0, N1, N2, N3;
+						const FVector P0 = At(i, j, N0), P1 = At(i + 1, j, N1), P2 = At(i + 1, j + 1, N2), P3 = At(i, j + 1, N3);
+						const FLinearColor Col = ColorFn(((N0 + N2) * 0.5f).GetSafeNormal());
+						const FVector W0 = C + Rot.RotateVector(P0), W1 = C + Rot.RotateVector(P1), W2 = C + Rot.RotateVector(P2), W3 = C + Rot.RotateVector(P3);
+						const FVector R0 = Rot.RotateVector(N0), R1 = Rot.RotateVector(N1), R2 = Rot.RotateVector(N2), R3 = Rot.RotateVector(N3);
+						M.AddTriN(W0, W1, W2, R0, R1, R2, Col);
+						M.AddTriN(W0, W2, W3, R0, R2, R3, Col);
+					}
+				}
+			}
+		}
+	}
+
+	inline void SoftBox(B& M, const FVector& C, const FVector& Half, float R, const FLinearColor& Col,
+		const FQuat& Rot = FQuat::Identity, float Bulge = 0.f, int32 Seg = 3, int32 Mid = 4)
+	{
+		SoftBox(M, C, Half, R, [&](const FVector&) { return Col; }, Rot, Bulge, Seg, Mid);
+	}
+
+	/**
+	 * A tube whose radius changes along the path (fruit, handles, horns). Radii has one entry per path point;
+	 * Ridges > 0 gives the cross-section that many soft ridges of relative height RidgeAmp (a banana has five).
+	 * ColorFn(segment index) colours each stretch. Ends are closed when their radius is > 0.
+	 */
+	inline void TaperTube(B& M, const TArray<FVector>& Path, const TArray<float>& Radii, int32 Sides, TFunctionRef<FLinearColor(int32)> ColorFn,
+		int32 Ridges = 0, float RidgeAmp = 0.f)
+	{
+		const int32 N = Path.Num();
+		if (N < 2 || Radii.Num() != N) return;
+		TArray<FVector> Tan, U, V;
+		Tan.SetNum(N); U.SetNum(N); V.SetNum(N);
+		for (int32 i = 0; i < N; ++i) Tan[i] = (Path[FMath::Min(i + 1, N - 1)] - Path[FMath::Max(i - 1, 0)]).GetSafeNormal();
+		const FVector Ref = FMath::Abs(Tan[0].Z) < 0.9f ? FVector::UpVector : FVector::ForwardVector;
+		U[0] = FVector::CrossProduct(Tan[0], Ref).GetSafeNormal();
+		V[0] = FVector::CrossProduct(Tan[0], U[0]);
+		for (int32 i = 1; i < N; ++i)
+		{
+			U[i] = FVector::VectorPlaneProject(U[i - 1], Tan[i]).GetSafeNormal();
+			if (U[i].IsNearlyZero()) U[i] = U[i - 1];
+			V[i] = FVector::CrossProduct(Tan[i], U[i]);
+		}
+		auto Ring = [&](int32 i, int32 s, FVector& OutP, FVector& OutN)
+		{
+			const float a = 2.f * PI * s / Sides;
+			const FVector D = U[i] * FMath::Cos(a) + V[i] * FMath::Sin(a);
+			const float Rr = Radii[i] * (1.f + RidgeAmp * FMath::Cos(a * Ridges));
+			OutP = Path[i] + D * Rr;
+			// Slope of the taper tilts the normal towards the thinner end
+			const float dR = (Radii[FMath::Min(i + 1, N - 1)] - Radii[FMath::Max(i - 1, 0)]) / FMath::Max(1e-3f, float(FVector::Dist(Path[FMath::Min(i + 1, N - 1)], Path[FMath::Max(i - 1, 0)])));
+			OutN = (D - Tan[i] * dR).GetSafeNormal();
+		};
+		for (int32 i = 0; i + 1 < N; ++i)
+		{
+			const FLinearColor Col = ColorFn(i);
+			for (int32 s = 0; s < Sides; ++s)
+			{
+				FVector A, NA, Bv, NB, C, NC, D, ND;
+				Ring(i, s, A, NA); Ring(i, s + 1, Bv, NB); Ring(i + 1, s + 1, C, NC); Ring(i + 1, s, D, ND);
+				M.AddTriN(A, Bv, C, NA, NB, NC, Col);
+				M.AddTriN(A, C, D, NA, NC, ND, Col);
+			}
+		}
+		for (const int32 i : { 0, N - 1 })
+		{
+			if (Radii[i] <= 0.f) continue;
+			const FVector F = i == 0 ? -Tan[0] : Tan[N - 1];
+			const FLinearColor Col = ColorFn(i == 0 ? 0 : N - 2);
+			for (int32 s = 0; s < Sides; ++s)
+			{
+				FVector A, NA, Bv, NB;
+				Ring(i, s, A, NA); Ring(i, s + 1, Bv, NB);
+				M.AddTriN(Path[i], A, Bv, F, F, F, Col);
+			}
+		}
+	}
+
+	/**
+	 * A flat shape cut from a closed 2D outline (star-shaped about its first point's centroid), extruded from Z0
+	 * to Z1 along +Z with smooth side normals. Used for the guitar body and similar cut-out shapes.
+	 */
+	inline void Extrude(B& M, const TArray<FVector2D>& Outline, float Z0, float Z1, const FLinearColor& TopCol, const FLinearColor& SideCol,
+		const FLinearColor& BottomCol, const FVector& Off = FVector::ZeroVector)
+	{
+		const int32 N = Outline.Num();
+		if (N < 3) return;
+		FVector2D Ctr = FVector2D::ZeroVector;
+		for (const FVector2D& P : Outline) Ctr += P;
+		Ctr /= N;
+		auto W = [&](const FVector2D& P, float Z) { return Off + FVector(P.X, P.Y, Z); };
+		auto SideN = [&](int32 i)
+		{
+			const FVector2D T = (Outline[(i + 1) % N] - Outline[(i + N - 1) % N]).GetSafeNormal();
+			FVector2D Nn(T.Y, -T.X);
+			if (FVector2D::DotProduct(Nn, Outline[i] - Ctr) < 0.f) Nn = -Nn;
+			return FVector(Nn.X, Nn.Y, 0.f);
+		};
+		for (int32 i = 0; i < N; ++i)
+		{
+			const int32 j = (i + 1) % N;
+			M.AddTriN(W(Ctr, Z1), W(Outline[i], Z1), W(Outline[j], Z1), FVector::UpVector, FVector::UpVector, FVector::UpVector, TopCol);
+			M.AddTriN(W(Ctr, Z0), W(Outline[j], Z0), W(Outline[i], Z0), -FVector::UpVector, -FVector::UpVector, -FVector::UpVector, BottomCol);
+			const FVector Ni = SideN(i), Nj = SideN(j);
+			M.AddTriN(W(Outline[i], Z0), W(Outline[j], Z0), W(Outline[j], Z1), Ni, Nj, Nj, SideCol);
+			M.AddTriN(W(Outline[i], Z0), W(Outline[j], Z1), W(Outline[i], Z1), Ni, Nj, Ni, SideCol);
+		}
+	}
+
+	/** SoftBox given by its corners (axis-aligned). */
+	inline void SoftBoxLH(B& M, const FVector& Lo, const FVector& Hi, float R, const FLinearColor& Col, float Bulge = 0.f)
+	{
+		SoftBox(M, (Lo + Hi) * 0.5f, (Hi - Lo) * 0.5f, R, Col, FQuat::Identity, Bulge);
+	}
 }

@@ -347,14 +347,19 @@ void APlanetWorld::SpawnEverydayItems(UMaterialInterface* VertexMat)
 		// Bananas, bread and a box of eggs
 		UStaticMesh* Banana = Mesh([&](FKit& K, B& M)
 		{
-			const FLinearColor Peel = B::VC(246, 214, 70), Tip = B::VC(90, 70, 40), Green = B::VC(150, 176, 60);
+			// One smooth curved fruit with five soft ridges, a green stalk and a brown tip
+			const FLinearColor Peel = B::VC(246, 214, 70), Ripe = B::VC(236, 196, 56), Tip = B::VC(70, 52, 30), Green = B::VC(150, 176, 60);
 			TArray<FVector> Path;
-			for (int32 k = 0; k <= 12; ++k) { const float a = FMath::DegreesToRadians(-50.f + k * 100.f / 12.f); Path.Add(FVector(FMath::Sin(a) * 14.f, 0.f, 15.f - FMath::Cos(a) * 14.f + 2.2f)); }
-			for (int32 k = 0; k + 1 < Path.Num(); ++k)
+			TArray<float> Radii;
+			const int32 Steps = 22;
+			for (int32 k = 0; k <= Steps; ++k)
 			{
-				const float t = k / 11.f, R0 = 2.2f * FMath::Sin(PI * FMath::Clamp(t * 0.9f + 0.08f, 0.f, 1.f)) + 0.4f;
-				Tube(M, { Path[k], Path[k + 1] }, R0, 8, k == 0 ? Green : k == 11 ? Tip : Peel);
+				const float t = float(k) / Steps, a = FMath::DegreesToRadians(-50.f + t * 100.f);
+				Path.Add(FVector(FMath::Sin(a) * 14.f, 0.f, 15.f - FMath::Cos(a) * 14.f + 2.2f));
+				const float Body = 2.3f * FMath::Pow(FMath::Sin(PI * FMath::Clamp((t - 0.1f) / 0.86f, 0.f, 1.f)), 0.6f);
+				Radii.Add(t < 0.1f ? 0.55f + t * 2.f : (t > 0.97f ? 0.5f : FMath::Max(0.6f, Body)));
 			}
+			TaperTube(M, Path, Radii, 15, [&](int32 i) { return i < 2 ? Green : i >= Steps - 1 ? Tip : (i % 4 == 1 ? Ripe : Peel); }, 5, 0.07f);
 		});
 		Item(Banana, TEXT("香蕉"), TEXT("食物"), TEXT("水果"), TEXT("熟透的香蕉，按 E 吃掉。"), InHouse(FVector(25.f, -506.f, IslandTop), 20.f), [&](APlanetProp::FSpec& S)
 		{
@@ -608,20 +613,73 @@ void APlanetWorld::SpawnEverydayItems(UMaterialInterface* VertexMat)
 		// An acoustic guitar lying on the floor between the sofa and the window
 		UStaticMesh* Guitar = Mesh([&](FKit& K, B& M)
 		{
-			const FLinearColor Spruce = B::VC(222, 176, 112), Side = B::VC(130, 70, 36), Neck = B::VC(100, 60, 34), Fret = B::VC(40, 30, 26);
-			auto Bout = [&](float X, float Rr)
+			const FLinearColor Spruce = B::VC(222, 176, 112), Side = B::VC(130, 70, 36), Neck = B::VC(100, 60, 34), Board = B::VC(40, 30, 26);
+			const FLinearColor Bind = B::VC(236, 222, 190), Bone = B::VC(240, 234, 214), Shell = B::VC(84, 48, 28), Wire = B::VC(214, 204, 176);
+			// Body outline: two bouts melted into one with a smooth waist
+			auto Smin = [](float a, float b, float k) { return -k * FMath::Loge(FMath::Exp(-a / k) + FMath::Exp(-b / k)); };
+			auto Field = [&](const FVector2D& P) { return Smin((P - FVector2D(0.f, 0.f)).Size() - 17.f, (P - FVector2D(23.f, 0.f)).Size() - 13.f, 3.f); };
+			auto Outline = [&](float Grow)
 			{
-				Lathe(M, FVector(X, 0.f, 0.f), { {0.f, 0.f}, {Rr, 0.f}, {Rr, 8.6f}, {0.f, 8.6f} }, 36, [&](int32 i) { return i == 1 ? Side : i == 2 ? Spruce : Side; });
+				TArray<FVector2D> O;
+				const FVector2D C(10.f, 0.f);
+				for (int32 k = 0; k < 96; ++k)
+				{
+					const float a = 2.f * PI * k / 96.f;
+					const FVector2D D(FMath::Cos(a), FMath::Sin(a));
+					float Lo = 0.f, Hi = 40.f;
+					for (int32 it = 0; it < 24; ++it) { const float Md = (Lo + Hi) * 0.5f; (Field(C + D * Md) < Grow ? Lo : Hi) = Md; }
+					O.Add(C + D * Lo);
+				}
+				return O;
 			};
-			Bout(0.f, 18.f);
-			Bout(23.f, 14.f);
-			Lathe(M, FVector(14.f, 0.f, 8.6f), { {4.2f, 0.f}, {4.2f, 0.05f}, {0.f, 0.05f} }, 24, Black, false, true);   // sound hole
-			K.Box(M, FVector(-8.f, -4.f, 8.6f), FVector(-6.f, 4.f, 9.6f), Fret);                                       // bridge
-			K.Box(M, FVector(34.f, -2.4f, 6.f), FVector(82.f, 2.4f, 8.4f), Neck);
-			K.Box(M, FVector(34.f, -2.3f, 8.4f), FVector(82.f, 2.3f, 8.8f), Fret);                                      // fingerboard
-			for (float x = 38.f; x < 82.f; x += 4.f) K.Box(M, FVector(x, -2.3f, 8.8f), FVector(x + 0.2f, 2.3f, 8.95f), Steel);
-			K.OBox(M, FVector(89.f, 0.f, 7.f), FVector(7.f, 4.f, 0.9f), FQuat(FVector::YAxisVector, FMath::DegreesToRadians(-10.f)), Neck);   // head
-			for (int32 sx = 0; sx < 6; ++sx) K.Box(M, FVector(-7.f, -1.8f + sx * 0.72f, 9.6f), FVector(84.f, -1.7f + sx * 0.72f, 9.7f), B::VC(210, 200, 170));   // strings
+			const TArray<FVector2D> Body = Outline(0.f), Edge = Outline(0.3f);
+			Extrude(M, Body, 0.6f, 7.9f, Side, Side, Side);
+			Extrude(M, Edge, 0.f, 0.6f, Side, Bind, Side);              // back, bound in cream
+			Extrude(M, Edge, 7.9f, 8.6f, Spruce, Bind, Side);           // top, bound in cream
+			// Sound hole with a rosette, a pickguard, the bridge with its saddle and pins
+			Lathe(M, FVector(14.f, 0.f, 8.62f), { {4.2f, 0.f}, {0.f, 0.f} }, 32, Black, false, false);
+			for (const float Rr : { 4.9f, 5.5f }) Ring(M, FVector(14.f, 0.f, 8.62f), Rr, FVector::ForwardVector, FVector::RightVector, 0.16f, Rr < 5.f ? Shell : Bind);
+			{
+				TArray<FVector2D> Guard;
+				for (int32 k = 0; k < 28; ++k) { const float a = 2.f * PI * k / 28.f; Guard.Add(FVector2D(19.5f + FMath::Cos(a) * 4.6f, -6.4f + FMath::Sin(a) * 3.2f)); }
+				Extrude(M, Guard, 8.6f, 8.68f, Shell, Shell, Shell);
+			}
+			RBox(K, M, FVector(-9.f, -6.f, 8.6f), FVector(-5.f, 6.f, 9.4f), 0.3f, Board);
+			K.Box(M, FVector(-6.5f, -4.2f, 9.4f), FVector(-6.1f, 4.2f, 9.9f), Bone);
+			for (int32 sx = 0; sx < 6; ++sx) Sphere(M, FVector(-7.8f, -3.4f + sx * 1.36f, 9.45f), FVector(0.32f, 0.32f, 0.2f), 4, 8, Bone);
+			// Neck: heel, rounded back, fingerboard with frets and dots, bone nut
+			SoftBox(M, FVector(36.f, 0.f, 4.6f), FVector(3.f, 2.6f, 3.8f), 1.2f, Neck);
+			SoftBox(M, FVector(59.f, 0.f, 6.9f), FVector(23.5f, 2.3f, 1.4f), 1.2f, Neck);
+			K.Box(M, FVector(34.f, -2.35f, 8.2f), FVector(82.f, 2.35f, 8.8f), Board);
+			const float Nut = 82.f, Scale = Nut - (-6.3f);
+			for (int32 n = 1; n < 20; ++n)
+			{
+				const float x = Nut - Scale * (1.f - FMath::Pow(2.f, -n / 12.f));
+				if (x < 35.f) break;
+				K.Box(M, FVector(x - 0.1f, -2.35f, 8.8f), FVector(x + 0.1f, 2.35f, 8.98f), Steel);
+				if (n == 3 || n == 5 || n == 7 || n == 9 || n == 12)
+				{
+					const float xm = Nut - Scale * (1.f - FMath::Pow(2.f, -(n - 0.5f) / 12.f));
+					Lathe(M, FVector(xm, 0.f, 8.81f), { {0.35f, 0.f}, {0.f, 0.f} }, 10, Bone, false, false);
+				}
+			}
+			K.Box(M, FVector(Nut, -2.4f, 8.2f), FVector(Nut + 0.6f, 2.4f, 9.3f), Bone);
+			// Headstock with three tuners a side
+			const FQuat HeadTilt(FVector::YAxisVector, FMath::DegreesToRadians(-10.f));
+			K.OBox(M, FVector(89.f, 0.f, 7.6f), FVector(7.f, 3.8f, 0.8f), HeadTilt, Neck);
+			for (int32 t = 0; t < 3; ++t) for (const float sy : { -1.f, 1.f })
+			{
+				const float x = 86.f + t * 3.f, z = 7.6f + (89.f - x) * FMath::Tan(FMath::DegreesToRadians(10.f));
+				Tube(M, { FVector(x, sy * 3.6f, z - 0.2f), FVector(x, sy * 5.4f, z - 0.2f) }, 0.3f, 6, Steel);
+				SoftBox(M, FVector(x, sy * 6.1f, z - 0.2f), FVector(0.8f, 0.6f, 0.9f), 0.4f, Bone);
+				Lathe(M, FVector(x, sy * 2.2f, z + 0.8f), { {0.45f, 0.f}, {0.45f, 0.6f} }, 8, Steel);
+			}
+			// Six strings from the saddle over the nut
+			for (int32 sx = 0; sx < 6; ++sx)
+			{
+				const float y0 = -3.4f + sx * 1.36f, y1 = -1.9f + sx * 0.76f;
+				Tube(M, { FVector(-6.3f, y0, 9.95f), FVector(Nut + 0.3f, y1, 9.35f), FVector(86.f + (sx % 3) * 3.f, (sx < 3 ? -2.2f : 2.2f), 8.9f) }, sx < 3 ? 0.07f : 0.05f, 3, Wire);
+			}
 		});
 		Item(Guitar, TEXT("吉他"), TEXT("乐器"), TEXT("云杉面板、桃花心木背侧"), TEXT("一把民谣吉他。按 E 弹一段。"), InHouse(FVector(255.f, 520.f, FT + 0.5f), 90.f), [&](APlanetProp::FSpec& S)
 		{
@@ -631,9 +689,23 @@ void APlanetWorld::SpawnEverydayItems(UMaterialInterface* VertexMat)
 		});
 		UStaticMesh* Blanket = Mesh([&](FKit& K, B& M)
 		{
-			const FLinearColor Wool = B::VC(196, 92, 70), Stripe = B::VC(240, 220, 190);
-			RBox(K, M, FVector(-20.f, -15.f, 0.f), FVector(20.f, 15.f, 6.f), 2.5f, Wool);
-			for (const float x : { -12.f, 0.f, 12.f }) RBox(K, M, FVector(x - 1.2f, -15.05f, 0.4f), FVector(x + 1.2f, 15.05f, 5.6f), 0.5f, Stripe);
+			// A folded wool throw: three soft layers, the folds showing on one side, stripes wrapping round, a fringe
+			const FLinearColor Wool = B::VC(196, 92, 70), WoolDk = B::VC(172, 78, 60), Stripe = B::VC(240, 220, 190);
+			for (int32 l = 0; l < 3; ++l)
+			{
+				SoftBox(M, FVector(0.f, (l % 2) ? -0.4f : 0.3f, 1.f + l * 2.f), FVector(20.f - l * 0.3f, 14.8f, 1.05f), 1.f, l == 1 ? WoolDk : Wool, FQuat::Identity, 0.25f);
+			}
+			for (const float z : { 2.f, 4.f }) Tube(M, { FVector(-19.6f, 14.6f, z), FVector(19.6f, 14.6f, z) }, 1.05f, 10, Wool);   // fold edges
+			for (const float x : { -12.f, 0.f, 12.f })
+			{
+				SoftBox(M, FVector(x, 0.f, 3.15f), FVector(1.3f, 15.1f, 3.25f), 1.1f, Stripe);
+				for (const float x2 : { x - 2.4f, x + 2.4f }) SoftBox(M, FVector(x2, 0.f, 3.15f), FVector(0.35f, 15.08f, 3.22f), 0.3f, Stripe);
+			}
+			for (int32 f = 0; f < 14; ++f)
+			{
+				const float y = -13.f + f * 2.f;
+				Tube(M, { FVector(-20.f, y, 0.4f), FVector(-21.6f, y + 0.3f, 0.25f), FVector(-23.f, y - 0.2f, 0.2f) }, 0.28f, 4, Stripe);
+			}
 		});
 		Item(Blanket, TEXT("毛毯"), TEXT("家纺"), TEXT("羊毛混纺"), TEXT("叠好的格子毛毯，冬天看电视时盖。"), InHouse(FVector(85.f, 690.f, FT + 44.5f), 10.f), [&](APlanetProp::FSpec& S)
 		{
@@ -819,9 +891,14 @@ void APlanetWorld::SpawnEverydayItems(UMaterialInterface* VertexMat)
 		});
 		UStaticMesh* Stapler = Mesh([&](FKit& K, B& M)
 		{
-			RBox(K, M, FVector(-7.f, -2.f, 0.f), FVector(7.f, 2.f, 1.f), 0.3f, B::VC(40, 40, 44));
-			RBox(K, M, FVector(-7.f, -1.6f, 1.2f), FVector(7.5f, 1.6f, 4.f), 0.8f, Red);
-			K.Box(M, FVector(-7.f, -1.f, 0.9f), FVector(-5.f, 1.f, 1.3f), Steel);
+			const FLinearColor Base = B::VC(40, 40, 44);
+			SoftBox(M, FVector(0.f, 0.f, 0.5f), FVector(7.f, 2.f, 0.5f), 0.45f, Base);
+			K.Box(M, FVector(4.2f, -0.8f, 1.f), FVector(6.4f, 0.8f, 1.08f), Steel);                       // anvil
+			K.Box(M, FVector(-6.4f, -1.2f, 1.1f), FVector(6.2f, 1.2f, 2.5f), Shade(Steel, 0.9f));            // magazine
+			const FQuat Tilt(FVector::YAxisVector, FMath::DegreesToRadians(2.5f));
+			SoftBox(M, FVector(0.5f, 0.f, 3.25f), FVector(7.1f, 1.7f, 0.95f), 0.85f, Red, Tilt, 0.25f);   // arm
+			K.OBox(M, FVector(1.f, 0.f, 4.22f), FVector(4.f, 0.5f, 0.05f), Tilt, Shade(Red, 1.2f));          // grip pad
+			Lathe(M, FVector(-6.2f, -2.f, 2.2f), { {0.9f, 0.f}, {0.9f, 4.f} }, 12, Steel, true, true, FQuat(FVector::XAxisVector, FMath::DegreesToRadians(-90.f)));   // hinge
 		});
 		Item(Stapler, TEXT("订书机"), TEXT("文具"), TEXT("钢、ABS 塑料"), TEXT("订书机，里面装满了订书钉。"), InHouse(FVector(-70.f, -284.f, ShelfTop), 10.f), [&](APlanetProp::FSpec& S)
 		{
@@ -873,8 +950,15 @@ void APlanetWorld::SpawnEverydayItems(UMaterialInterface* VertexMat)
 		});
 		UStaticMesh* Notes = Mesh([&](FKit& K, B& M)
 		{
-			K.Box(M, FVector(-3.8f, -3.8f, 0.f), FVector(3.8f, 3.8f, 1.f), B::VC(250, 230, 100));
-			K.Box(M, FVector(-3.8f, -3.8f, 1.f), FVector(3.8f, 3.8f, 1.2f), B::VC(254, 240, 130));
+			// A pad of sticky notes: the sheets show as fine layers, the top one has its corner lifting
+			for (int32 l = 0; l < 9; ++l)
+			{
+				const float z = l * 0.12f;
+				K.Box(M, FVector(-3.8f + (l % 3) * 0.03f, -3.8f, z), FVector(3.8f, 3.8f - (l % 2) * 0.04f, z + 0.12f), (l % 2) ? B::VC(250, 230, 100) : B::VC(242, 218, 86));
+			}
+			K.Box(M, FVector(-3.8f, -3.8f, 1.08f), FVector(1.6f, 3.8f, 1.16f), B::VC(254, 240, 130));
+			K.OBox(M, FVector(2.65f, 0.f, 1.3f), FVector(1.1f, 3.8f, 0.04f), FQuat(FVector::YAxisVector, FMath::DegreesToRadians(-14.f)), B::VC(254, 240, 130));
+			for (int32 r = 0; r < 3; ++r) K.Box(M, FVector(-2.8f, -2.4f + r * 1.3f, 1.16f), FVector(-0.4f - r * 0.5f, -2.25f + r * 1.3f, 1.18f), B::VC(60, 70, 120));   // a few words
 		});
 		Item(Notes, TEXT("便利贴"), TEXT("文具"), TEXT("便签纸"), TEXT("一沓黄色便利贴。"), InHouse(FVector(78.f, -284.f, ShelfTop), 12.f), [&](APlanetProp::FSpec& S)
 		{

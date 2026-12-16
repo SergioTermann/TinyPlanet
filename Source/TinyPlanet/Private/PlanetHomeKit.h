@@ -280,21 +280,6 @@ namespace PlanetHomeDetail
 			Box(Body, FVector(BX - 2.f, Y - 22.f, Z + 49.f), FVector(BX + 2.f, Y + 22.f, Z + 92.f), Walnut);
 		}
 
-		/** Beach terrace lounger lying along Y, head end at +Y. */
-		void Lounger(float X, float Y0, float Z)
-		{
-			const float Y1 = Y0 + 190.f;
-			Box(Body, FVector(X - 34.f, Y0, Z + 20.f), FVector(X + 34.f, Y1 - 60.f, Z + 30.f), Steel, true);
-			Box(Body, FVector(X - 31.f, Y0 + 3.f, Z + 30.f), FVector(X + 31.f, Y1 - 62.f, Z + 37.f), White);
-			const FQuat Q(FVector::XAxisVector, FMath::DegreesToRadians(40.f));
-			Box(Body, FVector(X - 34.f, Y1 - 62.f, Z + 20.f), FVector(X + 34.f, Y1 - 50.f, Z + 30.f), Steel);
-			OBox(Body, FVector(X, Y1 - 34.f, Z + 52.f), FVector(32.f, 34.f, 4.f), Q, White);
-			for (const float a : { -1.f, 1.f }) for (const float y : { Y0 + 6.f, Y1 - 66.f })
-			{
-				Box(Body, FVector(X + a * 30.f - 2.f, y, Z), FVector(X + a * 30.f + 2.f, y + 4.f, Z + 20.f), Steel);
-			}
-		}
-
 		void Books(float X0, float X1, float Y0, float Y1, float Z0, float Z1, int32 Shelves)
 		{
 			Box(Body, FVector(X0, Y0, Z0), FVector(X1, Y0 + 3.f, Z1), Walnut);

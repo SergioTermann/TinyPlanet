@@ -487,7 +487,7 @@ void APlanetInfoScreen::Draw()
 	UKismetRenderingLibrary::BeginDrawCanvasToRenderTarget(this, ScreenRT, C, Size, Ctx);
 	if (!C) return;
 	const float Wd = Size.X, Ht = Size.Y;
-	const FLinearColor Ink(0.92f, 0.97f, 1.f), Soft(0.62f, 0.78f, 0.9f), Accent(0.4f, 0.88f, 1.f), Dim(0.42f, 0.55f, 0.66f);
+	const FLinearColor Ink(0.92f, 0.97f, 1.f), SoftInk(0.62f, 0.78f, 0.9f), AccentInk(0.4f, 0.88f, 1.f), Dim(0.42f, 0.55f, 0.66f);
 
 	// Background: deep blue, a little lighter at the top, faint scan lines
 	for (int32 i = 0; i < 24; ++i)
@@ -501,7 +501,7 @@ void APlanetInfoScreen::Draw()
 	const FDateTime Now = BeijingNow();
 	static const TCHAR* WeekDays[7] = { TEXT("星期一"), TEXT("星期二"), TEXT("星期三"), TEXT("星期四"), TEXT("星期五"), TEXT("星期六"), TEXT("星期日") };
 	ScrText(C, FVector2D(44.f, 26.f), TEXT("北京"), ScrFont(30.f, true), Ink);
-	ScrText(C, FVector2D(44.f + ScrMeasure(TEXT("北京"), ScrFont(30.f, true)).X + 12.f, 36.f), TEXT("实时时间与天气"), ScrFont(18.f), Soft);
+	ScrText(C, FVector2D(44.f + ScrMeasure(TEXT("北京"), ScrFont(30.f, true)).X + 12.f, 36.f), TEXT("实时时间与天气"), ScrFont(18.f), SoftInk);
 	ScrText(C, FVector2D(Wd - 44.f, 32.f), FString::Printf(TEXT("%d年%d月%d日  %s"), Now.GetYear(), Now.GetMonth(), Now.GetDay(), WeekDays[int32(Now.GetDayOfWeek())]), ScrFont(22.f), Ink, 1.f);
 	ScrFill(C, FVector2D(44.f, 82.f), FVector2D(Wd - 88.f, 2.f), FLinearColor(0.4f, 0.85f, 1.f, 0.35f));
 
@@ -510,8 +510,8 @@ void APlanetInfoScreen::Draw()
 	const FSlateFontInfo Big = ScrFont(118.f, true);
 	ScrText(C, FVector2D(40.f, 96.f), HM, Big, Ink);
 	const float HMW = ScrMeasure(HM, Big).X;
-	ScrText(C, FVector2D(40.f + HMW + 8.f, 164.f), Now.ToString(TEXT(":%S")), ScrFont(46.f, true), Accent);
-	ScrText(C, FVector2D(48.f, 262.f), TEXT("北京时间 UTC+8"), ScrFont(18.f), Soft);
+	ScrText(C, FVector2D(40.f + HMW + 8.f, 164.f), Now.ToString(TEXT(":%S")), ScrFont(46.f, true), AccentInk);
+	ScrText(C, FVector2D(48.f, 262.f), TEXT("北京时间 UTC+8"), ScrFont(18.f), SoftInk);
 	if (W.bHave && !W.Sunrise.IsEmpty())
 	{
 		ScrText(C, FVector2D(48.f, 296.f), FString::Printf(TEXT("日出 %s    日落 %s"), *W.Sunrise, *W.Sunset), ScrFont(20.f), Ink);
@@ -525,8 +525,8 @@ void APlanetInfoScreen::Draw()
 		const FSlateFontInfo TempF = ScrFont(84.f, true);
 		const FString TStr = FString::Printf(TEXT("%.0f"), W.Temp);
 		ScrText(C, FVector2D(RX + 160.f, 104.f), TStr, TempF, Ink);
-		ScrText(C, FVector2D(RX + 166.f + ScrMeasure(TStr, TempF).X, 118.f), TEXT("°C"), ScrFont(30.f, true), Soft);
-		ScrText(C, FVector2D(RX + 164.f, 212.f), CodeName(W.Code), ScrFont(28.f, true), Accent);
+		ScrText(C, FVector2D(RX + 166.f + ScrMeasure(TStr, TempF).X, 118.f), TEXT("°C"), ScrFont(30.f, true), SoftInk);
+		ScrText(C, FVector2D(RX + 164.f, 212.f), CodeName(W.Code), ScrFont(28.f, true), AccentInk);
 		ScrText(C, FVector2D(RX + 8.f, 262.f), FString::Printf(TEXT("体感 %s   湿度 %d%%   %s"), *ScrTemp(W.Feels), W.Humidity, *WindText(W.Wind, W.WindDir)), ScrFont(20.f), Ink);
 		if (W.Pm25 >= 0.f)
 		{
@@ -543,7 +543,7 @@ void APlanetInfoScreen::Draw()
 	}
 	else
 	{
-		ScrText(C, FVector2D(RX + 200.f, 180.f), Status.IsEmpty() ? FString(TEXT("正在获取北京天气…")) : Status, ScrFont(24.f), Soft, 0.5f);
+		ScrText(C, FVector2D(RX + 200.f, 180.f), Status.IsEmpty() ? FString(TEXT("正在获取北京天气…")) : Status, ScrFont(24.f), SoftInk, 0.5f);
 	}
 
 	// ---- Bottom: three days ----
@@ -561,7 +561,7 @@ void APlanetInfoScreen::Draw()
 		if (W.bHave && W.Days[d].Code >= 0)
 		{
 			DrawIcon(C, FVector2D(X + 58.f, CardY + 108.f), 36.f, W.Days[d].Code, true);
-			ScrText(C, FVector2D(X + 112.f, CardY + 70.f), CodeName(W.Days[d].Code), ScrFont(22.f), Accent);
+			ScrText(C, FVector2D(X + 112.f, CardY + 70.f), CodeName(W.Days[d].Code), ScrFont(22.f), AccentInk);
 			ScrText(C, FVector2D(X + 112.f, CardY + 106.f), FString::Printf(TEXT("%s / %s"), *ScrTemp(W.Days[d].Min), *ScrTemp(W.Days[d].Max)), ScrFont(26.f, true), Ink);
 		}
 		else
