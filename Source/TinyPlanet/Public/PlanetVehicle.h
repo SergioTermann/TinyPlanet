@@ -78,6 +78,11 @@ public:
 	float GetDistanceFromStart() const { return bHasStart ? FVector::Dist(StartAt.GetLocation(), GetActorLocation()) : 0.f; }
 
 protected:
+	/** The engine's sound: a loop (Name in /Game/Audio) that idles while someone is at the wheel and rises with
+	 *  speed (TopSpeed, cm/s) and throttle. Call every tick. */
+	void TickEngineSound(float DeltaSeconds, const TCHAR* Name, float TopSpeed, float Volume = 0.55f);
+	UPROPERTY(Transient) TObjectPtr<class UAudioComponent> EngineLoop;
+
 	/** Call once the vehicle stands where it belongs. */
 	void RememberStart() { StartAt = GetActorTransform(); bHasStart = true; }
 	/** The actor was moved from outside: bring the driving state in line with it. */

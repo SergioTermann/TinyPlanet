@@ -3,6 +3,7 @@
 // and Blueprints all end up in FPlanetApi::Run.
 
 #include "PlanetApi.h"
+#include "PlanetAudio.h"
 #include "PlanetSkyDeck.h"
 #include "PlanetRocket.h"
 #include "GenericPlatform/GenericPlatformInputDeviceMapper.h"
@@ -2367,6 +2368,42 @@ const TArray<FPlanetApi::FCommand>& FPlanetApi::Commands()
 		if (!C.Has(TEXT("name")) && !bTuned) C.Planet->SetToonStyle(!C.Planet->IsToonStyle());
 		C.Out->SetStringField(TEXT("style"), C.Planet->IsToonStyle() ? TEXT("toon") : TEXT("real"));
 		if (bTuned) C.Out->SetObjectField(TEXT("tuned"), Params);
+		return true;
+	});
+
+	Add(TEXT("sound"), G, TEXT("volume"), TEXT("volume? mute? recent?"),
+		TEXT("声音：volume=总音量 0–1，mute=true/false 静音，都会存档；不给参数就只看状态。返回最近播放的音效（recent 条，默认 12）和正在响的循环声（风、海浪、引擎……）"), [](FCtx& C)
+	{
+		if (C.Has(TEXT("volume"))) PlanetAudio::SetVolume(C.Me, float(C.Num(TEXT("volume"), 0.8)));
+		if (C.Has(TEXT("mute"))) PlanetAudio::SetMuted(C.Me, C.Bool(TEXT("mute"), false));
+		C.Out->SetNumberField(TEXT("volume"), Rnd(PlanetAudio::GetVolume(C.Me), 100));
+		C.Out->SetBoolField(TEXT("muted"), PlanetAudio::IsMuted(C.Me));
+		C.Out->SetBoolField(TEXT("audio_device"), PlanetAudio::HasDevice(C.Me));
+		const double Now = C.Me->GetWorld()->GetTimeSeconds();
+		const TArray<PlanetAudio::FRecent>& R = PlanetAudio::GetRecent();
+		const int32 Want = FMath::Clamp(int32(C.Num(TEXT("recent"), 12)), 0, 64);
+		TArray<TSharedPtr<FJsonValue>> Arr;
+		for (int32 i = FMath::Max(0, R.Num() - Want); i < R.Num(); ++i)
+		{
+			FJson E = NewJson();
+			E->SetStringField(TEXT("name"), R[i].Name);
+			E->SetNumberField(TEXT("seconds_ago"), Rnd(Now - R[i].Time, 10));
+			E->SetNumberField(TEXT("volume"), Rnd(R[i].Volume, 100));
+			if (!R[i].b2D) E->SetNumberField(TEXT("distance_m"), Rnd(FVector::Dist(R[i].At, C.Me->GetActorLocation()) / 100.0, 10));
+			Arr.Add(MakeShared<FJsonValueObject>(E));
+		}
+		C.Out->SetArrayField(TEXT("recent"), Arr);
+		TArray<TPair<FString, float>> Loops;
+		PlanetAudio::GetActiveLoops(Loops);
+		TArray<TSharedPtr<FJsonValue>> LArr;
+		for (const TPair<FString, float>& L : Loops)
+		{
+			FJson E = NewJson();
+			E->SetStringField(TEXT("name"), L.Key);
+			E->SetNumberField(TEXT("volume"), Rnd(L.Value, 100));
+			LArr.Add(MakeShared<FJsonValueObject>(E));
+		}
+		C.Out->SetArrayField(TEXT("loops"), LArr);
 		return true;
 	});
 

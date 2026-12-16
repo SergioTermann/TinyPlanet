@@ -231,6 +231,10 @@ private:
 	UPROPERTY() TObjectPtr<class ULocalLightComponent> Lamp;
 	float LampPhase = 0.f;
 	void UpdateLamp(float DeltaSeconds);
+	// Sound: knocks and landings, and the loop of a thing that is on (the radio's music, the kettle)
+	float LastKnockSound = -10.f;
+	UPROPERTY(Transient) TObjectPtr<class UAudioComponent> SoundLoop;
+	void UpdateSoundLoop();
 };
 
 /** A panel that moves between a closed and an open pose: doors, the fridge door, drawers, the garage door. */
@@ -262,6 +266,7 @@ private:
 	float Alpha = 0.f, Duration = 0.8f;
 	bool bOpen = false;
 	bool bDirect = true;
+	bool bSoundOpen = false;   // what the last sound said (a sound plays when it starts to move the other way)
 };
 
 /** A wall switch: toggles villa lights or operates a mover (the garage door). */
@@ -326,6 +331,8 @@ private:
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> GlowMID;
 	UPROPERTY() TObjectPtr<UTextureRenderTarget2D> ScreenRT;
 	UPROPERTY() TObjectPtr<UPointLightComponent> Light;
+	UPROPERTY(Transient) TObjectPtr<class UAudioComponent> SoundLoop;   // the running tap, the TV
+	void UpdateSound();
 	void DrawScreen();
 	void Refresh();
 };
@@ -426,6 +433,9 @@ private:
 	UPROPERTY() TObjectPtr<UCameraComponent> Camera;
 	UPROPERTY() TObjectPtr<UTextureRenderTarget2D> RT;
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> MID;
+	/** Typed boards: the paper glows a little so the words read in the shade by day (less at night). */
+	void UpdateTypedGlow();
+	FTimerHandle GlowTimer;
 	bool bDirty = false;
 	FString TypedText;
 	float FittedCm = 0.f;

@@ -2,6 +2,8 @@
 // the TV / lamps / kitchen tap, seats and beds, and boards to write on.
 
 #include "PlanetInteract.h"
+#include "PlanetAudio.h"
+#include "Components/AudioComponent.h"
 #include "PlanetWorld.h"
 #include "PlanetCharacter.h"
 #include "PlanetClock.h"
@@ -287,6 +289,18 @@ void APlanetProp::SetActive(bool bOn, APlanetCharacter* By)
 	}
 	if (By && Spec.UseLines.Num() > 0) By->Toast(FormatUseLine(Spec.UseLines[bOn ? 0 : FMath::Min(1, Spec.UseLines.Num() - 1)]));
 	UpdateLamp(0.f);
+	PlanetAudio::Play(this, Spec.bUseOpens ? (bOn ? TEXT("DoorOpen") : TEXT("Drop")) : TEXT("Switch"), GetActorLocation(), Spec.bUseOpens ? 0.3f : 0.5f, Spec.bUseOpens ? 1.6f : 1.f, 1200.f);
+	UpdateSoundLoop();
+}
+
+void APlanetProp::UpdateSoundLoop()
+{
+	// things that keep sounding while they are on
+	const TCHAR* Loop = DisplayName == TEXT("收音机") ? TEXT("Radio") : DisplayName == TEXT("电水壶") ? TEXT("Tap") : nullptr;
+	if (!Loop) return;
+	const bool bOn = IsActive() && !bBroken && !bEaten && !bStashed;
+	if (!SoundLoop && bOn && Body) SoundLoop = PlanetAudio::MakeLoop(Body, Loop, 1800.f);
+	if (SoundLoop) PlanetAudio::DriveLoop(SoundLoop, bOn ? (Loop[0] == TEXT('R') ? 0.55f : 0.12f) : 0.f, Loop[0] == TEXT('R') ? 1.f : 0.6f, 1.f, 100.f);
 }
 
 FString APlanetProp::FormatUseLine(const FString& Line) const
@@ -442,6 +456,7 @@ void APlanetProp::SetStashed(bool bIn, const FTransform& Xf)
 
 void APlanetProp::Shatter(float ImpactSpeed)
 {
+	PlanetAudio::Play(this, TEXT("Shatter"), Body->GetComponentLocation(), FMath::Clamp(ImpactSpeed / 800.f, 0.5f, 1.f), FMath::FRandRange(0.9f, 1.15f), 2500.f);
 	bBroken = true;
 	RespawnTimer = 60.f;
 	const FVector P = Body->GetComponentLocation();
@@ -607,6 +622,15 @@ void APlanetProp::Tick(float DeltaSeconds)
 		// Fragile things break on a hard knock: a sudden change of velocity while nobody holds them. Not on a person,
 		// though: bouncing off the explorer's body is soft (only the landing afterwards can break it).
 		const float Knock = (V - LastVelocity).Size();
+		const float NowT = GetWorld()->GetTimeSeconds();
+		if (!bIsHeld && Knock > 160.f && LastVelocity.Size() > 140.f && NowT - LastKnockSound > 0.15f)
+		{
+			// a knock: louder the harder, higher the lighter
+			LastKnockSound = NowT;
+			const float Mass = FMath::Max(GetMass(), 0.05f);
+			PlanetAudio::Play(this, TEXT("Drop"), Body->GetComponentLocation(), FMath::Clamp(Knock / 700.f, 0.12f, 0.9f) * FMath::Clamp(0.4f + Mass / 4.f, 0.4f, 1.f),
+				FMath::Clamp(1.9f - FMath::Loge(1.f + Mass) * 0.4f, 0.6f, 2.f), 1800.f);
+		}
 		if (IsFragile() && !bIsHeld && HeldGrace <= 0.f && LastVelocity.Size() > Spec.BreakSpeed * 0.8f && Knock > Spec.BreakSpeed)
 		{
 			if (TouchingExplorer()) { LastVelocity = V; PeakFrames = 0; }
@@ -716,6 +740,7 @@ void APlanetProp::Use(APlanetCharacter* By)
 		else if (By && !bIsHeld) By->SitOn(this);
 		break;
 	case EPlanetPropUse::Eat:
+		PlanetAudio::Play(this, TEXT("Eat"), GetActorLocation(), 0.6f, FMath::FRandRange(0.95f, 1.1f), 1000.f);
 		if (By) By->Toast(FString::Printf(TEXT("吃掉了%s，真甜！（一会儿厨房会再有）"), *DisplayName));
 		SetOpen(false, nullptr, true);
 		bEaten = true;
@@ -726,9 +751,11 @@ void APlanetProp::Use(APlanetCharacter* By)
 		break;
 	case EPlanetPropUse::Drink:
 		SetOpen(true);   // the cap comes off first
+		PlanetAudio::Play(this, TEXT("Pour"), GetActorLocation(), 0.35f, 1.3f, 1000.f);
 		if (By) By->Toast(FString::Printf(TEXT("喝了一口%s，好清爽。"), *DisplayName));
 		break;
 	case EPlanetPropUse::Remote:
+		PlanetAudio::Play(this, TEXT("Click"), GetActorLocation(), 0.6f, 1.2f, 800.f);
 		if (APlanetAppliance* TV = RemoteTarget.Get())
 		{
 			if (!TV->IsOn()) TV->Toggle();
@@ -745,12 +772,15 @@ void APlanetProp::Use(APlanetCharacter* By)
 		else if (By && Spec.UseLines.Num() > 0)
 		{
 			By->Toast(FormatUseLine(Spec.UseLines[(UseCount - 1) % Spec.UseLines.Num()]));
+			if (DisplayName == TEXT("吉他")) PlanetAudio::Play(this, TEXT("Strum"), GetActorLocation(), 0.7f, 1.f, 2500.f);
+			else if (DisplayName.Contains(TEXT("相机"))) PlanetAudio::Play(this, TEXT("Camera"), GetActorLocation(), 0.6f, 1.f, 1200.f);
 		}
 		break;
 	case EPlanetPropUse::Read:
 		// The first press opens the book where it was left; after that each press turns a page
 		if (HasOpenParts() && !bOpen) SetOpen(true);
 		else if (Pages.Num() > 0) PageIndex = (PageIndex + 1) % Pages.Num();
+		PlanetAudio::Play(this, TEXT("Page"), GetActorLocation(), 0.45f, FMath::FRandRange(0.9f, 1.1f), 1000.f);
 		if (By && Pages.Num() > 0)
 		{
 			By->Toast(FString::Printf(TEXT("《%s》第 %d 页：%s"), *DisplayName, GetPageIndex() + 1, *GetPageText()));
@@ -794,6 +824,7 @@ void APlanetMover::Init(APlanetWorld* InPlanet, const FTransform& Pivot, UStatic
 	Duration = FMath::Max(0.1f, Seconds);
 	bDirect = bDirectUse;
 	bOpen = bStartOpen;
+	bSoundOpen = bOpen;
 	Alpha = bOpen ? 1.f : 0.f;
 	USceneComponent* R = MakeRoot(this, Pivot);
 	PanelRoot = AddMesh(R, Panel, Mat, true);
@@ -807,6 +838,14 @@ void APlanetMover::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 	const float Target = bOpen ? 1.f : 0.f;
+	if (bOpen != bSoundOpen)
+	{
+		// it starts moving: the garage door hums, doors open with a latch and swing, close with a thump
+		bSoundOpen = bOpen;
+		const FVector At = PanelRoot ? PanelRoot->GetComponentLocation() : GetActorLocation();
+		if (Duration > 2.f) PlanetAudio::Play(this, TEXT("GarageDoor"), At, 0.8f, 3.2f / Duration, 3500.f);
+		else PlanetAudio::Play(this, bOpen ? TEXT("DoorOpen") : TEXT("DoorClose"), At, 0.7f, FMath::FRandRange(0.95f, 1.05f) * (DisplayName.Contains(TEXT("冰箱")) ? 1.3f : 1.f), 2500.f);
+	}
 	if (Alpha == Target || !PanelRoot) return;
 	Alpha = FMath::FInterpConstantTo(Alpha, Target, DeltaSeconds, 1.f / Duration);
 	FTransform T;
@@ -866,6 +905,7 @@ FString APlanetSwitch::GetUsePrompt(const APlanetCharacter* By) const
 
 void APlanetSwitch::Use(APlanetCharacter* By)
 {
+	PlanetAudio::Play(this, TEXT("Switch"), GetActorLocation(), 0.6f, 1.f, 1200.f);
 	if (APlanetMover* D = Door.Get())
 	{
 		D->Toggle();
@@ -893,6 +933,7 @@ void APlanetAppliance::Init(APlanetWorld* InPlanet, EPlanetApplianceKind InKind,
 	InitIdentity(Name, Xf);
 	ScreenSize = Size;
 	bOn = bStartOn;
+	if (bOn) GetWorldTimerManager().SetTimerForNextTick(FTimerDelegate::CreateWeakLambda(this, [this]() { UpdateSound(); }));
 	USceneComponent* R = MakeRoot(this, Xf);
 
 	if (Kind == EPlanetApplianceKind::TV)
@@ -951,6 +992,8 @@ void APlanetAppliance::Toggle()
 	bOn = !bOn;
 	Refresh();
 	if (bOn && Kind == EPlanetApplianceKind::TV) DrawScreen();
+	PlanetAudio::Play(this, Kind == EPlanetApplianceKind::TV ? TEXT("Click") : TEXT("Switch"), GetActorLocation(), 0.55f, Kind == EPlanetApplianceKind::Faucet ? 0.7f : 1.f, 1200.f);
+	UpdateSound();
 }
 
 void APlanetAppliance::NextChannel()
@@ -958,6 +1001,28 @@ void APlanetAppliance::NextChannel()
 	Channel = (Channel + 1) % 3;
 	Time = 0.f;
 	DrawScreen();
+	UpdateSound();
+}
+
+void APlanetAppliance::UpdateSound()
+{
+	// the running tap; the TV's sound: music under the world clock, the sea for the undersea channel, the test
+	// card's beep
+	const TCHAR* Name = nullptr;
+	float Volume = 0.f;
+	if (Kind == EPlanetApplianceKind::Faucet) { Name = TEXT("Tap"); Volume = 0.3f; }
+	else if (Kind == EPlanetApplianceKind::TV)
+	{
+		static const TCHAR* ByChannel[] = { TEXT("Radio"), TEXT("Underwater"), TEXT("TestTone") };
+		static const float VolumeByChannel[] = { 0.35f, 0.45f, 0.08f };
+		Name = ByChannel[FMath::Clamp(Channel, 0, 2)];
+		Volume = VolumeByChannel[FMath::Clamp(Channel, 0, 2)];
+	}
+	if (!Name) return;
+	if (!SoundLoop && bOn) SoundLoop = PlanetAudio::MakeLoop(GetRootComponent(), Name, 1800.f);
+	if (!SoundLoop) return;
+	PlanetAudio::SetLoopSound(SoundLoop, Name);
+	PlanetAudio::DriveLoop(SoundLoop, bOn ? Volume : 0.f, 1.f, 1.f, 100.f);
 }
 
 void APlanetAppliance::Refresh()
@@ -1159,6 +1224,15 @@ APlanetBoard::APlanetBoard()
 	PrimaryActorTick.bCanEverTick = false;
 }
 
+void APlanetBoard::UpdateTypedGlow()
+{
+	// A notice board outdoors faces one way: with the sun behind it the paper falls into shade and the words go
+	// grey. A soft glow of its own keeps it readable by day; at night it fades back to a faint glow.
+	if (!MID) return;
+	const float Night = Planet ? Planet->GetNightAt(SurfaceXf.GetLocation()) : 0.f;
+	MID->SetScalarParameterValue(TEXT("EmissiveStrength"), FMath::Lerp(3.f, 0.3f, FMath::SmoothStep(0.2f, 0.8f, Night)));
+}
+
 void APlanetBoard::Init(APlanetWorld* InPlanet, const FSpec& InSpec, const FTransform& Surface, const FTransform& CameraXf,
 	UStaticMesh* FrameMesh, UMaterialInterface* FrameMat, const FVector& BlockCenter, const FVector& BlockHalf)
 {
@@ -1197,6 +1271,11 @@ void APlanetBoard::Init(APlanetWorld* InPlanet, const FSpec& InSpec, const FTran
 	SurfaceComp = AddMesh(R, MakeQuad(this, Spec.Size.X, Spec.Size.Y, BoardMat), MID, false);
 	SurfaceComp->SetRelativeLocation(FVector(0.05f, 0.f, 0.f));
 	SurfaceComp->SetCastShadow(false);
+	if (Spec.bTyped && !Spec.bChalk)
+	{
+		UpdateTypedGlow();
+		GetWorldTimerManager().SetTimer(GlowTimer, FTimerDelegate::CreateWeakLambda(this, [this]() { UpdateTypedGlow(); }), 2.f, true);
+	}
 
 	Camera = NewObject<UCameraComponent>(this, TEXT("WriteCamera"));
 	Camera->SetupAttachment(R);
@@ -1430,6 +1509,7 @@ void APlanetBoard::SetTypedText(const FString& InText)
 	FString T = InText.Left(MaxTypedChars);
 	T.ReplaceInline(TEXT("\r\n"), TEXT("\n"));
 	if (T == TypedText) return;
+	PlanetAudio::PlayVariant(this, TEXT("Key"), 3, SurfaceXf.GetLocation(), 0.35f, 0.08f, 1200.f);
 	TypedText = MoveTemp(T);
 	RedrawTyped();
 	bDirty = true;

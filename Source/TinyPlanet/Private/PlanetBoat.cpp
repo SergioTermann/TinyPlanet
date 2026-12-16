@@ -445,6 +445,7 @@ void APlanetBoat::Tick(float DeltaSeconds)
 {
 	using namespace PlanetBoatDetail;
 	Super::Tick(DeltaSeconds);
+	TickEngineSound(DeltaSeconds, TEXT("BoatMotor"), MaxBoost);
 	APlanetWorld* P = Planet.Get();
 	if (!P) return;
 	const float Dt = FMath::Min(DeltaSeconds, 0.05f);

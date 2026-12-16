@@ -25,3 +25,6 @@ Tools/Character/out_toon/
 Build/IOS/UBTGenerated/
 Build/IOS/FileOpenOrder/
 Build/IOS/*.PackageVersionCounter
+
+# Synthesized sound effects (regenerate with Tools/Sounds/make_sounds.py; the imported assets are in Content/Audio)
+Tools/Sounds/wav/

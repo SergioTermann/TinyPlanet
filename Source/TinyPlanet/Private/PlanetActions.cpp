@@ -2,6 +2,7 @@
 // take them out again, set them down, throw them away, jump, use. Page 2 holds the everyday activities (PlanetDaily.cpp).
 
 #include "PlanetDaily.h"
+#include "PlanetAudio.h"
 #include "PlanetCharacter.h"
 #include "PlanetInteract.h"
 #include "PlanetMovementComponent.h"
@@ -129,6 +130,7 @@ bool APlanetCharacter::StashHeld()
 	if (!P) return false;
 	Release(false);
 	P->SetStashed(true);
+	PlanetAudio::Play2D(this, TEXT("Whoosh"), 0.25f, 1.6f);
 	Backpack.Add(P);
 	BackpackFlash = 0.6f;
 	ApplySpeeds();
@@ -151,6 +153,7 @@ bool APlanetCharacter::TakeOutLast(bool bQuiet)
 	Backpack.RemoveAt(Idx);
 	if (Activity != EPlanetActivity::None && ActivityUsesHands()) StopActivity();
 	P->SetStashed(false, HandsXf(P->GetHoldRadius()));
+	PlanetAudio::Play2D(this, TEXT("Pickup"), 0.35f, 0.9f);
 	Focus = P;
 	Grab();
 	BackpackFlash = 0.6f;

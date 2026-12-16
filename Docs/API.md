@@ -122,6 +122,7 @@
 | `map` | `open? select?` | 打开 / 关闭星图（不给 open 就切换）。select=传送塔的 id 或名字：打开星图并把星球转到那座塔 |
 | `time` | — | 现在的时间：天空跟随哪座城市、当地时间、太阳高度、夜晚程度 |
 | `style` | `name? ink? ink_width? bands? step? ambient? saturation? exposure?` | 画风：name=toon（卡通：色块明暗 + 描边）或 real（写实），不给就切换，会存档。微调卡通画风（不存档）：ink 描边浓淡 0–1、ink_width 描边粗细、bands 色块强度 0–1、step 每级明暗差几档、ambient 阴影有多亮（天光强度）、saturation 色彩浓度、exposure 整体亮度（档） |
+| `sound` | `volume? mute? recent?` | 声音：volume=总音量 0–1，mute=true/false 静音，都会存档；不给参数就只看状态。返回最近播放的音效（recent 条，默认 12）和正在响的循环声（风、海浪、引擎……） |
 | `clock` | `city` | 让天空跟随某座城市的真实时间：city=城市英文名或中文名（见 cities），local = 这台电脑的时间。会存档 |
 | `cities` | — | 世界时钟里的所有城市 |
 | `fast_forward` | `on` | 开 / 关时间快进预览（等于按住 T）：一天在十几秒里过完；关掉后回到真实时间 |

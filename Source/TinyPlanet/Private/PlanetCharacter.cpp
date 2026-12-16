@@ -1,4 +1,5 @@
 #include "PlanetCharacter.h"
+#include "PlanetAudio.h"
 #include "PlanetRocket.h"
 #include "PlanetSkyDeck.h"
 #include "PlanetDaily.h"
@@ -764,7 +765,14 @@ void APlanetCharacter::Interact()
 	if (IsOnRocket()) return;
 	if (Board.IsValid()) { StopWriting(); return; }
 	if (bClockPanel) { ToggleClockPanel(); return; }
-	if (Seat.IsValid()) { StandUp(); return; }
+	if (Seat.IsValid())
+	{
+		// Seated: use what is in reach (turn on the TV, write at the desk); with nothing there, stand up (space always does)
+		APlanetInteractable* F = Focus.Get();
+		if (F && !F->GetUsePrompt(this).IsEmpty()) F->Use(this);
+		else StandUp();
+		return;
+	}
 	if (DrivenCar) { ExitCar(); return; }
 	if (APlanetProp* H = Held.Get())
 	{
@@ -797,6 +805,7 @@ void APlanetCharacter::MoveStopped(const FInputActionValue& Value)
 
 void APlanetCharacter::EnterCar(APlanetVehicle* Car)
 {
+	if (Car && !DrivenCar) PlanetAudio::Play(this, TEXT("DoorClose"), Car->GetActorLocation(), 0.45f, 1.25f, 2000.f);
 	LeaveInteractions();
 	DrivenCar = Car;
 	bSwimming = false;
@@ -836,6 +845,7 @@ void APlanetCharacter::EnterCar(APlanetVehicle* Car)
 
 void APlanetCharacter::ExitCar()
 {
+	if (DrivenCar) PlanetAudio::Play(this, TEXT("DoorOpen"), DrivenCar->GetActorLocation(), 0.4f, 1.25f, 2000.f);
 	APlanetVehicle* Car = DrivenCar;
 	if (!Car) return;
 	UCapsuleComponent* Cap = GetCapsuleComponent();
@@ -1008,8 +1018,15 @@ void APlanetCharacter::NotifyHit(UPrimitiveComponent* MyComp, AActor* Other, UPr
 
 void APlanetCharacter::Landed(const FHitResult& Hit)
 {
+	// the fall speed is still in the velocity here
+	const float Fall = -FVector::DotProduct(GetCharacterMovement()->Velocity, -GetCharacterMovement()->GetGravityDirection());
 	Super::Landed(Hit);
 	bJetGlide = false;
+	if (AudioStartDelay <= 0.f && Fall > 250.f)
+	{
+		const FVector Feet = GetActorLocation() + GetCharacterMovement()->GetGravityDirection() * GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+		PlanetAudio::Play(this, Fall > 1100.f ? TEXT("LandHard") : TEXT("Land"), Feet, FMath::Clamp(Fall / 1200.f, 0.35f, 1.f), FMath::FRandRange(0.95f, 1.05f), 2000.f);
+	}
 }
 
 float APlanetCharacter::GetAltitudeMeters() const
@@ -1038,6 +1055,7 @@ void APlanetCharacter::Tick(float DeltaSeconds)
 	{
 		// Strapped in: the rocket flies and its camera shows it; only the messages keep counting down
 		if (ToastTime > 0.f) ToastTime -= DeltaSeconds;
+		TickAudio(DeltaSeconds, false);   // (fades the ambience out)
 		return;
 	}
 	TickInteraction(DeltaSeconds);
@@ -1169,6 +1187,8 @@ void APlanetCharacter::Tick(float DeltaSeconds)
 			F->SetRelativeLocation(FVector(-22.f, F->GetRelativeLocation().Y, 4.f - Len * 50.f));
 		}
 	}
+
+	TickAudio(DeltaSeconds, bGliding);
 
 	// Driving: the chase camera turns with the car
 	if (DrivenCar && Controller)

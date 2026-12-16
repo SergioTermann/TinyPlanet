@@ -3,6 +3,7 @@
 // lying down, writing on boards with the mouse, the first-person view (V) and the world clock panel (Tab).
 
 #include "PlanetCharacter.h"
+#include "PlanetAudio.h"
 #include "PlanetInteract.h"
 #include "PlanetDaily.h"
 #include "PlanetMovementComponent.h"
@@ -130,6 +131,12 @@ void APlanetCharacter::TickInteraction(float DeltaSeconds)
 				Toast(World->IsToonStyle() ? TEXT("画风：卡通") : TEXT("画风：写实"));
 			}
 		}
+		if (PC->WasInputKeyJustPressed(EKeys::N))
+		{
+			// sound on / off (saved)
+			PlanetAudio::SetMuted(this, !PlanetAudio::IsMuted(this));
+			Toast(PlanetAudio::IsMuted(this) ? TEXT("声音：关") : FString::Printf(TEXT("声音：开（音量 %d%%）"), FMath::RoundToInt(PlanetAudio::GetVolume(this) * 100.f)));
+		}
 		if (PC->WasInputKeyJustPressed(EKeys::Z)) ToggleOpenNearby();
 		if (PC->WasInputKeyJustPressed(EKeys::V))
 		{
@@ -157,7 +164,8 @@ void APlanetCharacter::TickInteraction(float DeltaSeconds)
 	bRotatingHeld = Held.IsValid() && !IsPanelOpen() && !bInspecting && PC->IsInputKeyDown(EKeys::R);
 	TickInspect(DeltaSeconds);
 
-	if (Board.IsValid() || IsPanelOpen() || Seat.IsValid() || DrivenCar) Focus = nullptr;
+	// Seated you can still reach what is around you (the remote, the lamp, the desk you sit at), just not pick things up
+	if (Board.IsValid() || IsPanelOpen() || DrivenCar) Focus = nullptr;
 	else UpdateFocus();
 	TickCarry(DeltaSeconds);
 
@@ -207,14 +215,15 @@ void APlanetCharacter::UpdateFocus()
 		APlanetInteractable* I = Cast<APlanetInteractable>(Hit.GetActor());
 		const APlanetProp* P = Cast<APlanetProp>(I);
 		if (I && FVector::Dist(Hit.ImpactPoint, Chest) <= Reach
-			&& !(I->GetUsePrompt(this).IsEmpty() && !(P && P->CanCarry() && !Held.IsValid())))
+			&& !(I->GetUsePrompt(this).IsEmpty() && !(P && P->CanCarry() && !Held.IsValid() && !Seat.IsValid())))
 		{
 			Focus = I;
 			return;
 		}
 	}
-	// On a phone nobody lines up a crosshair with a cup: the nearest usable thing is the target
-	if (bTouch && !Held.IsValid())
+	// On a phone nobody lines up a crosshair with a cup, and from a seat you cannot step closer: the nearest usable
+	// thing is the target
+	if ((bTouch || Seat.IsValid()) && !Held.IsValid())
 	{
 		TArray<APlanetInteractable*> Near;
 		GatherNearby(Near, 1);
@@ -245,8 +254,14 @@ void APlanetCharacter::GatherNearby(TArray<APlanetInteractable*>& Out, int32 Max
 		const UPrimitiveComponent* Comp = R.GetComponent();
 		if (!I || !Comp) continue;
 		const APlanetProp* P = Cast<APlanetProp>(I);
-		const bool bUsable = !I->GetUsePrompt(this).IsEmpty() || (P && P->CanCarry() && !Held.IsValid());
+		const bool bUsable = !I->GetUsePrompt(this).IsEmpty() || (P && P->CanCarry() && !Held.IsValid() && !Seat.IsValid());
 		if (!bUsable) continue;
+		if (Seat.IsValid())
+		{
+			// from a seat the next cushion is not "what is in reach" (aiming at another seat still moves you there)
+			FTransform SeatXf; EPlanetSeatPose SeatPoseOf; FVector SeatOut;
+			if (I->GetSeat(SeatXf, SeatPoseOf, SeatOut)) continue;
+		}
 		const FBox Box = Comp->Bounds.GetBox();
 		const FVector Near = Box.GetClosestPointTo(Chest);
 		const float Dist = FVector::Dist(Near, Chest);
@@ -293,6 +308,7 @@ void APlanetCharacter::Grab()
 	if (!Body) return;
 	Held = P;
 	P->SetHeld(true);
+	PlanetAudio::Play(this, TEXT("Pickup"), Body->GetComponentLocation(), 0.4f, FMath::Clamp(1.2f - P->GetMass() / 20.f, 0.8f, 1.2f), 1200.f);
 	// Heavy things come up slowly and lag behind your movements
 	const float Mass = P->GetMass();
 	LiftFrom = Body->GetComponentLocation();
@@ -327,6 +343,7 @@ void APlanetCharacter::Release(bool bThrow)
 	P->SetHeld(false);
 	if (bThrow)
 	{
+		PlanetAudio::Play(this, TEXT("Throw"), GetActorLocation(), 0.5f, FMath::FRandRange(0.95f, 1.1f), 1500.f);
 		FVector O, D;
 		GetAim(O, D);
 		const FVector Up = -GetCharacterMovement()->GetGravityDirection();

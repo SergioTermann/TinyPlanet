@@ -110,6 +110,7 @@ private:
 	FVector HomeDir = FVector::UpVector, Dir = FVector::UpVector;
 	float Heading = 0.f, Time = 0.f, Cooldown = 0.f;
 	int32 Seed = 0;
+	UPROPERTY(Transient) TObjectPtr<class UAudioComponent> WhirlLoop;
 };
 
 /** Frozen lakes (冰霜星): walking on the ice you skate and slide instead of stopping dead. */

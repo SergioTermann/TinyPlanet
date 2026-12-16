@@ -251,7 +251,7 @@ void APlanetHUD::DrawPrompt(const APlanetCharacter* C)
 	const APlanetProp* Held = C->GetHeld();
 
 	// Crosshair (not over a thing held up to the eyes)
-	if (!C->GetDrivenVehicle() && !C->IsSeated() && !C->IsInspectingInHand())
+	if (!C->GetDrivenVehicle() && !C->IsInspectingInHand())
 	{
 		const float R = (F ? 5.f : 2.5f) * S;
 		const FLinearColor Col = F ? HighlightKey : FLinearColor(1.f, 1.f, 1.f, 0.7f);
@@ -293,7 +293,11 @@ void APlanetHUD::DrawPrompt(const APlanetCharacter* C)
 	else if (C->IsSeated())
 	{
 		// Busy on the sofa (laptop, phone...): the hint moves out of the way, down to the activity status
-		if (C->Activity == EPlanetActivity::None) Lines.Add(TEXT("[E] / 空格 起身"));
+		if (C->Activity == EPlanetActivity::None)
+		{
+			const FString Use = F ? F->GetUsePrompt(C) : FString();
+			Lines.Add(Use.IsEmpty() ? TEXT("[E] / 空格 起身") : FString::Printf(TEXT("[E] %s   [空格] 起身"), *Use));
+		}
 	}
 	else if (F)
 	{

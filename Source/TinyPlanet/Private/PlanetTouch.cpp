@@ -10,6 +10,7 @@
 
 #include "PlanetPlayerController.h"
 #include "PlanetCharacter.h"
+#include "PlanetAudio.h"
 #include "PlanetHUD.h"
 #include "PlanetVehicle.h"
 #include "PlanetInteract.h"
@@ -168,6 +169,7 @@ void APlanetPlayerController::LayoutTouch()
 					{ "Inspect", TEXT("观察"), EKeys::X }, { "Open", TEXT("打开/合上"), EKeys::Z },
 					{ "Page", TEXT("生活技能"), EKeys::G }, { "Time", TEXT("按住快进"), EKeys::T },
 					{ "MiniIn", TEXT("小地图 +"), EKeys::Equals }, { "MiniOut", TEXT("小地图 −"), EKeys::Hyphen },
+					{ "Sound", PlanetAudio::IsMuted(this) ? TEXT("打开声音") : TEXT("关掉声音"), EKeys::N },
 				};
 				for (int32 i = 0; i < UE_ARRAY_COUNT(Items); ++i)
 				{
@@ -210,8 +212,9 @@ void APlanetPlayerController::LayoutTouch()
 	const FString Noun = V ? V->GetNoun() : FString();
 
 	// ---- Nearby: what is in reach and what you can do with it, without aiming ----
-	if (C && !V && !C->IsSeated())
+	if (C && !V)
 	{
+		const bool bSeated = C->IsSeated();
 		const float X0 = W * 0.63f;
 		const float RowH = 8.4f * U;
 		float Y = H * 0.36f;
@@ -268,12 +271,13 @@ void APlanetPlayerController::LayoutTouch()
 				APlanetProp* P = Cast<APlanetProp>(I);
 				Name(I->DisplayName);
 				Chip(TEXT("Use"), I->GetUsePrompt(C), EKeys::E, I, true, true);
-				if (P && P->CanCarry()) Chip(TEXT("Grab"), TEXT("拿起"), EKeys::LeftMouseButton, I, true, I->GetUsePrompt(C).IsEmpty());
+				// seated: only what you can do from the seat (no picking up or looking closely)
+				if (P && P->CanCarry() && !bSeated) Chip(TEXT("Grab"), TEXT("拿起"), EKeys::LeftMouseButton, I, true, I->GetUsePrompt(C).IsEmpty());
 				if (P) Chip(TEXT("Open"), P->GetOpenPrompt(), EKeys::Z, I, true, false);
-				if (P) Chip(TEXT("Look"), TEXT("观察"), EKeys::X, I, true, false);
+				if (P && !bSeated) Chip(TEXT("Look"), TEXT("观察"), EKeys::X, I, true, false);
 				NextRow();
 			}
-			if (const APlanetVehicle* Car = C->GetEnterableVehicle())
+			if (const APlanetVehicle* Car = bSeated ? nullptr : C->GetEnterableVehicle())
 			{
 				const FString N = Car->GetNoun();
 				Name(N == TEXT("boat") ? TEXT("小船") : N == TEXT("plane") ? TEXT("飞机") : TEXT("汽车"));
@@ -364,6 +368,7 @@ bool APlanetPlayerController::InputTouch(const FInputDeviceId DeviceId, uint32 H
 				if (APlanetCharacter* PC = Cast<APlanetCharacter>(GetPawn())) PC->PinFocus(B.Target.Get());
 			}
 			if (F.Key.IsValid()) SendKey(F.Key, IE_Pressed);
+			if (F.Key != EKeys::SpaceBar) PlanetAudio::Play2D(this, TEXT("Click"), 0.25f);
 			return true;
 		}
 		// 2. a slot of the skill bar: keys 1-8, the page tabs = G; the minimap = M (opens the big map)
@@ -376,6 +381,7 @@ bool APlanetPlayerController::InputTouch(const FInputDeviceId DeviceId, uint32 H
 			{
 				SendKey(SlotKeys[Slot], IE_Pressed);
 				SendKey(SlotKeys[Slot], IE_Released);
+				PlanetAudio::Play2D(this, TEXT("Click"), 0.25f, 1.15f);
 			}
 			return true;
 		}

@@ -192,6 +192,59 @@ if (Debug > 0.5)
 return col;
 """
 
+# Phones (mobile forward shading): the post-process pass sees only the picture and its depth, no G-buffer (no normals,
+# base colour or shading model). The same look as far as those two allow: light stepped by its own brightness, shade
+# cooled, ink where the depth breaks, the sky painted brighter. No crease lines, no skin or foliage special cases.
+# (The mobile shading path reads scene textures with MobileSceneTextureLookup; SceneTextureLookup is desktop only.)
+TOON_CODE_MOBILE = r"""
+const float3 LW = float3(0.3, 0.59, 0.11);
+float2 vuv = GetViewportUV(Parameters);
+float4 vs = GetSceneTextureViewSize(PPI_PostProcessInput0);
+float2 uvC = ViewportUVToSceneTextureUV(vuv, PPI_PostProcessInput0);
+float2 uvG = ViewportUVToSceneTextureUV(vuv, PPI_SceneDepth);
+float3 scene = MobileSceneTextureLookup(Parameters, PPI_PostProcessInput0, uvC).rgb;
+float d0 = MobileSceneTextureLookup(Parameters, PPI_SceneDepth, uvG).r;
+float lit = (d0 < 4.0e5) ? 1.0 : 0.0;
+
+// ---- light in stops, sorted into soft-edged steps (by how bright it looks: there is no base colour to divide out,
+// so the steps are gentler than on desktop)
+float ex = log2(max(Exposure, 1.0e-6));
+float x = log2(max(dot(scene, LW) * ResolvedView.OneOverPreExposure, 1.0e-6)) + ex;
+float y = (x - ex - Phase) / Step;
+float q = floor(y) + smoothstep(0.5 - Soft, 0.5 + Soft, frac(y));
+float xq = q * Step + Phase + ex;
+xq = lerp(xq, x, smoothstep(Pivot + 1.0, Pivot + 2.2, x));
+float s = clamp(exp2(xq - x), 0.5, 2.0);
+float k = Bands * lit * 0.6;
+float3 col = scene * lerp(1.0, s, k);
+float sh = saturate((Pivot - xq) / (2.0 * Step));
+col *= lerp(float3(1.0, 1.0, 1.0), ShadowTint.rgb, sh * k);
+
+// ---- ink where depth breaks (in 1/z, straight across any flat surface)
+float pxw = max(1.0, InkWidth * vs.y / 1080.0);
+float2 du = vs.zw * pxw;
+float lap = 0.0; float dn = d0;
+for (int i = 0; i < 4; i++)
+{
+	float2 o = (i == 0) ? float2(1, 0) : (i == 1) ? float2(-1, 0) : (i == 2) ? float2(0, 1) : float2(0, -1);
+	float2 u = ClampSceneTextureUV(ViewportUVToSceneTextureUV(vuv + o * du, PPI_SceneDepth), PPI_SceneDepth);
+	float d = MobileSceneTextureLookup(Parameters, PPI_SceneDepth, u).r;
+	lap += 1.0 / d;
+	dn = min(dn, d);
+}
+float de = abs(lap - 4.0 / d0) * dn;
+float e = smoothstep(InkDepth, InkDepth * 2.5, de) * lerp(1.0, InkFarMin, smoothstep(InkNear, InkFar, dn)) * Ink;
+col = lerp(col, col * InkColor.rgb, saturate(e));
+
+// ---- sky: painted brighter and bluer
+float sky = 1.0 - lit;
+float sl = dot(col, LW);
+col = lerp(col, max(sl + (col - sl) * SkySat, 0.0) * lerp(SkyGain, 1.0, Night), sky * Bands);
+// debug view: red = depth (every 10 m), green = solid (not sky), blue = ink
+if (Debug > 0.5) return float3(frac(d0 / 1000.0), lit, saturate(e));
+return col;
+"""
+
 # name, default
 TOON_SCALARS = [
     ("Bands", 1.0), ("Step", 1.1), ("Phase", 0.1), ("Soft", 0.07), ("Pivot", 1.5), ("Contrast", 1.0),
@@ -242,7 +295,33 @@ def build_toon():
     for node, out, name in wires:
         if not MEL.connect_material_expressions(node, out, c, name):
             raise RuntimeError(f"M_Toon: cannot wire {name}")
-    MEL.connect_material_property(c, "", MP.MP_EMISSIVE_COLOR)
+
+    # Phones: a second version that reads only the picture and the depth (the G-buffer nodes above are never
+    # compiled there: the feature level switch only compiles the branch for the platform at hand)
+    cm = expr(m, unreal.MaterialExpressionCustom, -300, 600)
+    cm.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT3)
+    cm.set_editor_property("code", TOON_CODE_MOBILE)
+    gbuffer = {"TNormal", "TBase", "TModel"}
+    mins = []
+    for ci in ins:
+        name = str(ci.get_editor_property("input_name"))   # (an unreal.Name, not a str)
+        if name in gbuffer:
+            continue
+        mi = unreal.CustomInput()
+        mi.set_editor_property("input_name", name)
+        mins.append(mi)
+    cm.set_editor_property("inputs", mins)
+    for node, out, name in wires:
+        if name in gbuffer:
+            continue
+        if not MEL.connect_material_expressions(node, out, cm, name):
+            raise RuntimeError(f"M_Toon (mobile): cannot wire {name}")
+    sw = expr(m, unreal.MaterialExpressionFeatureLevelSwitch, 0, 200)
+    if not MEL.connect_material_expressions(c, "", sw, "Default"):
+        raise RuntimeError("M_Toon: cannot wire the desktop version")
+    if not MEL.connect_material_expressions(cm, "", sw, "ES3_1"):
+        raise RuntimeError("M_Toon: cannot wire the mobile version")
+    MEL.connect_material_property(sw, "", MP.MP_EMISSIVE_COLOR)
     MEL.layout_material_expressions(m)
     MEL.recompile_material(m)
     EAL.save_loaded_asset(m)
@@ -1186,9 +1265,47 @@ def build_explorer_toon():
     _assign_slots(mesh, mats, "/tmp/explorer_toon_import.txt")
 
 
+# ------------------------------------------------------------------------------------------
+# Sound effects: WAVs synthesized by Tools/Sounds/make_sounds.py (run that first), imported as /Game/Audio/S_<Name>
+# ------------------------------------------------------------------------------------------
+AUDIO_DIR = "/Game/Audio"
+AUDIO_SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "Tools", "Sounds", "wav")
+
+
+def build_sounds_import():
+    src = os.path.abspath(AUDIO_SRC)
+    if not os.path.isdir(src):
+        raise RuntimeError(f"no sounds in {src}: run python3 -I Tools/Sounds/make_sounds.py first")
+    with open(os.path.join(src, "loops.txt")) as f:
+        loops = {l.strip() for l in f if l.strip()}
+    names = sorted(os.path.splitext(n)[0] for n in os.listdir(src) if n.endswith(".wav"))
+    # TP_SOUNDS=Wind,Waves re-imports just those (the rest stay as they are)
+    pick = [x.strip() for x in os.environ.get("TP_SOUNDS", "").split(",") if x.strip()]
+    if pick:
+        names = [n for n in names if n in pick]
+    tasks = []
+    for name in names:
+        task = unreal.AssetImportTask()
+        task.filename = os.path.join(src, name + ".wav")
+        task.destination_path = AUDIO_DIR
+        task.destination_name = "S_" + name
+        task.replace_existing = True
+        task.automated = True
+        task.save = True
+        tasks.append(task)
+    AT.import_asset_tasks(tasks)
+    for name in names:
+        w = unreal.load_asset(f"{AUDIO_DIR}/S_{name}")
+        if not w:
+            raise RuntimeError(f"import failed: {name}")
+        w.set_editor_property("looping", name in loops)
+        EAL.save_loaded_asset(w)
+    unreal.log(f"[TinyPlanet] imported {len(names)} sounds ({len(loops)} loops) into {AUDIO_DIR}")
+
+
 _steps = {"style": build_style, "toon": build_toon, "terrain": build_terrain, "ground": build_ground, "grass": build_grass, "foliage": build_foliage, "skin": build_skin, "cloth": build_cloth, "hair": build_hair, "lit": build_lit, "glass": build_glass,
           "glow": build_glow, "space": build_space, "skydome": build_skydome, "water": build_water, "board": build_board, "explorer_import": build_explorer_import, "explorer": build_explorer,
-          "explorer_toon_import": build_explorer_toon_import, "explorer_toon": build_explorer_toon, "map": build_map}
+          "explorer_toon_import": build_explorer_toon_import, "explorer_toon": build_explorer_toon, "map": build_map, "sounds_import": build_sounds_import}
 _only = [x.strip() for x in os.environ.get("TP_ONLY", "").split(",") if x.strip()]
 for _name, _fn in _steps.items():
     if (not _only and not _name.endswith("_import")) or _name in _only:

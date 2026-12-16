@@ -6,6 +6,7 @@
 // of that tower, and it fades back in.
 
 #include "PlanetCharacter.h"
+#include "PlanetAudio.h"
 #include "PlanetWaypoint.h"
 #include "PlanetWorld.h"
 #include "PlanetHUD.h"
@@ -95,6 +96,7 @@ void APlanetCharacter::ToggleMap()
 	UPlanetMovementComponent* M = GetPlanetMovement();
 	APlanetWorld* P = M ? M->GetHomePlanet() : nullptr;
 	if (!PC || !P || (IsOnRocket() && !bMapOpen)) return;
+	PlanetAudio::Play2D(this, bMapOpen ? TEXT("UIClose") : TEXT("UIOpen"), 0.5f);
 
 	if (bMapOpen)
 	{
@@ -286,6 +288,7 @@ void APlanetCharacter::StartTeleport(int32 Index)
 	TeleportTo = Index;
 	TeleportPhase = 1;
 	TeleportFade = 0.f;
+	PlanetAudio::Play2D(this, TEXT("Teleport"), 0.6f);
 }
 
 void APlanetCharacter::ArriveAt(APlanetWaypoint* W)

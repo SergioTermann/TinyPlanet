@@ -1,6 +1,8 @@
 // The rocket stations (one on each planet) and the reusable rocket that flies between them.
 
 #include "PlanetRocket.h"
+#include "PlanetAudio.h"
+#include "Components/AudioComponent.h"
 #include "PlanetWorld.h"
 #include "PlanetCharacter.h"
 #include "PlanetPlayerController.h"
@@ -628,6 +630,7 @@ void APlanetRocket::SetLegs(float Deploy)
 
 void APlanetRocket::SetFlame(float Thrust)
 {
+	FlameNow = Thrust;
 	const bool bOn = Thrust > 0.02f;
 	const float Flicker = 0.92f + 0.08f * FMath::Sin(T * 47.f) + 0.04f * FMath::Sin(T * 113.f);
 	for (UStaticMeshComponent* C : { Flame.Get(), FlameCore.Get() })
@@ -797,7 +800,11 @@ void APlanetRocket::Tick(float DeltaSeconds)
 	case EState::Countdown:
 	{
 		const int32 Left = FMath::CeilToInt(CountdownTime - T);
-		if (Rider.IsValid() && Left != SaidCount && Left >= 1 && Left <= 3) Rider->Toast(FString::Printf(TEXT("倒计时 %d"), Left));
+		if (Rider.IsValid() && Left != SaidCount && Left >= 1 && Left <= 3)
+		{
+			Rider->Toast(FString::Printf(TEXT("倒计时 %d"), Left));
+			PlanetAudio::Play2D(this, TEXT("Click"), 0.7f, 0.7f);
+		}
 		SaidCount = Left;
 		// The engine lights a moment before liftoff
 		const float Ignite = FMath::SmoothStep(CountdownTime - 1.4f, CountdownTime - 0.2f, T);
@@ -808,6 +815,7 @@ void APlanetRocket::Tick(float DeltaSeconds)
 			State = EState::Flight;
 			T = 0.f;
 			if (Rider.IsValid()) Rider->Toast(TEXT("点火，升空！"));
+			PlanetAudio::Play(this, TEXT("RocketLaunch"), GetActorLocation(), 1.f, 1.f, 30000.f);
 		}
 		break;
 	}
@@ -821,6 +829,9 @@ void APlanetRocket::Tick(float DeltaSeconds)
 		break;
 	}
 	TickSmoke(DeltaSeconds);
+	// the engine roars while it burns
+	if (!RoarLoop && FlameNow > 0.02f) RoarLoop = PlanetAudio::MakeLoop(GetRootComponent(), TEXT("Rocket"), 30000.f);
+	PlanetAudio::DriveLoop(RoarLoop, FlameNow * 0.8f, 0.85f + 0.25f * FlameNow, DeltaSeconds, 3.f);
 }
 
 void APlanetRocket::TickFlight(float DeltaSeconds)

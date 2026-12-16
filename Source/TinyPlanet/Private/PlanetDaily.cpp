@@ -3,6 +3,7 @@
 // (two-bone IK) and shows a prop built in code.
 
 #include "PlanetDaily.h"
+#include "PlanetAudio.h"
 #include "PlanetCharacter.h"
 #include "PlanetWorld.h"
 #include "PlanetInteract.h"
@@ -353,6 +354,7 @@ void APlanetCharacter::TickDaily(float DeltaSeconds)
 		{
 			if (ActivityTime > 2.6f)
 			{
+				PlanetAudio::Play2D(this, TEXT("Click"), 0.4f, 0.9f);
 				bCallConnected = true;
 				CallLine = 0;
 				CallLineTime = 0.f;
@@ -368,6 +370,7 @@ void APlanetCharacter::TickDaily(float DeltaSeconds)
 				if (CallLine >= NumLines(CallContact))
 				{
 					bCallEnded = true;
+					PlanetAudio::Play2D(this, TEXT("UIClose"), 0.4f, 0.8f);
 					const int32 Sec = FMath::RoundToInt(CallSeconds);
 					DailyMessage(FString::Printf(TEXT("对方挂断了 · 通话 %02d:%02d"), Sec / 60, Sec % 60), Get(0).Color);
 				}
@@ -404,6 +407,7 @@ void APlanetCharacter::TickDaily(float DeltaSeconds)
 				TypeTimer -= 0.14f;
 				if (LaptopChars < Len)
 				{
+					PlanetAudio::PlayVariant(this, TEXT("Key"), 3, GetActorLocation(), 0.25f, 0.1f, 1000.f);
 					// Line breaks come with the next character
 					if (DocText(LaptopDoc)[LaptopChars] == TEXT('\n')) ++LaptopChars;
 					++LaptopChars;
@@ -427,7 +431,15 @@ void APlanetCharacter::TickDaily(float DeltaSeconds)
 	}
 	case EPlanetActivity::Sweep:
 		M->MaxWalkSpeed = FMath::Min(M->MaxWalkSpeed, 230.f);
-		SweepPhase += DeltaSeconds * 2.f * PI * 0.85f;
+		{
+			// a swish of the broom each way
+			const int32 Before = FMath::FloorToInt(SweepPhase / PI);
+			SweepPhase += DeltaSeconds * 2.f * PI * 0.85f;
+			if (FMath::FloorToInt(SweepPhase / PI) != Before && ActivityBlend > 0.5f)
+			{
+				PlanetAudio::Play(this, TEXT("Sweep"), GetActorLocation() + GetCharacterMovement()->GetGravityDirection() * 80.f, 0.35f, FMath::FRandRange(0.9f, 1.1f), 1200.f);
+			}
+		}
 		break;
 	case EPlanetActivity::Watch:
 		if (ActivityTime > 9.f) StopActivity();
@@ -551,6 +563,7 @@ void APlanetCharacter::StartActivity(EPlanetActivity A)
 		bCallEnded = false;
 		++CallsToday;
 		DailyMessage(FString::Printf(TEXT("正在呼叫 %s……"), ContactName(CallContact)), F.Color);
+		PlanetAudio::Play2D(this, TEXT("Ring"), 0.3f);
 		break;
 	case EPlanetActivity::Photo:
 		bFirstPersonBeforePhoto = bFirstPerson;
@@ -561,6 +574,7 @@ void APlanetCharacter::StartActivity(EPlanetActivity A)
 	case EPlanetActivity::Coffee:
 		SteamTimer = 0.f;
 		DailyMessage(TEXT("来杯热咖啡"), F.Color);
+		PlanetAudio::Play(this, TEXT("Pour"), GetActorLocation(), 0.4f, 1.f, 1000.f);
 		break;
 	case EPlanetActivity::Laptop:
 		TypeTimer = 0.f;
@@ -876,6 +890,7 @@ void APlanetCharacter::TickPuffs(float DeltaSeconds)
 
 void APlanetCharacter::TakePhoto()
 {
+	PlanetAudio::Play2D(this, TEXT("Camera"), 0.6f);
 	const FString Dir = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("Photos"));
 	IFileManager::Get().MakeDirectory(*Dir, true);
 	FDateTime Now = FDateTime::Now();

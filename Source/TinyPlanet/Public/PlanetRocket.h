@@ -152,4 +152,6 @@ private:
 	TArray<FPuff> Puffs;
 	float PuffTimer = 0.f;
 	int32 SaidCount = -1;
+	float FlameNow = 0.f;   // the last thrust shown (drives the engine's roar)
+	UPROPERTY(Transient) TObjectPtr<class UAudioComponent> RoarLoop;
 };

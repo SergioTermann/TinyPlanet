@@ -26,6 +26,10 @@
 #include "GameFramework/Character.h"
 #include "UnrealClient.h"
 #include "PlanetPlayerController.h"
+#include "PlanetInteract.h"
+#include "EngineUtils.h"
+#include "HAL/PlatformApplicationMisc.h"
+#include "PlanetMobileSky.h"
 
 namespace PlanetNoise
 {
@@ -1166,6 +1170,7 @@ void APlanetWorld::UpdateExposure()
 		const APawn* Viewer = UGameplayStatics::GetPlayerPawn(this, 0);
 		const FVector Want = Viewer ? Viewer->GetActorLocation() + Up * 300.f : GetActorLocation() + Up * (Radius + 600.f);
 		if (FVector::DistSquared(SkyLight->GetComponentLocation(), Want) > FMath::Square(150.f)) SkyLight->SetWorldLocation(Want);
+		PlanetMobileSky::Update(SkyLight, Up);   // phones: a painted sky instead (PlanetMobileSky.h)
 	}
 	ApplyStyleLight(Day);
 	FPostProcessSettings& S = PostProcess->Settings;
@@ -1260,9 +1265,9 @@ void APlanetWorld::ApplyStyleLight(float Day)
 	// light), not from lifting dark pixels afterwards, so lamps stay lamps and night can stay night: the
 	// exposure is free to adapt in the dark, so at night the cartoon look is deliberately held darker, with a
 	// deep sky, instead of being brightened into a grey day.
-	const float Ambient = bToon ? FMath::Lerp(G.NightAmbient, G.Ambient, Day) : 1.f;
-	if (SkyLight && !FMath::IsNearlyEqual(SkyLight->Intensity, Ambient, 0.01f)) SkyLight->SetIntensity(Ambient);
 	const float SunLux = 10.f * (bToon ? G.Sun : 1.f);
+	const float Ambient = (bToon ? FMath::Lerp(G.NightAmbient, G.Ambient, Day) : 1.f) * PlanetMobileSky::IntensityScale(SunLux, Day);
+	if (SkyLight && !FMath::IsNearlyEqual(SkyLight->Intensity, Ambient, 0.01f)) SkyLight->SetIntensity(Ambient);
 	if (Sun && !FMath::IsNearlyEqual(Sun->Intensity, SunLux, 0.01f)) Sun->SetIntensity(SunLux);
 	PostProcess->Settings.AutoExposureBias = bToon ? FMath::Lerp(G.NightExposure, G.Exposure, Day) : 0.f;
 	if (ToonMID) ToonMID->SetScalarParameterValue(TEXT("Night"), 1.f - Day);
@@ -1563,9 +1568,15 @@ void APlanetWorld::TickAutoShot()
 {
 	static float At = -2.f;
 	static int32 Step = 0;
-	if (At == -2.f) { At = -1.f; FParse::Value(FCommandLine::Get(), TEXT("TPAutoShot="), At); }
+	if (At == -2.f)
+	{
+		At = -1.f;
+		FParse::Value(FCommandLine::Get(), TEXT("TPAutoShot="), At);
+		// nobody touches the phone during the run: keep it from locking itself (and sending the game to the background)
+		if (At >= 0.f) FPlatformApplicationMisc::ControlScreensaver(FGenericPlatformApplicationMisc::Disable);
+	}
 	UWorld* World = GetWorld();
-	if (At < 0.f || !World || Step > 2) return;
+	if (At < 0.f || !World || Step > 6) return;
 	const float T = World->GetTimeSeconds();
 	auto Shot = [](const TCHAR* Name)
 	{
@@ -1589,6 +1600,33 @@ void APlanetWorld::TickAutoShot()
 		++Step;
 	}
 	else if (Step == 2 && T >= At + 3.f) { Shot(TEXT("autoshot_sky.png")); ++Step; }
+	// The same view in the other style (to see what the cartoon pass does on this device), then back
+	else if (Step == 3 && T >= At + 4.f) { bToonStyle = !bToonStyle; ApplyStyle(); ++Step; }
+	else if (Step == 4 && T >= At + 7.f) { Shot(TEXT("autoshot_style.png")); ++Step; }
+	// (back to the saved style a second later: the screenshot is taken when the next frame is drawn); then the
+	// yard notice board as seen from its writing camera
+	else if (Step == 5 && T >= At + 8.f)
+	{
+		bToonStyle = !bToonStyle;
+		ApplyStyle();
+		APlayerController* PC = World->GetFirstPlayerController();
+		for (TActorIterator<APlanetBoard> It(World); It && PC; ++It)
+		{
+			if (It->GetSpec().Name == TEXT("院子公告栏")) { PC->SetViewTarget(*It); break; }
+		}
+		++Step;
+	}
+	else if (Step == 6 && T >= At + 11.f)
+	{
+		Shot(TEXT("autoshot_board.png"));
+		++Step;
+		FTimerHandle Back;
+		World->GetTimerManager().SetTimer(Back, FTimerDelegate::CreateWeakLambda(this, [this]()
+		{
+			APlayerController* PC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
+			if (PC && PC->GetPawn()) PC->SetViewTarget(PC->GetPawn());
+		}), 1.f, false);
+	}
 }
 #endif
 
@@ -1597,7 +1635,8 @@ void APlanetWorld::Tick(float DeltaSeconds)
 	Super::Tick(DeltaSeconds);
 #if !UE_BUILD_SHIPPING
 	// -TPAutoShot=<seconds>: a development aid for checking a device's picture without the API (phones): saves one
-	// screenshot of the view then, and another looking up at the sky three seconds later (Saved/Screenshots).
+	// screenshot of the view then, another looking up at the sky three seconds later, that view again in the other
+	// style, and the yard notice board (Saved/Screenshots).
 	if (!bSatellite) TickAutoShot();
 #endif
 	if (bSyncRealTime)

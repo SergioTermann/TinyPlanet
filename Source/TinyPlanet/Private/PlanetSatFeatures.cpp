@@ -3,6 +3,8 @@
 // vents on 熔岩星.
 
 #include "PlanetSatFeatures.h"
+#include "PlanetAudio.h"
+#include "Components/AudioComponent.h"
 #include "PlanetWorld.h"
 #include "PlanetCharacter.h"
 #include "PlanetMovementComponent.h"
@@ -143,6 +145,7 @@ void APlanetBeacon::Use(APlanetCharacter* By)
 {
 	if (bRaised) return;
 	bRaised = true;
+	PlanetAudio::Play(this, TEXT("Chime"), GetActorLocation(), 0.8f, 1.f, 4000.f);
 	if (Planet) Planet->bSurveyed = true;
 	int32 Done = 0, All = 0;
 	for (const APlanetWorld* P : APlanetWorld::AllPlanets(this))
@@ -199,6 +202,7 @@ void APlanetBouncer::Tick(float DeltaSeconds)
 	// Keep a little of the way you were going, and throw you up high
 	const FVector Along = FVector::VectorPlaneProject(Move->Velocity, Up).GetClampedToMaxSize(500.f);
 	C->LaunchCharacter(Up * 2300.f + Along, true, true);
+	PlanetAudio::Play(this, TEXT("Boing"), GetActorLocation() + Up * CapTop, 0.8f, FMath::FRandRange(0.95f, 1.05f), 3000.f);
 	Squash = 1.f;
 	Cooldown = 0.5f;
 }
@@ -250,6 +254,11 @@ void APlanetVent::Init(APlanetWorld* InPlanet, const FTransform& Xf, UStaticMesh
 
 void APlanetVent::Start()
 {
+	const APlanetCharacter* Me = Player(this);
+	if (Me && FVector::DistSquared(Me->GetActorLocation(), GetActorLocation()) < FMath::Square(6000.f))
+	{
+		PlanetAudio::Play(this, TEXT("Hiss"), GetActorLocation() + GetActorUpVector() * RimTop, 0.9f, FMath::FRandRange(0.9f, 1.05f), 4500.f);
+	}
 	Erupt = 3.4f;
 	Fuse = -1.f;
 	bLaunched = false;
@@ -378,6 +387,13 @@ void APlanetDustDevil::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 	if (!Planet) return;
+	{
+		// a whirring rush of wind, heard when you are near
+		const APlanetCharacter* Me = Player(this);
+		const bool bNear = Me && FVector::DistSquared(Me->GetActorLocation(), GetActorLocation()) < FMath::Square(6000.f);
+		if (!WhirlLoop && bNear) WhirlLoop = PlanetAudio::MakeLoop(GetRootComponent(), TEXT("Wind"), 3500.f);
+		PlanetAudio::DriveLoop(WhirlLoop, bNear ? 0.7f : 0.f, 1.35f, DeltaSeconds, 1.f);
+	}
 	Time += DeltaSeconds;
 	Cooldown -= DeltaSeconds;
 	const float Rad = FMath::Max(Planet->GetRadius(), 1.f);

@@ -38,6 +38,7 @@ public:
 	virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
 	virtual void NotifyControllerChanged() override;
 	virtual void Landed(const FHitResult& Hit) override;
+	virtual void OnJumped_Implementation() override;
 	virtual void NotifyHit(class UPrimitiveComponent* MyComp, AActor* Other, class UPrimitiveComponent* OtherComp, bool bSelfMoved, FVector HitLocation, FVector HitNormal, FVector NormalImpulse, const FHitResult& Hit) override;
 
 	/** A loose object flew into the explorer. The bounce itself is physics (BodyBlocker); this adds the flinch and the "ouch". */
@@ -574,4 +575,25 @@ private:
 	UPROPERTY(Transient) TObjectPtr<class UStaticMesh> FoamMesh;
 	float RippleTimer = 0.f;
 	float PrevCycle = 0.f;
+
+	// ---------- Sound (PlanetCharacterAudio.cpp) ----------
+	// Footsteps by what is underfoot, jumps and landings, splashes and strokes in the water, the jetpack, the rush
+	// of air when moving fast, and the ambience of where you are: wind, waves near the sea, birds by day
+	// (quieter indoors), the lava planet's rumble.
+	void TickAudio(float DeltaSeconds, bool bGliding);
+	void MakeAudioLoops();
+	const TCHAR* StepSound(float& OutVolume) const;
+	float StepDistance = 0.f;          // the walk cycle's half turn at the last footstep
+	float AudioSwimCycle = 0.f;
+	float BirdTimer = 4.f;
+	float AudioStartDelay = 1.5f;      // no landing thump for the drop onto the planet at the start
+	bool bAudioWasSwimming = false;
+	bool bAudioMadeLoops = false;
+	UPROPERTY(Transient) TObjectPtr<class UAudioComponent> JetLoop;
+	UPROPERTY(Transient) TObjectPtr<class UAudioComponent> AirLoop;
+	UPROPERTY(Transient) TObjectPtr<class UAudioComponent> WindLoop;
+	UPROPERTY(Transient) TObjectPtr<class UAudioComponent> WavesLoop;
+	UPROPERTY(Transient) TObjectPtr<class UAudioComponent> RumbleLoop;
+	float WavesNear = 0.f;             // 0..1, re-measured every half second
+	float WavesTimer = 0.f;
 };

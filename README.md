@@ -260,7 +260,8 @@
   - 二楼露台尽头的**露台留言板**（200×120 cm，黑板样式，正对露台门）
   - 打的字一边打一边出现在板上：中文可以在任意两个字之间换行，英文按整词换行，逗号句号不会落到行首；字多了会自动缩小，最小缩到原来的 1/4，再放不下的部分会被截掉，顶部提示条会提醒
   - Enter 换行，Esc 或 Ctrl+Enter 写完离开；内容保存到 `Saved/Boards/<板子>.txt`（UTF-8 文本，也可以直接用文本编辑器改），下次进游戏还在
-- **坐 / 躺**：沙发（4 个座位）、阅读椅、书房办公椅、餐椅可以坐；床可以躺；露台和日光浴区的躺椅可以半躺。按 E 或空格起身
+  - 板子朝一个方向立着，太阳在背后时纸面落在阴影里，所以纸会自己微微发光：白天亮一些，背光也看得清；夜里减弱成淡淡的光（黑板样式的露台留言板不发光）
+- **坐 / 躺**：沙发（4 个座位）、阅读椅、书房办公椅、餐椅可以坐；床可以躺；露台和日光浴区的躺椅可以半躺。坐着也能用手边够得着的东西（开关落地灯、按游戏手柄、在书桌上写字……，准星没对准东西时就用最近的那件；手机上右边照样列出来），只是不能拿起或观察；空格起身（身边没东西可用时 E 也是起身）
 - **开关门**：正门两扇门、冰箱门（里面有灯、玻璃隔板和饮料）、车库门，都是平滑转动，带碰撞
 - **电器**：电视（3 个频道：世界时钟、海底世界、彩条测试图）；落地灯、两盏床头灯、书桌台灯可以单独开关；厨房水龙头能放水
 - **第一人称**：按 **V** 或把滚轮推到最近，切成第一人称（看不到自己的头，能看到手和身体），适合在屋里做精细操作。
@@ -523,9 +524,20 @@
 ![世界时钟](Docs/world_clock.png)
 ![朗伊尔城的极夜](Docs/world_clock_polar.png)
 
+## 声音
+所有音效都是原创的：`Tools/Sounds/make_sounds.py` 用噪声、振荡器和包络直接合成（不用任何录音素材），导入后在 `Content/Audio`（`S_<名字>`，68 个，其中 12 个循环）。
+- **人物**：脚步声跟着走路的步子，按脚下是什么换声音（草地、沙滩、屋里和露台的木地板、石头和水泥、浅水；赤砂星的沙、冰霜星的雪和冰面、翠菇星的苔藓、熔岩星的玄武岩），冲刺时更响；起跳、落地（摔得越重越闷）；跳进水里的水花、游泳的划水声、跃出水面；喷气背包的轰鸣；飞得快、掉得快时耳边的风声
+- **东西**：拿起、扔出；东西落地、撞到墙会"咚"一声（越重越低沉，越快越响）；易碎的东西摔碎；吃东西、喝饮料、翻书、弹吉他、拍照
+- **屋里**：开门（门闩 + 转动）、关门（"砰"）、冰箱门、车库门的电机声；墙上开关、台灯、水龙头（开着时一直有水声）、电视（每个频道一种声音）、收音机（开着时放一段原创的轻快小曲）、电水壶；在打字板上打字有键盘声
+- **车船飞机火箭**：汽车、小船、飞机的引擎，坐上去就怠速，油门越大、开得越快声音越高；上下车的车门声；火箭倒计时、点火和一路的轰鸣
+- **其他星球**：插探测旗的叮当声、弹跳蘑菇的"嘣"、熔岩喷口喷发的嘶嘶声（离得近才听得到）、沙尘旋风的呼呼声，熔岩星低沉的隆隆声
+- **周围的环境**：一直有轻轻的风（越高越大，冰霜星上更大）；离海近就有海浪（看周围 30 米内有多少是海）；白天四周不时有鸟叫（只在家和翠菇星），夜里很安静；进屋后外面的声音小很多
+- **界面**：星图打开 / 关上、传送、打电话的铃声、手机上的按钮点按
+- **N** 开 / 关声音（会存档）；手机上在「更多 → 关掉声音 / 打开声音」；API 的 `sound` 指令可以调总音量、静音，还能列出刚刚播放过的音效和正在响的循环声
+
 ## API：用脚本调用游戏里的功能
 游戏里能做的事（走、传送、拿放扔、背包、开关门和灯、电视、坐下、写字板、开车开船开飞机、生活技能、传送塔、时钟……）都做成了**指令**：
-一个名字 + 一组参数，返回一段 JSON（一共 80 条）。物件信息包含类别 `category`、所在房间 `room`、跨重启稳定的 persistent_id 和可调用的 methods。使用 memory_set、memory_get、memory_list、memory_delete 管理物件的 JSON 记忆，使用 invoke(target, method) 调用物件动作。完整列表见 [Docs/API.md](Docs/API.md)（由游戏自己生成）。同一套指令有四种调用方式：
+一个名字 + 一组参数，返回一段 JSON（一共 81 条）。物件信息包含类别 `category`、所在房间 `room`、跨重启稳定的 persistent_id 和可调用的 methods。使用 memory_set、memory_get、memory_list、memory_delete 管理物件的 JSON 记忆，使用 invoke(target, method) 调用物件动作。完整列表见 [Docs/API.md](Docs/API.md)（由游戏自己生成）。同一套指令有四种调用方式：
 
 | 方式 | 写法 |
 |---|---|
@@ -600,7 +612,7 @@ tp.walk("吉他")                             # 走过去，服务器那边等�
 
 ## iPhone / iPad 版
 
-同一套工程直接打 iOS 包（横屏，移动端渲染器，4× MSAA）。手机上屏幕操作代替键盘鼠标，所有按钮都是发出和键盘一样的按键，所以电脑版的功能在手机上都能用：
+同一套工程直接打 iOS 包（横屏，移动端渲染器，FXAA 抗锯齿）。手机上屏幕操作代替键盘鼠标，所有按钮都是发出和键盘一样的按键，所以电脑版的功能在手机上都能用：
 
 | 屏幕操作 | 作用 |
 |---|---|
@@ -627,8 +639,10 @@ xcrun devicectl device install app --device <iPhone 的 UDID> Binaries/IOS/TinyP
 
 - App 图标和启动画面在 `Build/IOS/Resources/`，由 `python3 -I Tools/make_logo.py .` 画出来（原创图案：黄昏里一颗带星环的小星球，上面有别墅和棕榈树；字体是引擎自带的 Roboto，Apache 2.0）。
 - 天空：移动端渲染器不会自己把大气画成天空（只画在带 IsSky 材质的网格上），所以手机上会在所有星球外面放一个 900 公里的天穹（`M_SkyDome`：大气的视线亮度加太阳圆盘，`PlanetSpaceSky.cpp` 的 `BuildSkyDome`，电脑上不放）；星空和星云在它里面，夜里和太空里照样看得到。
-- 材质都是运行时按路径加载的，打包时只会自动带上地图加载时用到的那些，所以 `Config/DefaultGame.ini` 让 `/Game/Materials` 整个目录总是打进包。
-- 开发版加 `-TPAutoShot=秒数` 启动：到时间自动截一张当前视角、再过三秒截一张抬头看天的（存在 `Saved/Screenshots`），用来不接 API 也能看手机上的画面：
+- 天光：手机上天光实时捕捉到的天空是空的（亮度调到 8 倍、改成静态重捕都没变化），背光面只剩太阳光，人物背面发黑、云底发灰。所以手机上天光改用一张代码画的天空立方体贴图（`PlanetMobileSky.cpp`）：头顶蓝、地平线亮、下面是地面的绿，天顶始终对准玩家头顶方向（转过几度就重画），亮度跟太阳强度和昼夜走。在 Mac 上用 `tp.MobileSky 1` 打开同一张图对比过，阴影里的亮度和真实捕捉的天空差不多；`tp.MobileSkyScale` 可以调亮度。
+- 卡通画风：电脑上的卡通后期（`M_Toon`）要读 G-buffer（法线、基础色），手机的前向渲染没有，所以材质里用一个 Feature Level Switch 给手机另编一版（`setup_project.py` 的 `TOON_CODE_MOBILE`）：只读画面和深度，同样做明暗分档、阴影偏冷和按深度断开处描边，天空照样提亮。手机不用 MSAA，因为开了 MSAA 移动端渲染器就不给后期留深度，描边和分档都会失效。
+- 材质和人物模型都是运行时按路径加载的，打包时只会自动带上地图加载时用到的那些，所以 `Config/DefaultGame.ini` 让 `/Game/Materials` 和 `/Game/Character` 两个目录总是打进包（否则手机上的人物只剩替身）。
+- 开发版加 `-TPAutoShot=秒数` 启动：到时间自动截一张当前视角、过三秒截一张抬头看天的、再截一张同一视角换成另一种画风的，最后截一张院子公告栏（存在 `Saved/Screenshots`；运行期间手机不会自动锁屏），用来不接 API 也能看手机上的画面：
   `xcrun devicectl device process launch --device <UDID> <Bundle ID> -TPAutoShot=25`，再用 `xcrun devicectl device copy from --domain-type appDataContainer` 把 `Documents/TinyPlanet/Saved/Screenshots/IOS/` 里的图拷回来。
 - iOS 27 要求 App 使用 UIScene 生命周期，UE 5.6 的 iOS 外壳还没有，所以 `PlanetIOSScene.cpp` 补了一个场景代理（在 `Config/DefaultEngine.ini` 的 `AdditionalPlistData` 里登记），把引擎的窗口接到系统场景上并转发前后台切换；`Config/IOS/IOSEngine.ini` 关掉了引擎按竖屏安全区挪动 HUD 的做法，以及开发版在画面上打印的红字警告。
 
@@ -662,6 +676,7 @@ xcrun devicectl device install app --device <iPhone 的 UDID> Binaries/IOS/TinyP
 | 鼠标右键 | 扔出手里的东西；书写模式下擦除 |
 | 按住 R + 鼠标 | 转动手里的东西 |
 | P | 画风：卡通 / 写实（会存档） |
+| N | 开 / 关声音（会存档） |
 | X | 观察：小东西举到眼前并切到第一人称（鼠标转着看，滚轮远近），大件原地拉近看；再按 X / Esc 结束（见"打开和观察"） |
 | Z | 打开 / 合上：箱盖、书、锅盖、瓶盖、拉环、电池盖，切开苹果和橙子 |
 | 1–4、C | 书写模式下换颜色、清空（这时不触发技能栏） |
@@ -686,6 +701,7 @@ xcrun devicectl device install app --device <iPhone 的 UDID> Binaries/IOS/TinyP
 - `PlanetInfoScreen.cpp` —— 门口的北京天气屏：投影底座和浮空面板建模，HTTP 拉取 Open-Meteo 的天气和 PM2.5，每秒把时间、天气图标、三天预报画到面板的渲染目标上。
 - `PlanetSpaceSky.cpp` —— 夜空和太空：450 km 外一层按方向画好颜色的球壳（深蓝底色、银河光带和暗尘带、星云、远处的星系），400 km 外约五千颗发光星点（核心 + 光晕，最亮的带星芒），都用 `M_Space` 叠加上去，随太阳高度和飞行高度淡入淡出（`SetSkyGlow`）。
 - `PlanetSatellite.cpp` —— 另外四颗星球（赤砂星、冰霜星、翠菇星、熔岩星）：每颗都是一个 `APlanetWorld`（`bSatellite`，`SatKind` 选主题），只是不带太阳、天空、时钟和画风；一张主题表决定半径、位置、地形（方山、沙丘、雪峰、山脊、陨石坑、低处的熔岩海 / 冰湖 / 水塘）、配色、岩石、发光装饰（水晶、冰柱、巨型蘑菇、余烬）、天色和烟尘；`FindMain` / `FindNearest` / `AllPlanets` / `FindPlanetByName` 让重力、小地图、天光、星空、火箭和 API 认得所有星球，大气随视角挪到你所在的那颗上。
+- `PlanetAudio` —— 音效：按名字播放 `/Game/Audio` 里的声音（在世界里的会随距离变小，界面声直接听到）、循环声的淡入淡出、总音量和静音（存档）、最近播放记录（API 的 `sound`）。`PlanetCharacterAudio.cpp` 是人物的声音和周围的环境声（风、海浪、鸟、熔岩星的隆隆声）；`PlanetVehicle.cpp` 是车船飞机共用的引擎声。
 - `PlanetSatFeatures.cpp` —— 其他星球上能玩的：探测旗、各星球的标本、沙尘旋风、冰面（变滑）、弹跳蘑菇、熔岩喷口的建模和行为，以及在每个发射台周围给它们选位置；火山锥和菌盖用隐藏的程序网格做精确碰撞。
 - `PlanetRocket.cpp` —— 火箭站（发射台、发射塔、乘员通道、控制台和状态屏）和可回收火箭（箭体、栅格舵、着陆腿、火焰、烟尘）：倒计时、沿三次贝塞尔曲线按弧长匀速飞、半路翻转、点火减速着陆，乘坐时的三段镜头；以及在小星球上给火箭站选址。
 - `PlanetSkyDeck.cpp` —— 空中平台：在别墅附近选址，浮岛岩石、球冠木地板、栏杆、躺椅、灯笼和树的建模（隐藏的程序网格做精确碰撞），以及地面和平台两个光圈之间的光柱升降。
@@ -728,6 +744,13 @@ xcrun devicectl device install app --device <iPhone 的 UDID> Binaries/IOS/TinyP
 ```
 
 只重建某几个材质（不动地图）可以加环境变量，例如 `TP_ONLY=water`（逗号分隔：style, toon, terrain, ground, grass, foliage, skin, cloth, hair, lit, glass, glow, water, board, explorer, explorer_toon, map）。
+
+### 重新生成音效
+```bash
+python3 -I Tools/Sounds/make_sounds.py
+TP_ONLY=sounds_import ~/airsim/UE_5.6/Engine/Binaries/Mac/UnrealEditor-Cmd ~/Desktop/TinyPlanet/TinyPlanet.uproject -run=pythonscript -script=$HOME/Desktop/TinyPlanet/Content/Python/setup_project.py
+```
+第一步把所有音效合成成 WAV（`Tools/Sounds/wav/`，不进仓库），第二步导入成 `Content/Audio/S_*`（列在 `loops.txt` 里的设为循环）。`Config/DefaultGame.ini` 让 `/Game/Audio` 总是打进包（声音是运行时按名字加载的）。
 
 ### 重新生成人物
 人物模型已经导入在 `Content/Character`（`SK_Explorer` + 贴图 + `M_Ex*` 材质），平时不用管。想换发型、衣服、身高时：
