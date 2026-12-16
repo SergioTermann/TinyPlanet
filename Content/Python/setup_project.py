@@ -694,6 +694,23 @@ def build_space():
     finish(m)
 
 
+def build_skydome():
+    """The sky on phones: the mobile renderer does not draw the SkyAtmosphere by itself, only on a mesh whose material
+    is tagged IsSky and reads the atmosphere through the SkyAtmosphere nodes (a big dome round the world, spawned on
+    mobile only). Desktop draws the atmosphere itself and never uses this."""
+    m = new_material("M_SkyDome")
+    m.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
+    m.set_editor_property("two_sided", True)
+    m.set_editor_property("is_sky", True)
+    lum = expr(m, unreal.MaterialExpressionSkyAtmosphereViewLuminance, -700, 0)
+    disk = expr(m, unreal.MaterialExpressionSkyAtmosphereLightDiskLuminance, -700, 200)
+    add = expr(m, unreal.MaterialExpressionAdd, -400, 100)
+    MEL.connect_material_expressions(lum, "", add, "A")
+    MEL.connect_material_expressions(disk, "", add, "B")
+    MEL.connect_material_property(add, "", MP.MP_EMISSIVE_COLOR)
+    finish(m)
+
+
 def build_water():
     """Translucent water.
 
@@ -1170,7 +1187,7 @@ def build_explorer_toon():
 
 
 _steps = {"style": build_style, "toon": build_toon, "terrain": build_terrain, "ground": build_ground, "grass": build_grass, "foliage": build_foliage, "skin": build_skin, "cloth": build_cloth, "hair": build_hair, "lit": build_lit, "glass": build_glass,
-          "glow": build_glow, "space": build_space, "water": build_water, "board": build_board, "explorer_import": build_explorer_import, "explorer": build_explorer,
+          "glow": build_glow, "space": build_space, "skydome": build_skydome, "water": build_water, "board": build_board, "explorer_import": build_explorer_import, "explorer": build_explorer,
           "explorer_toon_import": build_explorer_toon_import, "explorer_toon": build_explorer_toon, "map": build_map}
 _only = [x.strip() for x in os.environ.get("TP_ONLY", "").split(",") if x.strip()]
 for _name, _fn in _steps.items():

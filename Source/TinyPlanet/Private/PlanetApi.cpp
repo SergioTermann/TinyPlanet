@@ -575,7 +575,9 @@ bool FPlanetApi::FindStandSpot(FCtx& C, const FVector& Around, const FVector& Pr
 			const FVector Dir = F.RotateAngleAxis(Ang, Up);
 			const FVector Cand = Around + Dir * (Standoff * Scale);
 			FHitResult Hit;
-			if (!C.World->LineTraceSingleByChannel(Hit, Cand + Up * 60.f, Cand - Up * 420.f, ECC_Pawn, Q)) continue;
+			// (Tall things — a dust devil, a vent in eruption — have their middle high up: look further down for the ground)
+			if (!C.World->LineTraceSingleByChannel(Hit, Cand + Up * 60.f, Cand - Up * 420.f, ECC_Pawn, Q)
+				&& !C.World->LineTraceSingleByChannel(Hit, Cand + Up * 60.f, Cand - Up * 2500.f, ECC_Pawn, Q)) continue;
 			const FVector Center = Hit.ImpactPoint + Up * (HalfH + 3.f);
 			const FQuat Rot = FRotationMatrix::MakeFromXZ(-Dir, Up).ToQuat();
 			if (C.World->OverlapBlockingTestByChannel(Center, Rot, ECC_Pawn, FCollisionShape::MakeCapsule(Rad - 2.f, HalfH - 2.f), Q)) continue;
@@ -1423,6 +1425,7 @@ const TArray<FPlanetApi::FCommand>& FPlanetApi::Commands()
 		{
 			APlanetInteractable* I = ResolveThing(C, T, IsAny, TEXT("目的地"));
 			if (!I) return false;
+			if (I->Planet) C.Planet = I->Planet;   // a thing on another planet: stand on that planet's ground
 			const FVector At = ThingLocation(I);
 			FVector Spot, Prefer = I->GetActorForwardVector();
 			FTransform Hip;

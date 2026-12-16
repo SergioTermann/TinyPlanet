@@ -216,7 +216,13 @@ void APlanetProp::Init(APlanetWorld* InPlanet, const FSpec& InSpec, const FTrans
 	Shape->SetSimulatePhysics(true);
 	Body = Shape;
 
-	MID = UMaterialInstanceDynamic::Create(Spec.Material, this);
+	// A dynamic instance cannot be the parent of another: copy one (a tinted, glowing look) from its own parent
+	if (UMaterialInstanceDynamic* Src = Cast<UMaterialInstanceDynamic>(Spec.Material))
+	{
+		MID = UMaterialInstanceDynamic::Create(Src->Parent, this);
+		MID->CopyParameterOverrides(Src);
+	}
+	else MID = UMaterialInstanceDynamic::Create(Spec.Material, this);
 	Visual = AddMesh(Shape, Spec.Mesh, MID, false);
 	Visual->SetRelativeLocation(-Spec.Offset);
 	for (const FPart& P : Spec.Parts)
@@ -558,6 +564,13 @@ void APlanetProp::SetOccupied(bool bOn)
 void APlanetProp::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	// Things brought back from another planet fall towards whichever one they are on now
+	PlanetCheck -= DeltaSeconds;
+	if (PlanetCheck <= 0.f && !bStashed)
+	{
+		PlanetCheck = 0.5f;
+		if (APlanetWorld* Near = APlanetWorld::FindNearest(this, GetActorLocation())) Planet = Near;
+	}
 	if (!Planet || !Body || bStashed) return;
 	UpdateLamp(DeltaSeconds);
 

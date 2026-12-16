@@ -201,6 +201,7 @@ private:
 	bool bIgnoringPawn = false;
 	bool bEaten = false;
 	bool bStashed = false;
+	float PlanetCheck = 0.f;   // when to look again which planet's gravity it is under (samples carried home)
 	bool bBroken = false;
 	FVector LastVelocity = FVector::ZeroVector;   // fastest velocity of the last few ticks
 	int32 PeakFrames = 0;

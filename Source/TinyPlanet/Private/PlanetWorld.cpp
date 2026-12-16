@@ -21,6 +21,11 @@
 #include "Kismet/GameplayStatics.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Async/ParallelFor.h"
+#include "Misc/Paths.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/Character.h"
+#include "UnrealClient.h"
+#include "PlanetPlayerController.h"
 
 namespace PlanetNoise
 {
@@ -1351,6 +1356,7 @@ void APlanetWorld::Generate()
 	BuildHome();
 	BuildDock();
 	BuildStars();
+	BuildSkyDome();   // phones only
 	BuildClouds();
 	{
 		// How rolling the land is: share of dry ground steeper than a few slopes
@@ -1549,11 +1555,51 @@ void APlanetWorld::BeginPlay()
 	SpawnInfoScreen();
 	SpawnSatellite();        // PlanetSatellite.cpp
 	SpawnRocketStations();   // PlanetRocket.cpp
+	SpawnSatelliteFeatures();   // PlanetSatFeatures.cpp
 }
+
+#if !UE_BUILD_SHIPPING
+void APlanetWorld::TickAutoShot()
+{
+	static float At = -2.f;
+	static int32 Step = 0;
+	if (At == -2.f) { At = -1.f; FParse::Value(FCommandLine::Get(), TEXT("TPAutoShot="), At); }
+	UWorld* World = GetWorld();
+	if (At < 0.f || !World || Step > 2) return;
+	const float T = World->GetTimeSeconds();
+	auto Shot = [](const TCHAR* Name)
+	{
+		FScreenshotRequest::RequestScreenshot(FPaths::ScreenShotDir() / Name, false, false);
+		UE_LOG(LogTemp, Log, TEXT("AutoShot: %s"), Name);
+	};
+	if (Step == 0 && T >= At) { Shot(TEXT("autoshot_view.png")); ++Step; }
+	else if (Step == 1 && T >= At + 1.f)
+	{
+		// Look up at the sky
+		APlayerController* PC = World->GetFirstPlayerController();
+		const ACharacter* Ch = PC ? Cast<ACharacter>(PC->GetPawn()) : nullptr;
+		if (PC && Ch && Ch->GetCharacterMovement())
+		{
+			const FVector Grav = Ch->GetCharacterMovement()->GetGravityDirection();
+			FRotator Rel = APlanetPlayerController::GetGravityRelativeRotation(PC->GetControlRotation(), Grav);
+			Rel.Pitch = 35.f;
+			Rel.Roll = 0.f;
+			PC->SetControlRotation(APlanetPlayerController::GetGravityWorldRotation(Rel, Grav));
+		}
+		++Step;
+	}
+	else if (Step == 2 && T >= At + 3.f) { Shot(TEXT("autoshot_sky.png")); ++Step; }
+}
+#endif
 
 void APlanetWorld::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+#if !UE_BUILD_SHIPPING
+	// -TPAutoShot=<seconds>: a development aid for checking a device's picture without the API (phones): saves one
+	// screenshot of the view then, and another looking up at the sky three seconds later (Saved/Screenshots).
+	if (!bSatellite) TickAutoShot();
+#endif
 	if (bSyncRealTime)
 	{
 		UpdateClock(DeltaSeconds);

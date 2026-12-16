@@ -186,3 +186,32 @@ void APlanetWorld::SetSkyGlow(float Glow)
 	NebulaMID->SetScalarParameterValue(TEXT("Intensity"), Glow * 1.6f * NebulaScale);
 	Stars->SetVisibility(Glow > 0.01f);
 }
+
+void APlanetWorld::BuildSkyDome()
+{
+	// Desktop renders the SkyAtmosphere straight into the background. The mobile renderer does not: there the sky is
+	// black unless a mesh with an IsSky material (M_SkyDome: the atmosphere's view luminance plus the sun's disk) is
+	// drawn behind everything. A big dome round the whole system of planets, beyond the nebula shell (450 km), so the
+	// stars and nebulae (additive, drawn after it) still show at night and in space, where the atmosphere is dark.
+	UWorld* World = GetWorld();
+	if (!World || bSatellite || World->GetFeatureLevel() >= ERHIFeatureLevel::SM5) return;
+	if (!SkyDome)
+	{
+		SkyDome = NewObject<UProceduralMeshComponent>(this, TEXT("SkyDome"), RF_Transient);
+		SkyDome->SetupAttachment(GetRootComponent());
+		SkyDome->SetCanEverAffectNavigation(false);
+		SkyDome->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		SkyDome->SetCastShadow(false);
+		SkyDome->bAffectDynamicIndirectLighting = false;
+		SkyDome->bAffectDistanceFieldLighting = false;
+		SkyDome->RegisterComponent();
+	}
+	SkyDome->ClearAllMeshSections();
+	const float DomeRadius = 90000000.f;   // 900 km
+	TArray<FVector> Verts, Dirs;
+	TArray<int32> Tris;
+	BuildCubeSphere(24, [DomeRadius](const FVector& D) { return D * DomeRadius; }, Verts, Tris, Dirs);
+	SkyDome->CreateMeshSection_LinearColor(0, Verts, Tris, Dirs, TArray<FVector2D>(), TArray<FLinearColor>(), TArray<FProcMeshTangent>(), false);
+	SkyDome->SetMaterial(0, LoadMat(TEXT("/Game/Materials/M_SkyDome.M_SkyDome"), TEXT("/Engine/EngineDebugMaterials/VertexColorMaterial.VertexColorMaterial")));
+	UE_LOG(LogTemp, Log, TEXT("Sky: mobile renderer, drawing the atmosphere on a sky dome"));
+}

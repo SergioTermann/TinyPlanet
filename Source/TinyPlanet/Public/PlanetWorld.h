@@ -93,6 +93,10 @@ public:
 	FString GetPlanetBlurb() const;
 	/** The colour of the dust the rocket kicks up here. */
 	FLinearColor GetDustColor() const;
+	/** Satellite only: the height (cm above its sea level) of its level lava sea / frozen lakes (0 = none). */
+	float GetFlatLevel() const;
+	/** Its survey beacon has been raised (PlanetSatFeatures.cpp). */
+	bool bSurveyed = false;
 	/** The home planet (the one with the villa, the clock and the look). */
 	static APlanetWorld* FindMain(const UObject* Context);
 	/** The planet whose ground is nearest to a point: whose gravity applies there. */
@@ -105,6 +109,8 @@ public:
 	APlanetRocket* GetRocket() const;
 	/** Satellite only: straight up at its rocket station (set by the home planet before it is built). */
 	FVector SatSiteDir = FVector::ZeroVector;
+	/** 冰霜星 only: the middle of the frozen pond dug out next to the pad (for skating; zero elsewhere). */
+	FVector SatPondDir = FVector::ZeroVector;
 	/** True where the ground is under the sea. */
 	bool IsUnderwater(const FVector& WorldPos) const;
 
@@ -255,6 +261,8 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UInstancedStaticMeshComponent> Clouds;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> StarMID;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> NebulaMID;
+	/** Phones only: the dome the sky is painted on (the mobile renderer draws the SkyAtmosphere only on an IsSky material). */
+	UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> SkyDome;
 
 	// Home (see PlanetHome.cpp)
 	UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> HomeMesh;
@@ -301,6 +309,8 @@ private:
 	TWeakObjectPtr<APlanetWorld> SkyOn;      // which planet the atmosphere is wrapped round now
 	void SpawnSatellite();
 	void SpawnRocketStations();
+	void SpawnSatelliteFeatures();     // PlanetSatFeatures.cpp: beacons, samples, dust devils, ice, bouncy mushrooms, vents
+	UPROPERTY(Transient) TArray<TObjectPtr<AActor>> SatFeatures;
 	void GenerateSatellite();
 	void ScatterSatellite();
 	void UpdateSkyForViewer();
@@ -383,6 +393,10 @@ private:
 	void BuildGasGiant();
 	void ScatterProps();
 	void BuildStars();
+	void BuildSkyDome();
+#if !UE_BUILD_SHIPPING
+	void TickAutoShot();
+#endif
 	/** 0 = day sky (hidden) … 1 = full night / deep space. */
 	void SetSkyGlow(float Glow);
 	void UpdateSun();

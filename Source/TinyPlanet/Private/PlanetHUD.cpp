@@ -537,6 +537,11 @@ void APlanetHUD::DrawRocketPanel(const APlanetCharacter* C)
 		const float IW = Measure(Info, 11.f, true).X;
 		Text(Info, EX + EW - IW - 14.f * S, EY + 12.f * S, 11.f, Night > 0.6f ? FLinearColor(0.7f, 0.76f, 1.f) : FLinearColor(1.f, 0.88f, 0.6f), true);
 		if (!P->IsSatellite()) Text(TEXT("回家"), EX + EW - Measure(TEXT("回家"), 11.f, true).X - 14.f * S, EY + 40.f * S, 11.f, Accent, true);
+		else
+		{
+			const TCHAR* Flag = P->bSurveyed ? TEXT("已插探测旗") : TEXT("还没插旗");
+			Text(Flag, EX + EW - Measure(Flag, 11.f, true).X - 14.f * S, EY + 40.f * S, 11.f, P->bSurveyed ? FLinearColor(1.f, 0.62f, 0.25f) : FLinearColor(0.55f, 0.6f, 0.66f), true);
+		}
 		ClockHits.Add({ FBox2D(FVector2D(EX, EY), FVector2D(EX + EW, EY + EH)), i });
 	}
 	const FString Hint = TEXT("点击星球出发 · ↑↓ 选择 Enter 出发 · 数字键直选 · E / Esc 关闭");

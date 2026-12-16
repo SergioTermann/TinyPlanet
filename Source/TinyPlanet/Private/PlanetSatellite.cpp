@@ -28,6 +28,7 @@ namespace PlanetSatDetail
 {
 	constexpr float SiteFlat = 1500.f;        // level ground around the rocket pad (cm along the surface)
 	constexpr float SiteBlend = 3200.f;
+	constexpr float PondRadius = 900.f, PondRim = 1400.f, PondFromPad = 2900.f;   // 冰霜星's skating pond (cm)
 
 	/** Everything that makes one planet different from the others. Heights in cm above the base radius. */
 	struct FSatTheme
@@ -223,7 +224,10 @@ APlanetWorld* APlanetWorld::FindPlanetByName(const UObject* Context, const FStri
 	{
 		if (!P) continue;
 		const FString PName = P->GetPlanetName();
-		if (PName == N || (N.Len() >= 2 && (PName.Contains(N) || N.Contains(PName.Left(2))))) return P;
+		// The name, part of it (熔岩), with 星 / 星球 (熔岩星球), or inside a phrase (去熔岩星) — but not a thing that starts
+		// the same way (熔岩喷口)
+		const FString Rest = N.StartsWith(PName.Left(2)) ? N.Mid(2) : FString(TEXT("-"));
+		if (PName == N || (N.Len() >= 2 && (PName.Contains(N) || N.Contains(PName) || Rest.IsEmpty() || Rest == TEXT("星") || Rest == TEXT("星球")))) return P;
 		if (!P->bSatellite && (N.Equals(TEXT("home"), ESearchCase::IgnoreCase) || N == TEXT("家") || N == TEXT("母星"))) return P;
 		if (P->bSatellite && N.Equals(ThemeOf(P->SatKind).Key, ESearchCase::IgnoreCase)) return P;
 	}
@@ -244,6 +248,11 @@ FString APlanetWorld::GetPlanetBlurb() const
 FLinearColor APlanetWorld::GetDustColor() const
 {
 	return bSatellite ? PlanetSatDetail::ThemeOf(SatKind).Dust : FLinearColor(0.9f, 0.9f, 0.88f);
+}
+
+float APlanetWorld::GetFlatLevel() const
+{
+	return bSatellite ? FMath::Max(PlanetSatDetail::ThemeOf(SatKind).Flat, 0.f) : 0.f;
 }
 
 float APlanetWorld::GetNightAt(const FVector& WorldPos) const
@@ -347,6 +356,12 @@ float APlanetWorld::SatHeightAt(const FVector& D) const
 		const float Along = FMath::Acos(FMath::Clamp(float(FVector::DotProduct(D, SatSiteDir)), -1.f, 1.f)) * Radius;
 		if (Along < SiteBlend) H = FMath::Lerp(SatSiteH, H, FMath::SmoothStep(SiteFlat, SiteBlend, Along));
 	}
+	if (!SatPondDir.IsNearlyZero() && Th.Flat > 0.f)
+	{
+		// A round hollow that the ice fills: a skating pond a short walk from the pad
+		const float FromPond = FMath::Acos(FMath::Clamp(float(FVector::DotProduct(D, SatPondDir)), -1.f, 1.f)) * Radius;
+		if (FromPond < PondRim) H = FMath::Min(H, FMath::Lerp(Th.Flat - 80.f, H, FMath::SmoothStep(PondRadius, PondRim, FromPond)));
+	}
 	return Th.Flat > 0.f ? FMath::Max(H, Th.Flat) : H;
 }
 
@@ -418,6 +433,13 @@ void APlanetWorld::GenerateSatellite()
 		const float Cr = R.FRandRange(Th.CraterMin, Th.CraterMax);
 		if (!SatSiteDir.IsNearlyZero() && FMath::Acos(FMath::Clamp(float(FVector::DotProduct(D, SatSiteDir)), -1.f, 1.f)) * Radius < Cr * 1.6f + SiteBlend) continue;
 		SatCraters.Add(FVector4(D.X, D.Y, D.Z, Cr));
+	}
+	// 冰霜星: a frozen pond beside the pad (Decor 1 = the ice planet)
+	if (Th.Decor == 1 && !SatSiteDir.IsNearlyZero())
+	{
+		FVector Way = FVector::CrossProduct(SatSiteDir, FVector::UpVector).GetSafeNormal();
+		if (Way.IsNearlyZero()) Way = FVector::CrossProduct(SatSiteDir, FVector::ForwardVector).GetSafeNormal();
+		SatPondDir = FQuat(Way, PondFromPad / Radius).RotateVector(SatSiteDir).GetSafeNormal();
 	}
 	// The pad stands clear of any sea
 	SatSiteH = SatSiteDir.IsNearlyZero() ? 0.f : SatRaw(SatSiteDir, Th, Seed, Radius, SatCraters);
