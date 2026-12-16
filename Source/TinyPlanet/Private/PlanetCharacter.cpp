@@ -1027,6 +1027,17 @@ void APlanetCharacter::Landed(const FHitResult& Hit)
 		const FVector Feet = GetActorLocation() + GetCharacterMovement()->GetGravityDirection() * GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
 		PlanetAudio::Play(this, Fall > 1100.f ? TEXT("LandHard") : TEXT("Land"), Feet, FMath::Clamp(Fall / 1200.f, 0.35f, 1.f), FMath::FRandRange(0.95f, 1.05f), 2000.f);
 	}
+	// landing in shallow water (too shallow to swim) still throws up a splash
+	const UPlanetMovementComponent* PM = GetPlanetMovement();
+	if (const APlanetWorld* P = PM ? PM->GetPlanet() : nullptr; P && Fall > 200.f)
+	{
+		const FVector Feet = GetActorLocation() + GetCharacterMovement()->GetGravityDirection() * GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+		if (P->GetGroundHeight(Feet) < -20.f && (Feet - P->GetPlanetCenter()).Size() < P->GetRadius())
+		{
+			SpawnSplash(Feet, FMath::Clamp(Fall / 1000.f, 0.2f, 1.f));
+			PlanetAudio::Play(this, TEXT("SplashSmall"), Feet, FMath::Clamp(0.4f + Fall / 1500.f, 0.4f, 0.9f), 1.f, 2500.f);
+		}
+	}
 }
 
 float APlanetCharacter::GetAltitudeMeters() const

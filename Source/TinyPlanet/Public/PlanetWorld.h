@@ -56,6 +56,9 @@ public:
 	/** 0 at night .. 1 by day at the player (drives the fake bounce light on leaves and the explorer). */
 	float GetDayFactor() const { return DayFactor; }
 	float DayFactor = 1.f;
+	/** Phones draw one directional light: the night fill has it at night, the sun by day (see UpdateMobileLight). */
+	bool bMobileFillLight = false;
+	void UpdateMobileLight(float Day);
 
 	/** A land position near the north pole, good for spawning the player. */
 	UFUNCTION(BlueprintPure, Category = "Planet")

@@ -576,6 +576,22 @@ private:
 	float RippleTimer = 0.f;
 	float PrevCycle = 0.f;
 
+	// Splash: drops of water thrown up when you fall in (or leap out), flying and falling back under the planet's
+	// pull; one instanced mesh for all of them
+	struct FWaterDrop
+	{
+		FVector Pos = FVector::ZeroVector, Vel = FVector::ZeroVector;
+		float Age = 0.f, Life = 1.f, Size = 5.f;
+	};
+public:
+	/** Throws up a splash of drops from the water surface at At; Strength about 0.2 (a hop) .. 1.2 (a long fall). */
+	void SpawnSplash(const FVector& At, float Strength);
+private:
+	void TickDrops(float DeltaSeconds);
+	TArray<FWaterDrop> Drops;
+	UPROPERTY(Transient) TObjectPtr<class UInstancedStaticMeshComponent> DropsMesh;
+	UPROPERTY(Transient) TObjectPtr<class UMaterialInstanceDynamic> DropsMID;
+
 	// ---------- Sound (PlanetCharacterAudio.cpp) ----------
 	// Footsteps by what is underfoot, jumps and landings, splashes and strokes in the water, the jetpack, the rush
 	// of air when moving fast, and the ambience of where you are: wind, waves near the sea, birds by day

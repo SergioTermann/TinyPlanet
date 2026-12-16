@@ -2,13 +2,14 @@
 //  - idle: treading water upright, hands sculling in front of the chest, legs doing an eggbeater kick;
 //  - moving: front crawl lying flat, with the arm cycle driven by two-bone IK along a real stroke path
 //    (entry, catch, pull, push, high-elbow recovery), body roll, a breath every cycle and a 6-beat kick.
-// Ripples and splashes are pooled flat meshes lying on the sea surface.
+// Ripples and foam are pooled flat meshes lying on the sea surface; splashes throw up drops (one instanced mesh).
 
 #include "PlanetCharacter.h"
 #include "PlanetMovementComponent.h"
 #include "PlanetWorld.h"
 #include "LowPolyMeshBuilder.h"
 #include "Components/StaticMeshComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Materials/MaterialInstanceDynamic.h"
 
@@ -89,16 +90,18 @@ void APlanetCharacter::SetSwimming(bool bSwim)
 		M->Velocity = FVector::VectorPlaneProject(M->Velocity, Up) * 0.5f + Up * Vr * 0.2f;
 		M->SetMovementMode(MOVE_Flying);
 		SwimBlend = FMath::Min(SwimBlend, 0.3f);
-		if (Vr < -250.f)
+		if (Vr < -120.f)
 		{
-			const float Big = FMath::Clamp(-Vr / 900.f, 0.4f, 1.2f);
+			const float Big = FMath::Clamp(-Vr / 900.f, 0.25f, 1.2f);
 			SpawnWaterFx(GetActorLocation(), true, 20.f, 70.f + 50.f * Big, 1.1f, 0.6f);
 			SpawnWaterFx(GetActorLocation(), false, 30.f, 130.f + 80.f * Big, 1.9f, 0.4f);
+			SpawnSplash(GetActorLocation(), Big);
 		}
 	}
 	else
 	{
 		M->SetMovementMode(MOVE_Falling);
+		if (Vr > 250.f) SpawnSplash(GetActorLocation(), 0.3f);   // leaping out
 	}
 	ApplySpeeds();
 }
@@ -112,6 +115,7 @@ void APlanetCharacter::UpdateSwimming(float DeltaSeconds)
 	{
 		bSwimming = false;
 		TickWaterFx(DeltaSeconds);
+		TickDrops(DeltaSeconds);
 		return;
 	}
 
@@ -146,6 +150,7 @@ void APlanetCharacter::UpdateSwimming(float DeltaSeconds)
 	const bool bWading = !bSwimming && M->IsMovingOnGround() && Depth > 30.f && H - CapsuleHalf < -20.f;
 	EmitSwimFx(DeltaSeconds, Depth, bWading);
 	TickWaterFx(DeltaSeconds);
+	TickDrops(DeltaSeconds);
 }
 
 // ------------------------------------------------------------------------------------------
@@ -296,6 +301,45 @@ void APlanetCharacter::BuildWaterFx()
 		FoamMesh = B.Build(this, MakeUniqueObjectName(this, UStaticMesh::StaticClass(), TEXT("FoamMesh")), Glass, false);
 	}
 
+	// Drop: a small smooth ball (stretched along its flight per instance)
+	{
+		FLowPolyMeshBuilder B;
+		const int32 Seg = 8, Ring = 5;
+		auto Pt = [&](int32 i, int32 j)
+		{
+			const float Th = PI * j / Ring, Ph = 2.f * PI * i / Seg;
+			return FVector(FMath::Sin(Th) * FMath::Cos(Ph), FMath::Sin(Th) * FMath::Sin(Ph), FMath::Cos(Th));
+		};
+		for (int32 j = 0; j < Ring; ++j)
+		{
+			for (int32 i = 0; i < Seg; ++i)
+			{
+				const FVector A = Pt(i, j), Bv = Pt(i + 1, j), C = Pt(i + 1, j + 1), D = Pt(i, j + 1);
+				if (j > 0) B.AddTriN(A, D, Bv, A, D, Bv, W);
+				if (j < Ring - 1) B.AddTriN(Bv, D, C, Bv, D, C, W);
+			}
+		}
+		UStaticMesh* DropMesh = B.Build(this, MakeUniqueObjectName(this, UStaticMesh::StaticClass(), TEXT("DropMesh")), Glass, false);
+		UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(Glass, this);
+		MID->SetVectorParameterValue(TEXT("Color"), FLinearColor(0.97f, 0.99f, 1.f));
+		MID->SetScalarParameterValue(TEXT("Roughness"), 0.35f);
+		MID->SetScalarParameterValue(TEXT("Specular"), 0.6f);
+		MID->SetScalarParameterValue(TEXT("Opacity"), 0.92f);
+		DropsMesh = NewObject<UInstancedStaticMeshComponent>(this);
+		DropsMesh->SetStaticMesh(DropMesh);
+		DropsMesh->SetMaterial(0, MID);
+		DropsMID = MID;
+		DropsMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		DropsMesh->SetCastShadow(false);
+		DropsMesh->SetCanEverAffectNavigation(false);
+		DropsMesh->SetUsingAbsoluteLocation(true);
+		DropsMesh->SetUsingAbsoluteRotation(true);
+		DropsMesh->SetUsingAbsoluteScale(true);
+		DropsMesh->SetupAttachment(GetRootComponent());
+		DropsMesh->SetWorldTransform(FTransform::Identity);
+		DropsMesh->RegisterComponent();
+	}
+
 	WaterFx.SetNum(NumFx);
 	for (int32 i = 0; i < NumFx; ++i)
 	{
@@ -378,6 +422,76 @@ void APlanetCharacter::TickWaterFx(float DeltaSeconds)
 		WaterFxMIDs[i]->SetScalarParameterValue(TEXT("Opacity"), F.Alpha * Fade);
 		if (!C->IsVisible()) C->SetVisibility(true);
 	}
+}
+
+void APlanetCharacter::SpawnSplash(const FVector& At, float Strength)
+{
+	const UPlanetMovementComponent* M = GetPlanetMovement();
+	const APlanetWorld* P = M ? M->GetPlanet() : nullptr;
+	if (!P || !DropsMesh) return;
+	const float S = FMath::Clamp(Strength, 0.15f, 1.4f);
+	const FVector Center = P->GetPlanetCenter();
+	const FVector Up = (At - Center).GetSafeNormal();
+	const FVector T1 = FVector::CrossProduct(Up, FMath::Abs(Up.Z) < 0.9f ? FVector::UpVector : FVector::ForwardVector).GetSafeNormal();
+	const FVector T2 = FVector::CrossProduct(Up, T1);
+	const FVector Surf = Center + Up * (P->GetRadius() + 3.f);
+	const int32 Count = FMath::RoundToInt(20.f + 60.f * S);
+	// spray catches the light: a little glow of its own by day so it reads as white water, not grey pebbles
+	if (DropsMID) DropsMID->SetVectorParameterValue(TEXT("Emissive"), FLinearColor::White * (0.45f * (1.f - 0.85f * P->GetNightAt(At))));
+	if (Drops.Num() + Count > 200) Drops.RemoveAt(0, FMath::Min(Drops.Num(), Drops.Num() + Count - 200));
+	for (int32 k = 0; k < Count; ++k)
+	{
+		// most drops go out in a crown; every fourth shoots up the middle
+		const bool bColumn = k % 4 == 0;
+		const float A = FMath::FRandRange(0.f, 2.f * PI);
+		const FVector Out = T1 * FMath::Cos(A) + T2 * FMath::Sin(A);
+		FWaterDrop D;
+		D.Pos = Surf + Out * FMath::FRandRange(bColumn ? 0.f : 18.f, bColumn ? 15.f : 40.f);
+		D.Vel = Out * FMath::FRandRange(bColumn ? 10.f : 120.f, bColumn ? 70.f : 300.f) * (0.6f + 0.5f * S)
+			+ Up * FMath::FRandRange(bColumn ? 420.f : 240.f, bColumn ? 820.f : 520.f) * (0.55f + 0.45f * S);
+		D.Size = FMath::FRandRange(2.f, 5.5f) * (0.75f + 0.4f * S);
+		D.Life = 2.5f;
+		Drops.Add(D);
+	}
+}
+
+void APlanetCharacter::TickDrops(float DeltaSeconds)
+{
+	if (!DropsMesh) return;
+	if (Drops.Num() == 0)
+	{
+		if (DropsMesh->GetInstanceCount() > 0) DropsMesh->ClearInstances();
+		return;
+	}
+	const UPlanetMovementComponent* M = GetPlanetMovement();
+	const APlanetWorld* P = M ? M->GetPlanet() : nullptr;
+	TArray<FTransform> Xfs;
+	Xfs.Reserve(Drops.Num());
+	for (int32 i = Drops.Num() - 1; i >= 0; --i)
+	{
+		FWaterDrop& D = Drops[i];
+		D.Age += DeltaSeconds;
+		const FVector Up = P ? (D.Pos - P->GetPlanetCenter()).GetSafeNormal() : FVector::UpVector;
+		D.Vel += -Up * 980.f * DeltaSeconds;
+		D.Vel *= 1.f - FMath::Min(1.f, 0.6f * DeltaSeconds);   // a little air drag
+		D.Pos += D.Vel * DeltaSeconds;
+		const float H = P ? (D.Pos - P->GetPlanetCenter()).Size() - P->GetRadius() : 1.f;
+		if (D.Age >= D.Life || (H < 0.f && FVector::DotProduct(D.Vel, Up) < 0.f))
+		{
+			// back in the sea: a tiny ring where it lands, now and then
+			if (P && H < 0.f && FMath::FRand() < 0.15f) SpawnWaterFx(D.Pos, false, 3.f, 16.f, 0.6f, 0.2f);
+			Drops.RemoveAtSwap(i);
+			continue;
+		}
+		// stretched along the flight, shrinking a little as it goes
+		const float Speed = D.Vel.Size();
+		const float Stretch = 1.f + FMath::Min(Speed / 450.f, 1.6f);
+		const float Sz = D.Size * (1.f - 0.35f * D.Age / D.Life);
+		const FQuat Q = Speed > 1.f ? FRotationMatrix::MakeFromZ(D.Vel / Speed).ToQuat() : FQuat::Identity;
+		Xfs.Add(FTransform(Q, D.Pos, FVector(Sz, Sz, Sz * Stretch)));
+	}
+	DropsMesh->ClearInstances();
+	DropsMesh->AddInstances(Xfs, false, true);
 }
 
 void APlanetCharacter::EmitSwimFx(float DeltaSeconds, float Depth, bool bWading)

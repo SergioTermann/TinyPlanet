@@ -1173,9 +1173,31 @@ void APlanetWorld::UpdateExposure()
 		PlanetMobileSky::Update(SkyLight, Up);   // phones: a painted sky instead (PlanetMobileSky.h)
 	}
 	ApplyStyleLight(Day);
+	UpdateMobileLight(Day);
 	FPostProcessSettings& S = PostProcess->Settings;
 	S.AutoExposureMinBrightness = FMath::Lerp(0.f, 0.8f, Day);
 	S.AutoExposureMaxBrightness = FMath::Lerp(1.f, 1.7f, Day);
+}
+
+void APlanetWorld::UpdateMobileLight(float Day)
+{
+	// The mobile renderer shades with a single directional light: the first one registered, which is the sun. With
+	// the sun below the horizon that left people, clouds and trees with no light at all (black cut-outs against the
+	// sky) while the desktop has the night fill on top. A light that leaves the scene hands its place to the other one,
+	// so re-registering the sun at dusk gives the fill the place for the night (the sun stays for the sky), and
+	// re-registering the fill at dawn gives it back.
+	const UWorld* World = GetWorld();
+	if (!World || bSatellite || !Sun || !FillLight || World->GetFeatureLevel() >= ERHIFeatureLevel::SM5) return;
+	if (!bMobileFillLight && Day < 0.1f)
+	{
+		bMobileFillLight = true;
+		Sun->MarkRenderStateDirty();
+	}
+	else if (bMobileFillLight && Day > 0.2f)
+	{
+		bMobileFillLight = false;
+		FillLight->MarkRenderStateDirty();
+	}
 }
 
 // ---------- Look ----------

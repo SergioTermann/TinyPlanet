@@ -12,6 +12,8 @@ namespace
 		TEXT("Painted sky for the sky light: -1 = on phones only (default), 0 = never, 1 = always (to compare on a desktop)."));
 	TAutoConsoleVariable<float> CVarMobileSkyScale(TEXT("tp.MobileSkyScale"), 1.f,
 		TEXT("Brightness of the painted sky."));
+	TAutoConsoleVariable<float> CVarMobileSkyNight(TEXT("tp.MobileSkyNight"), 0.3f,
+		TEXT("The painted sky's brightness at night, as a fraction of the day's."));
 
 	constexpr int32 CubeSize = 16;   // the sky light only keeps its low-frequency part anyway
 	TStrongObjectPtr<UTextureCube> GCube;
@@ -92,5 +94,5 @@ void PlanetMobileSky::Update(USkyLightComponent* SkyLight, const FVector& Up)
 float PlanetMobileSky::IntensityScale(float SunLux, float Day)
 {
 	if (!GActive) return 1.f;
-	return CVarMobileSkyScale.GetValueOnGameThread() * SunLux / 10.f * FMath::Lerp(0.04f, 1.f, Day);
+	return CVarMobileSkyScale.GetValueOnGameThread() * SunLux / 10.f * FMath::Lerp(CVarMobileSkyNight.GetValueOnGameThread(), 1.f, Day);
 }
