@@ -31,6 +31,7 @@ private:
 	void Rect(float X, float Y, float W, float H, const FLinearColor& Color);
 	void Frame(float X, float Y, float W, float H, const FLinearColor& Color, float Thick = 1.f);
 	void DrawClockPanel(APlanetWorld* Planet, const APlanetCharacter* C);
+	void DrawRocketPanel(const APlanetCharacter* C);
 	void DrawWriting(const APlanetCharacter* C);
 	void DrawPrompt(const APlanetCharacter* C);
 	void DrawDailyBar(const APlanetCharacter* C);

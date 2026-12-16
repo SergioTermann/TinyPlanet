@@ -17,7 +17,8 @@ class UTextureRenderTarget2D;
 /**
  * A rocket station: a concrete landing pad with a hazard ring and edge lights, a red launch tower with a crew
  * arm, floodlights, and a console with a little status screen. There is one on each planet. At the console (or
- * aiming at the pad) E rides the rocket to the other planet, or calls it over when it is parked at the other one.
+ * aiming at the pad) E opens the list of destinations when the rocket is parked here, or calls it over when it is
+ * parked somewhere else.
  * The actor stands at the pad's centre, +Z up, +X towards the console.
  */
 UCLASS()
@@ -43,11 +44,15 @@ public:
 	FVector GetUp() const { return GetActorUpVector(); }
 	/** Where you stand when you arrive or press L: beside the console, facing the pad. */
 	FVector GetVisitorFeet(FVector& OutFacing) const;
-	APlanetRocketStation* GetOther() const { return Other.Get(); }
 	APlanetWorld* GetPlanet() const { return Planet; }
 	FString GetStationName() const;
+	/** The stations on every planet, home first (the order of APlanetWorld::AllPlanets). */
+	static TArray<APlanetRocketStation*> AllStations(const UObject* Context);
+	/** Where you can fly from here: every other station. */
+	TArray<APlanetRocketStation*> Destinations() const { TArray<APlanetRocketStation*> All = AllStations(this); All.Remove(const_cast<APlanetRocketStation*>(this)); return All; }
+	/** About how long the ride from here to there takes (seconds). */
+	float RideSecondsTo(const APlanetRocketStation* To) const;
 
-	TWeakObjectPtr<APlanetRocketStation> Other;
 	TWeakObjectPtr<APlanetRocket> Rocket;
 
 private:
@@ -67,8 +72,8 @@ private:
  * The reusable rocket: about 13 m tall, white with a sooty tail, a black interstage with grid fins, a passenger
  * cabin with a ring of windows, and four landing legs. A ride takes about half a minute: countdown, liftoff on a
  * column of flame and smoke, the legs fold, it arcs out through space, flips over, falls tail-first and lights its
- * engine again to land, legs out, on the other planet's pad. With nobody aboard it flies the same way to wherever
- * it was called. While you ride, its camera shows the flight.
+ * engine again to land, legs out, on the chosen planet's pad. With nobody aboard it flies the same way to wherever
+ * it was called. While you ride, its camera shows the flight. Farther planets take a little longer.
  */
 UCLASS()
 class TINYPLANET_API APlanetRocket : public AActor
@@ -93,12 +98,13 @@ public:
 	/** What it is doing, in words (for the console screen and the API). */
 	FString Describe() const;
 
-	/** Fly to the other station; Rider (may be null) rides along inside. */
-	bool Launch(APlanetCharacter* InRider);
+	/** Fly to station To; Rider (may be null) rides along inside. */
+	bool Launch(APlanetCharacter* InRider, APlanetRocketStation* To);
 
 	static constexpr float CountdownTime = 4.f;
-	static constexpr float FlightTime = 24.f;
 	static constexpr float SettleTime = 1.8f;
+	/** Flight seconds for a path this long (cm). */
+	static float FlightSecondsFor(float PathLength) { return FMath::Clamp(12.f + PathLength / 100000.f * 2.6f, 20.f, 36.f); }
 
 private:
 	void Build();
@@ -111,7 +117,7 @@ private:
 	void Puff(const FVector& At, const FVector& Vel, float Size, float Life);
 	void SetLegs(float Deploy);               // 0 folded .. 1 standing
 	void SetFlame(float Thrust);
-	void SetSmokeColor(bool bDust);
+	void SetSmokeColor(const FLinearColor& Col);
 	void Arrive();
 
 	UPROPERTY(Transient) TObjectPtr<USceneComponent> Root;
@@ -126,11 +132,12 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> CoreMID;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> WindowMID;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> SmokeMID;
-	int8 bDustSmoke = -1;
+	FLinearColor SmokeCol = FLinearColor::Transparent;
 	UPROPERTY(Transient) TObjectPtr<ACameraActor> RideCam;
 
 	EState State = EState::Parked;
 	float T = 0.f;                    // seconds into the current state
+	float FlightTime = 24.f;          // this trip's flight
 	float LegDeploy = 1.f;
 	TWeakObjectPtr<APlanetRocketStation> Station, Target;
 	TWeakObjectPtr<APlanetCharacter> Rider;

@@ -107,7 +107,7 @@ void APlanetCharacter::ToggleMap()
 
 	if (M->IsOnSatellite())
 	{
-		Toast(TEXT("赤砂星上没有传送塔：坐火箭回去，或按 H 直接回家"));
+		Toast(FString::Printf(TEXT("%s上没有传送塔：坐火箭回去，或按 H 直接回家"), M->GetPlanet() ? *M->GetPlanet()->GetPlanetName() : TEXT("这里")));
 		return;
 	}
 	if (bClockPanel) ToggleClockPanel();

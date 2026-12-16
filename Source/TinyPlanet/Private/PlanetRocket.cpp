@@ -156,6 +156,23 @@ FString APlanetRocketStation::GetStationName() const
 	return (Planet ? Planet->GetPlanetName() : FString()) + TEXT("火箭站");
 }
 
+TArray<APlanetRocketStation*> APlanetRocketStation::AllStations(const UObject* Context)
+{
+	TArray<APlanetRocketStation*> Out;
+	for (APlanetWorld* P : APlanetWorld::AllPlanets(Context))
+	{
+		if (APlanetRocketStation* S = P ? P->GetRocketStation() : nullptr) Out.Add(S);
+	}
+	return Out;
+}
+
+float APlanetRocketStation::RideSecondsTo(const APlanetRocketStation* To) const
+{
+	// The path is roughly the straight line plus the climb out and the fall in
+	const float D = To ? FVector::Dist(GetActorLocation(), To->GetActorLocation()) : 0.f;
+	return APlanetRocket::CountdownTime + APlanetRocket::FlightSecondsFor(D * 1.25f) + APlanetRocket::SettleTime;
+}
+
 FVector APlanetRocketStation::GetVisitorFeet(FVector& OutFacing) const
 {
 	const FVector Up = GetActorUpVector();
@@ -347,10 +364,19 @@ void APlanetRocketStation::DrawScreen()
 	RkFill(C, FVector2D(0.f, 0.f), FVector2D(W, 74.f), FLinearColor(0.85f, 0.32f, 0.14f, 1.f));
 	RkText(C, FVector2D(28.f, 14.f), GetStationName(), RkFont(34.f, true), FLinearColor::White);
 
-	const APlanetRocketStation* O = Other.Get();
-	const FString Dest = O && O->GetPlanet() ? O->GetPlanet()->GetPlanetName() : FString(TEXT("?"));
-	const float Km = O ? FVector::Dist(GetActorLocation(), O->GetActorLocation()) / 100000.f : 0.f;
-	RkText(C, FVector2D(28.f, 96.f), FString::Printf(TEXT("航线  →  %s   %.1f 公里"), *Dest, Km), RkFont(26.f), Soft);
+	const APlanetRocket* Rk = Rocket.Get();
+	if (Rk && Rk->IsBusy() && Rk->GetDestination())
+	{
+		const APlanetRocketStation* O = Rk->GetDestination() == this ? Rk->GetStation() : Rk->GetDestination();
+		const float Km = O ? FVector::Dist(GetActorLocation(), O->GetActorLocation()) / 100000.f : 0.f;
+		RkText(C, FVector2D(28.f, 96.f), FString::Printf(TEXT("航线  %s  %.1f 公里"), Rk->GetDestination() == this ? TEXT("←") : TEXT("→"), Km), RkFont(26.f), Soft);
+	}
+	else
+	{
+		FString List;
+		for (const APlanetRocketStation* O : Destinations()) if (O && O->GetPlanet()) List += (List.IsEmpty() ? TEXT("") : TEXT(" · ")) + O->GetPlanet()->GetPlanetName();
+		RkText(C, FVector2D(28.f, 96.f), FString::Printf(TEXT("可去：%s"), *List), RkFont(24.f), Soft);
+	}
 
 	const APlanetRocket* R = Rocket.Get();
 	FString Status = TEXT("火箭未就位");
@@ -359,7 +385,7 @@ void APlanetRocketStation::DrawScreen()
 	if (R)
 	{
 		Status = R->Describe();
-		if (R->IsParkedAt(this)) { StatusCol = Ok; Hint = TEXT("按 E 登船出发"); }
+		if (R->IsParkedAt(this)) { StatusCol = Ok; Hint = TEXT("按 E 选择目的地"); }
 		else if (R->IsBusy()) { StatusCol = Warm; Hint = R->GetDestination() == this ? TEXT("火箭正在飞来") : TEXT("请等火箭降落"); }
 		else { StatusCol = Warm; Hint = TEXT("按 E 呼叫火箭"); }
 	}
@@ -370,7 +396,7 @@ void APlanetRocketStation::DrawScreen()
 		RkFill(C, FVector2D(28.f, 214.f), FVector2D(W - 56.f, 16.f), FLinearColor(1.f, 1.f, 1.f, 0.14f));
 		RkFill(C, FVector2D(28.f, 214.f), FVector2D((W - 56.f) * P, 16.f), FLinearColor(1.f, 0.6f, 0.25f, 1.f));
 	}
-	RkText(C, FVector2D(28.f, 256.f), TEXT("可回收火箭 · 全程约 30 秒"), RkFont(24.f), Soft);
+	RkText(C, FVector2D(28.f, 256.f), TEXT("可回收火箭 · 每程 30 – 40 秒"), RkFont(24.f), Soft);
 	if (!Hint.IsEmpty()) RkText(C, FVector2D(W * 0.5f, H - 74.f), Hint, RkFont(32.f, true), InkC, 0.5f);
 	UKismetRenderingLibrary::EndDrawCanvasToRenderTarget(this, Ctx);
 }
@@ -378,29 +404,33 @@ void APlanetRocketStation::DrawScreen()
 FString APlanetRocketStation::GetUsePrompt(const APlanetCharacter* By) const
 {
 	const APlanetRocket* R = Rocket.Get();
-	const APlanetRocketStation* O = Other.Get();
-	if (!R || !O || !O->GetPlanet()) return FString();
-	if (R->IsParkedAt(this)) return FString::Printf(TEXT("乘火箭去%s"), *O->GetPlanet()->GetPlanetName());
+	if (!R || Destinations().Num() == 0) return FString();
+	if (R->IsParkedAt(this)) return TEXT("乘火箭出发（选择星球）");
 	if (R->IsBusy()) return R->GetDestination() == this ? TEXT("火箭正在飞来…") : TEXT("火箭飞行中…");
-	return FString::Printf(TEXT("呼叫火箭（它停在%s）"), *O->GetPlanet()->GetPlanetName());
+	const APlanetRocketStation* At = R->GetStation();
+	return FString::Printf(TEXT("呼叫火箭（它停在%s）"), At && At->GetPlanet() ? *At->GetPlanet()->GetPlanetName() : TEXT("别处"));
 }
 
 void APlanetRocketStation::Use(APlanetCharacter* By)
 {
 	APlanetRocket* R = Rocket.Get();
-	APlanetRocketStation* O = Other.Get();
-	if (!R || !O || !By) return;
+	if (!R || !By || Destinations().Num() == 0) return;
 	if (R->IsParkedAt(this))
 	{
-		R->Launch(By);
+		By->OpenRocketPanel(this);
 	}
 	else if (R->IsBusy())
 	{
 		By->Toast(R->GetDestination() == this ? TEXT("火箭正在飞来，看天上！") : TEXT("火箭还在路上，等它降落再说"));
 	}
-	else if (R->Launch(nullptr))
+	else
 	{
-		By->Toast(FString::Printf(TEXT("已呼叫火箭：它从%s飞过来，大约 30 秒"), *O->GetPlanet()->GetPlanetName()));
+		const APlanetRocketStation* At = R->GetStation();
+		if (R->Launch(nullptr, this))
+		{
+			By->Toast(FString::Printf(TEXT("已呼叫火箭：它从%s飞过来，大约 %.0f 秒"), At && At->GetPlanet() ? *At->GetPlanet()->GetPlanetName() : TEXT("别处"),
+				At ? At->RideSecondsTo(this) : 30.f));
+		}
 	}
 }
 
@@ -545,19 +575,18 @@ void APlanetRocket::Build()
 		SmokeMID->SetScalarParameterValue(TEXT("Roughness"), 1.f);
 		SmokeMID->SetScalarParameterValue(TEXT("Metallic"), 0.f);
 		Smoke->SetMaterial(0, SmokeMID);
-		SetSmokeColor(false);
+		SetSmokeColor(FLinearColor(0.9f, 0.9f, 0.88f));
 		Smoke->RegisterComponent();
 		Smoke->SetWorldLocationAndRotation(FVector::ZeroVector, FQuat::Identity);
 	}
 	SetFlame(0.f);
 }
 
-void APlanetRocket::SetSmokeColor(bool bDust)
+void APlanetRocket::SetSmokeColor(const FLinearColor& Col)
 {
-	if (!SmokeMID || bDustSmoke == int8(bDust)) return;
-	bDustSmoke = int8(bDust);
+	if (!SmokeMID || SmokeCol.Equals(Col)) return;
+	SmokeCol = Col;
 	// It is opaque, so it glows a little of its own colour: never a black lump against the light
-	const FLinearColor Col = bDust ? FLinearColor(0.78f, 0.42f, 0.24f) : FLinearColor(0.9f, 0.9f, 0.88f);
 	SmokeMID->SetVectorParameterValue(TEXT("Color"), Col);
 	SmokeMID->SetVectorParameterValue(TEXT("Emissive"), Col * 0.45f);
 }
@@ -576,8 +605,8 @@ void APlanetRocket::Park(APlanetRocketStation* At)
 	Station = At;
 	Target = nullptr;
 	if (!At) return;
+	for (APlanetRocketStation* S : APlanetRocketStation::AllStations(this)) if (S) S->Rocket = this;
 	At->Rocket = this;
-	if (APlanetRocketStation* O = At->GetOther()) O->Rocket = this;
 	SetActorLocationAndRotation(At->GetPadPoint(), FRotationMatrix::MakeFromZX(At->GetUp(), At->GetActorForwardVector()).ToQuat());
 	SetLegs(1.f);
 	SetFlame(0.f);
@@ -638,12 +667,11 @@ FString APlanetRocket::Describe() const
 	}
 }
 
-bool APlanetRocket::Launch(APlanetCharacter* InRider)
+bool APlanetRocket::Launch(APlanetCharacter* InRider, APlanetRocketStation* To)
 {
 	using namespace PlanetRocketDetail;
 	APlanetRocketStation* From = Station.Get();
-	APlanetRocketStation* To = From ? From->GetOther() : nullptr;
-	if (State != EState::Parked || !From || !To) return false;
+	if (State != EState::Parked || !From || !To || To == From) return false;
 	Target = To;
 
 	// The path: straight up off the pad, a long arc through space, and straight down onto the other pad
@@ -652,6 +680,27 @@ bool APlanetRocket::Launch(APlanetCharacter* InRider)
 	const float D = FVector::Dist(P0, P3);
 	P1 = P0 + From->GetUp() * D * 0.42f;
 	P2 = P3 + To->GetUp() * D * 0.42f;
+	// Swing wide of any planet in the way (the middle of the arc, not the pads at either end)
+	const TArray<APlanetWorld*> Worlds = APlanetWorld::AllPlanets(this);
+	for (int32 Pass = 0; Pass < 8; ++Pass)
+	{
+		float Worst = 0.f;
+		FVector Push = FVector::ZeroVector;
+		for (int32 i = 10; i <= 246; i += 4)
+		{
+			const FVector Pt = RkBez(P0, P1, P2, P3, i / 256.f);
+			for (const APlanetWorld* W : Worlds)
+			{
+				if (!W) continue;
+				const FVector Off = Pt - W->GetPlanetCenter();
+				const float Need = W->GetRadius() + 6000.f - float(Off.Size());
+				if (Need > Worst) { Worst = Need; Push = Off.GetSafeNormal() * Need * 1.6f; }
+			}
+		}
+		if (Worst <= 0.f) break;
+		P1 += Push;
+		P2 += Push;
+	}
 	PlaneN = FVector::CrossProduct(From->GetUp(), P3 - P0).GetSafeNormal();
 	if (PlaneN.IsNearlyZero()) PlaneN = From->GetActorRightVector();
 	constexpr int32 N = 256;
@@ -664,6 +713,7 @@ bool APlanetRocket::Launch(APlanetCharacter* InRider)
 		LenTable[i] = LenTable[i - 1] + FVector::Dist(Prev, Pt);
 		Prev = Pt;
 	}
+	FlightTime = FlightSecondsFor(LenTable.Last());
 	ParkQ = GetActorQuat();
 	EndQ = FRotationMatrix::MakeFromZX(To->GetUp(), To->GetActorForwardVector()).ToQuat();
 	{
@@ -672,13 +722,13 @@ bool APlanetRocket::Launch(APlanetCharacter* InRider)
 		for (int32 i = 8; i <= N - 8; i += 4)
 		{
 			const FVector Pt = RkBez(P0, P1, P2, P3, float(i) / N);
-			for (const APlanetRocketStation* S : { From, To })
+			for (const APlanetWorld* W : Worlds)
 			{
-				if (const APlanetWorld* W = S->GetPlanet()) Clear = FMath::Min(Clear, float(FVector::Dist(Pt, W->GetPlanetCenter()) - W->GetRadius()));
+				if (W) Clear = FMath::Min(Clear, float(FVector::Dist(Pt, W->GetPlanetCenter()) - W->GetRadius()));
 			}
 		}
-		UE_LOG(LogTemp, Log, TEXT("Rocket: %s -> %s, path %.0f m, closest to the ground mid-flight %.0f m%s"), *From->GetStationName(), *To->GetStationName(),
-			LenTable.Last() / 100.f, Clear / 100.f, InRider ? TEXT(", with you aboard") : TEXT(", empty"));
+		UE_LOG(LogTemp, Log, TEXT("Rocket: %s -> %s, path %.0f m in %.0f s, closest to the ground mid-flight %.0f m%s"), *From->GetStationName(), *To->GetStationName(),
+			LenTable.Last() / 100.f, FlightTime, Clear / 100.f, InRider ? TEXT(", with you aboard") : TEXT(", empty"));
 	}
 
 	State = EState::Countdown;
@@ -875,7 +925,7 @@ void APlanetRocket::TickSmoke(float DeltaSeconds)
 			const float Height = FVector::DotProduct(Nozzle - S->GetPadPoint(), Up);
 			if (Height < -50.f || Height > 4500.f || FVector::VectorPlaneProject(Nozzle - S->GetPadPoint(), Up).Size() > 2000.f) continue;
 			const float Near = 1.f - FMath::SmoothStep(300.f, 4500.f, Height);
-			SetSmokeColor(S->GetPlanet() && S->GetPlanet()->IsSatellite());   // white steam at home, red dust on the red planet
+			if (S->GetPlanet()) SetSmokeColor(S->GetPlanet()->GetDustColor());   // white steam at home, each planet's own dust elsewhere
 			PuffTimer += DeltaSeconds * 34.f * Near * Thrust;
 			FVector T1 = FVector::CrossProduct(Up, S->GetActorForwardVector()).GetSafeNormal(), T2 = FVector::CrossProduct(Up, T1);
 			while (PuffTimer > 1.f)
@@ -949,12 +999,12 @@ void APlanetRocket::Arrive()
 void APlanetWorld::SpawnRocketStations()
 {
 	UWorld* World = GetWorld();
-	if (!World || !World->IsGameWorld() || bSatellite || RocketStation || !bHasHome || !Satellite) return;
+	if (!World || !World->IsGameWorld() || bSatellite || RocketStation || !bHasHome || Satellites.Num() == 0 || !Satellites[0]) return;
 	const FVector Center = GetActorLocation();
 	const FVector Home = HomeDir.GetSafeNormal();
 	const FVector T1 = FVector::VectorPlaneProject(HomeR, Home).GetSafeNormal();
 	const FVector T2 = FVector::CrossProduct(Home, T1);
-	const FVector SatDir = (Satellite->GetActorLocation() - Center).GetSafeNormal();
+	const FVector SatDir = (Satellites[0]->GetActorLocation() - Center).GetSafeNormal();
 	auto Walk = [&](const FVector& From, const FVector& Dir, float Dist)
 	{
 		const FVector Axis = FVector::CrossProduct(From, Dir).GetSafeNormal();
@@ -1015,23 +1065,26 @@ void APlanetWorld::SpawnRocketStations()
 	if (ToHome.IsNearlyZero()) ToHome = FVector::VectorPlaneProject(T1, Best).GetSafeNormal();
 	const FTransform XfA(FRotationMatrix::MakeFromZX(Best, ToHome).ToQuat(), PadA);
 	APlanetRocketStation* A = World->SpawnActor<APlanetRocketStation>(APlanetRocketStation::StaticClass(), XfA, SP);
-	// Red planet: standing at the console you look over the pad towards the home planet in the sky
-	const FVector SDir = Satellite->FindSpawnDirection();
-	const FVector PadB = Satellite->GetSurfacePoint(SDir);
-	FVector Away = -FVector::VectorPlaneProject(Center - PadB, SDir).GetSafeNormal();
-	if (Away.IsNearlyZero()) Away = FVector::VectorPlaneProject(FVector::ForwardVector, SDir).GetSafeNormal();
-	const FTransform XfB(FRotationMatrix::MakeFromZX(SDir, Away).ToQuat(), PadB);
-	APlanetRocketStation* Bst = World->SpawnActor<APlanetRocketStation>(APlanetRocketStation::StaticClass(), XfB, SP);
-	if (!A || !Bst) return;
+	if (!A) return;
 	A->Init(this, XfA);
-	Bst->Init(Satellite, XfB);
-	A->Other = Bst;
-	Bst->Other = A;
 	RocketStation = A;
-	Satellite->RocketStation = Bst;
+	// Every other planet: standing at the console you look over the pad towards the home planet in the sky
+	for (APlanetWorld* Sat : Satellites)
+	{
+		if (!Sat) continue;
+		const FVector SDir = Sat->FindSpawnDirection();
+		const FVector PadB = Sat->GetSurfacePoint(SDir);
+		FVector Away = -FVector::VectorPlaneProject(Center - PadB, SDir).GetSafeNormal();
+		if (Away.IsNearlyZero()) Away = FVector::VectorPlaneProject(FVector::ForwardVector, SDir).GetSafeNormal();
+		const FTransform XfB(FRotationMatrix::MakeFromZX(SDir, Away).ToQuat(), PadB);
+		APlanetRocketStation* Bst = World->SpawnActor<APlanetRocketStation>(APlanetRocketStation::StaticClass(), XfB, SP);
+		if (!Bst) continue;
+		Bst->Init(Sat, XfB);
+		Sat->RocketStation = Bst;
+	}
 
 	Rocket = World->SpawnActor<APlanetRocket>(APlanetRocket::StaticClass(), XfA, SP);
 	if (Rocket) Rocket->Init(A);
-	UE_LOG(LogTemp, Log, TEXT("Rocket station: %.0f m from home, %.0f m from the villa door; second station on %s"),
-		FMath::Acos(FMath::Clamp(float(FVector::DotProduct(Best, Home)), -1.f, 1.f)) * Radius / 100.f, FVector::Dist(PadA, GetHomeDoorstep()) / 100.f, *Satellite->GetPlanetName());
+	UE_LOG(LogTemp, Log, TEXT("Rocket station: %.0f m from home, %.0f m from the villa door; stations on %d other planets"),
+		FMath::Acos(FMath::Clamp(float(FVector::DotProduct(Best, Home)), -1.f, 1.f)) * Radius / 100.f, FVector::Dist(PadA, GetHomeDoorstep()) / 100.f, Satellites.Num());
 }

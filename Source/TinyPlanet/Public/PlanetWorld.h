@@ -75,21 +75,32 @@ public:
 	/** 0 by day, 1 at night (at the villa). */
 	float GetNightAmount() const { return bSatellite ? GetNightAt(GetActorLocation() + FindSpawnDirection() * Radius) : NightAmount; }
 
-	// ---------- Two planets (see PlanetSatellite.cpp) ----------
-	/** The second planet: a red desert world about 3 km away, reached by rocket. It has no sun, sky, clock or
-	 *  look of its own: the home planet's sun lights it and the home planet's atmosphere moves over to it while
-	 *  you are there. */
+	// ---------- Other planets (see PlanetSatellite.cpp) ----------
+	/** One of the other planets a few km away, reached by rocket (red desert, ice, mushroom forest, lava). It has
+	 *  no sun, sky, clock or look of its own: the home planet's sun lights it and the home planet's atmosphere moves
+	 *  over to it while you are there. */
 	UPROPERTY(EditAnywhere, Category = "Planet")
 	bool bSatellite = false;
+	/** Which kind of world a satellite is (index into the theme table in PlanetSatellite.cpp). */
+	UPROPERTY(EditAnywhere, Category = "Planet")
+	int32 SatKind = 0;
 	bool IsSatellite() const { return bSatellite; }
+	/** Every planet: the home planet first, then the others in the order they were made. */
+	static TArray<APlanetWorld*> AllPlanets(const UObject* Context);
+	/** A planet by (part of) its name, 赤砂星 / 冰霜星 …, or by number (1 = home). */
+	static APlanetWorld* FindPlanetByName(const UObject* Context, const FString& Name);
+	/** One line about what the planet is like (for the rocket's destination list). */
+	FString GetPlanetBlurb() const;
+	/** The colour of the dust the rocket kicks up here. */
+	FLinearColor GetDustColor() const;
 	/** The home planet (the one with the villa, the clock and the look). */
 	static APlanetWorld* FindMain(const UObject* Context);
 	/** The planet whose ground is nearest to a point: whose gravity applies there. */
 	static APlanetWorld* FindNearest(const UObject* Context, const FVector& WorldPos);
-	FString GetPlanetName() const { return bSatellite ? FString(TEXT("赤砂星")) : FString(TEXT("小星球")); }
+	FString GetPlanetName() const;
 	/** 0 by day .. 1 at night at any point on either planet (from the home planet's sun). */
 	float GetNightAt(const FVector& WorldPos) const;
-	APlanetWorld* GetSatellite() const { return Satellite; }
+	const TArray<TObjectPtr<APlanetWorld>>& GetSatellites() const { return Satellites; }
 	APlanetRocketStation* GetRocketStation() const { return RocketStation; }
 	APlanetRocket* GetRocket() const;
 	/** Satellite only: straight up at its rocket station (set by the home planet before it is built). */
@@ -279,13 +290,14 @@ private:
 	void SpawnSkyDeck();   // PlanetSkyDeck.cpp
 	void SpawnInfoScreen();   // PlanetInfoScreen.cpp: Beijing time and weather by the front door
 
-	// Two planets (PlanetSatellite.cpp)
-	UPROPERTY(Transient) TObjectPtr<APlanetWorld> Satellite;
+	// Other planets (PlanetSatellite.cpp)
+	UPROPERTY(Transient) TArray<TObjectPtr<APlanetWorld>> Satellites;
 	UPROPERTY(Transient) TObjectPtr<APlanetRocketStation> RocketStation;
 	UPROPERTY(Transient) TObjectPtr<APlanetRocket> Rocket;
 	UPROPERTY(Transient) TArray<TObjectPtr<UInstancedStaticMeshComponent>> SatRocks;
 	UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> SatDecor;     // crystals and arches (looks; collision on the solid parts)
 	UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> SatGlow;
+	UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> SatShell;   // a lava sea / frozen lakes filling the low ground
 	TWeakObjectPtr<APlanetWorld> SkyOn;      // which planet the atmosphere is wrapped round now
 	void SpawnSatellite();
 	void SpawnRocketStations();
@@ -295,7 +307,7 @@ private:
 	float SatHeightAt(const FVector& UnitDir) const;
 	FLinearColor SatColorAt(const FVector& UnitDir, float H, float Slope) const;
 	void TuneAtmosphere(const APlanetWorld* For);
-	/** The planet the viewer (camera) is nearer to: this one or the satellite. */
+	/** The planet the viewer (camera) is nearest to: this one or one of the others. */
 	const APlanetWorld* ViewerPlanet() const;
 	float SatSiteH = 0.f;
 	TArray<FVector4> SatCraters;   // direction (xyz) and radius in cm (w); depth is a fifth of the radius

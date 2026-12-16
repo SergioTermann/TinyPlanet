@@ -21,6 +21,7 @@
 #include "Engine/World.h"
 #include "Engine/OverlapResult.h"
 #include "PlanetClock.h"
+#include "PlanetRocket.h"
 #include "Engine/GameViewportClient.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Widgets/Input/SMultiLineEditableTextBox.h"
@@ -968,6 +969,7 @@ void APlanetCharacter::TickFlinch(float DeltaSeconds)
 void APlanetCharacter::ToggleClockPanel()
 {
 	bClockPanel = !bClockPanel;
+	bRocketPanel = false;
 	if (bClockPanel)
 	{
 		if (Board.IsValid()) StopWriting();
@@ -978,8 +980,64 @@ void APlanetCharacter::ToggleClockPanel()
 	SetCursorMode(bClockPanel);
 }
 
+void APlanetCharacter::OpenRocketPanel(APlanetRocketStation* Station)
+{
+	if (!Station) return;
+	if (!bClockPanel) ToggleClockPanel();
+	bRocketPanel = true;
+	RocketPanelStation = Station;
+	PanelSel = 0;
+}
+
+APlanetRocketStation* APlanetCharacter::GetRocketPanelStation() const
+{
+	return bRocketPanel ? RocketPanelStation.Get() : nullptr;
+}
+
+void APlanetCharacter::TickRocketPanel()
+{
+	APlayerController* PC = Cast<APlayerController>(Controller);
+	APlanetRocketStation* St = RocketPanelStation.Get();
+	APlanetRocket* R = St ? St->Rocket.Get() : nullptr;
+	if (!PC || !St || !R || !R->IsParkedAt(St))
+	{
+		ToggleClockPanel();   // the rocket left, or there is none
+		return;
+	}
+	const TArray<APlanetRocketStation*> Dest = St->Destinations();
+	const int32 N = Dest.Num();
+	if (N == 0) { ToggleClockPanel(); return; }
+	auto Go = [&](int32 i)
+	{
+		if (!Dest.IsValidIndex(i)) return;
+		ToggleClockPanel();
+		R->Launch(this, Dest[i]);
+	};
+	if (PC->WasInputKeyJustPressed(EKeys::Down)) PanelSel = (PanelSel + 1) % N;
+	if (PC->WasInputKeyJustPressed(EKeys::Up)) PanelSel = (PanelSel + N - 1) % N;
+	PanelSel = FMath::Clamp(PanelSel, 0, N - 1);
+	for (int32 k = 0; k < FMath::Min(N, 9); ++k)
+	{
+		static const FKey Digits[9] = { EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four, EKeys::Five, EKeys::Six, EKeys::Seven, EKeys::Eight, EKeys::Nine };
+		if (PC->WasInputKeyJustPressed(Digits[k])) { Go(k); return; }
+	}
+	if (PC->WasInputKeyJustPressed(EKeys::Enter) || PC->WasInputKeyJustPressed(EKeys::SpaceBar)) { Go(PanelSel); return; }
+	if (PC->WasInputKeyJustPressed(EKeys::LeftMouseButton))
+	{
+		float X = 0.f, Y = 0.f;
+		int32 Hit = -2;
+		const APlanetHUD* HUD = Cast<APlanetHUD>(PC->GetHUD());
+		if (HUD && APlanetPlayerController::GetPointer(PC, X, Y) && HUD->ClockPanelHit(FVector2D(X, Y), Hit))
+		{
+			if (Hit == -1) ToggleClockPanel();   // the close button
+			else Go(Hit);
+		}
+	}
+}
+
 void APlanetCharacter::TickClockPanel()
 {
+	if (bRocketPanel) { TickRocketPanel(); return; }
 	APlayerController* PC = Cast<APlayerController>(Controller);
 	UPlanetMovementComponent* M = GetPlanetMovement();
 	APlanetWorld* P = M ? M->GetHomePlanet() : nullptr;

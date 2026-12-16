@@ -82,6 +82,10 @@ public:
 	uint8 GetSeatPose() const { return SeatPose; }
 	bool IsFirstPerson() const { return bFirstPerson; }
 	bool IsClockPanelOpen() const { return bClockPanel; }
+	/** The rocket's destination list (shown in the clock panel's place, with the same keys and taps). */
+	void OpenRocketPanel(class APlanetRocketStation* Station);
+	bool IsRocketPanel() const { return bClockPanel && bRocketPanel; }
+	class APlanetRocketStation* GetRocketPanelStation() const;
 	bool IsMapOpen() const { return bMapOpen; }
 	/** A full-screen panel (world clock or star map) has the mouse and keyboard. */
 	bool IsPanelOpen() const { return bClockPanel || bMapOpen; }
@@ -249,6 +253,9 @@ private:
 	void LookAtPoint(const FVector& Point);
 	bool bClockPanel = false;
 	int32 PanelSel = -1;
+	bool bRocketPanel = false;
+	TWeakObjectPtr<class APlanetRocketStation> RocketPanelStation;
+	void TickRocketPanel();
 
 	// ---------- Teleport towers and the star map (PlanetMap.cpp) ----------
 	void TickWaypoints(float DeltaSeconds);

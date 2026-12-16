@@ -226,7 +226,8 @@ void APlanetHUD::DrawHUD()
 		APlanetWorld* Here = PM && PM->GetPlanet() ? PM->GetPlanet() : Planet;
 		DrawMiniMap(Here, C);
 	}
-	if (C->IsClockPanelOpen() && Planet) DrawClockPanel(Planet, C);
+	if (C->IsRocketPanel()) DrawRocketPanel(C);
+	else if (C->IsClockPanelOpen() && Planet) DrawClockPanel(Planet, C);
 	else ClockHits.Reset();
 
 	// ---- Toast ----
@@ -479,6 +480,67 @@ void APlanetHUD::DrawClockPanel(APlanetWorld* Planet, const APlanetCharacter* C)
 		Text(LegendText[k], LX + 10.f * S, LY, 10.5f, FLinearColor(0.7f, 0.75f, 0.8f));
 	}
 	Text(TEXT("点击城市切换 · ↑↓ 选择 Enter 确认 · Tab / Esc 关闭"), PX + PW - 24.f * S - Measure(TEXT("点击城市切换 · ↑↓ 选择 Enter 确认 · Tab / Esc 关闭"), 10.5f).X, LY, 10.5f, FLinearColor(0.7f, 0.75f, 0.8f));
+}
+
+void APlanetHUD::DrawRocketPanel(const APlanetCharacter* C)
+{
+	ClockHits.Reset();
+	const APlanetRocketStation* St = C->GetRocketPanelStation();
+	if (!St) return;
+	const TArray<APlanetRocketStation*> Dest = St->Destinations();
+	const int32 N = Dest.Num();
+
+	const float PW = FMath::Min(760.f * S, Canvas->ClipX - 40.f * S);
+	const float RowH = 74.f * S, Gap = 8.f * S;
+	const float PH = 118.f * S + N * (RowH + Gap) + 40.f * S;
+	const float PX = (Canvas->ClipX - PW) * 0.5f, PY = FMath::Max(10.f * S, (Canvas->ClipY - PH) * 0.5f);
+	Rect(PX, PY, PW, PH, FLinearColor(0.015f, 0.025f, 0.05f, 0.9f));
+	Frame(PX, PY, PW, PH, FLinearColor(1.f, 0.55f, 0.25f, 0.6f), 1.5f);
+
+	float MX = -1.f, MY = -1.f;
+	APlanetPlayerController::GetPointer(PlayerOwner, MX, MY);
+	auto Hover = [&](float X, float Y, float W, float H) { return MX >= X && MX <= X + W && MY >= Y && MY <= Y + H; };
+
+	Text(TEXT("选择目的地"), PX + 24.f * S, PY + 16.f * S, 18.f, FLinearColor(1.f, 0.7f, 0.4f), true);
+	Text(FString::Printf(TEXT("从%s出发 · 点一颗星球，火箭就会倒计时起飞"), *St->GetStationName()), PX + 24.f * S, PY + 50.f * S, 11.5f, Soft);
+	// Close
+	{
+		const float BW = 34.f * S, BX = PX + PW - BW - 14.f * S, BY = PY + 14.f * S;
+		Rect(BX, BY, BW, BW, Hover(BX, BY, BW, BW) ? FLinearColor(0.35f, 0.2f, 0.18f, 0.95f) : FLinearColor(0.12f, 0.14f, 0.2f, 0.9f));
+		Text(TEXT("×"), BX + BW * 0.5f, BY + 3.f * S, 17.f, FLinearColor::White, true, true);
+		ClockHits.Add({ FBox2D(FVector2D(BX, BY), FVector2D(BX + BW, BY + BW)), -1 });
+	}
+
+	for (int32 i = 0; i < N; ++i)
+	{
+		const APlanetRocketStation* D = Dest[i];
+		const APlanetWorld* P = D ? D->GetPlanet() : nullptr;
+		if (!P) continue;
+		const float EX = PX + 20.f * S, EY = PY + 90.f * S + i * (RowH + Gap), EW = PW - 40.f * S, EH = RowH;
+		const bool bSel = C->GetClockPanelSelection() == i, bHover = Hover(EX, EY, EW, EH);
+		Rect(EX, EY, EW, EH, bHover ? FLinearColor(0.2f, 0.24f, 0.34f, 0.92f) : FLinearColor(0.08f, 0.1f, 0.16f, 0.9f));
+		if (bSel) Frame(EX, EY, EW, EH, HighlightKey, 1.5f);
+		// A little globe in the planet's colours
+		const FLinearColor Tint = P->IsSatellite() ? P->GetDustColor() : FLinearColor(0.3f, 0.62f, 0.95f);
+		const FVector2D G(EX + 38.f * S, EY + EH * 0.5f);
+		FCanvasNGonItem Disc(G, FVector2D(23.f * S, 23.f * S), 28, Tint * 0.55f);
+		Canvas->DrawItem(Disc);
+		FCanvasNGonItem Lit(G - FVector2D(5.f * S, 5.f * S), FVector2D(15.f * S, 15.f * S), 24, FMath::Lerp(Tint, FLinearColor::White, 0.18f));
+		Canvas->DrawItem(Lit);
+		Text(FString::Printf(TEXT("%d"), i + 1), EX + 8.f * S, EY + 6.f * S, 10.f, FLinearColor(1.f, 1.f, 1.f, 0.7f), true);
+
+		Text(P->GetPlanetName(), EX + 76.f * S, EY + 10.f * S, 16.f, FLinearColor::White, true);
+		Text(P->GetPlanetBlurb(), EX + 76.f * S, EY + 40.f * S, 11.f, FLinearColor(0.72f, 0.78f, 0.86f));
+		const float Km = FVector::Dist(St->GetActorLocation(), D->GetActorLocation()) / 100000.f;
+		const float Night = P->GetNightAt(D->GetActorLocation());
+		const FString Info = FString::Printf(TEXT("%.1f 公里 · 约 %.0f 秒 · %s"), Km, St->RideSecondsTo(D), Night > 0.6f ? TEXT("那边是夜里") : Night > 0.25f ? TEXT("那边是黄昏") : TEXT("那边是白天"));
+		const float IW = Measure(Info, 11.f, true).X;
+		Text(Info, EX + EW - IW - 14.f * S, EY + 12.f * S, 11.f, Night > 0.6f ? FLinearColor(0.7f, 0.76f, 1.f) : FLinearColor(1.f, 0.88f, 0.6f), true);
+		if (!P->IsSatellite()) Text(TEXT("回家"), EX + EW - Measure(TEXT("回家"), 11.f, true).X - 14.f * S, EY + 40.f * S, 11.f, Accent, true);
+		ClockHits.Add({ FBox2D(FVector2D(EX, EY), FVector2D(EX + EW, EY + EH)), i });
+	}
+	const FString Hint = TEXT("点击星球出发 · ↑↓ 选择 Enter 出发 · 数字键直选 · E / Esc 关闭");
+	Text(Hint, PX + PW * 0.5f, PY + PH - 30.f * S, 10.5f, FLinearColor(0.7f, 0.75f, 0.8f), false, true);
 }
 
 bool APlanetHUD::ClockPanelHit(const FVector2D& ScreenPos, int32& OutCity) const

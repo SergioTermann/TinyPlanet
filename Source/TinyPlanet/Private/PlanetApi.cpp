@@ -1286,7 +1286,7 @@ const TArray<FPlanetApi::FCommand>& FPlanetApi::Commands()
 	});
 
 	Add(TEXT("teleport"), G, TEXT("target"), TEXT("target? lat? lon? alt? position? at? reverse? fade? force?"),
-		TEXT("瞬间移动。target=home / dock / car / boat / plane / rocket（所在星球的火箭站）/ satellite（直接到赤砂星的火箭站）/ 传送塔的 id 或名字 / 任何物件的 id 或名字（会站到它旁边并面向它）；waterway、waterway2…（第几条水道，从长到短）连船一起带过去、人坐在船上，at=0–1，reverse=true 船头朝另一头；或 lat/lon（alt 给了就悬停在那个海拔，米）；或 position=[x,y,z]（脚的位置，厘米）。传送塔加 fade=true 走游戏里的黑屏过渡；没点亮的塔要 force=true"), [IsAny](FCtx& C)
+		TEXT("瞬间移动。target=home / dock / car / boat / plane / rocket（所在星球的火箭站）/ 星球名（赤砂星、冰霜星、翠菇星、熔岩星，或 red / ice / mushroom / lava；satellite = 赤砂星）：直接到那颗星球的火箭站 / 传送塔的 id 或名字 / 任何物件的 id 或名字（会站到它旁边并面向它）；waterway、waterway2…（第几条水道，从长到短）连船一起带过去、人坐在船上，at=0–1，reverse=true 船头朝另一头；或 lat/lon（alt 给了就悬停在那个海拔，米）；或 position=[x,y,z]（脚的位置，厘米）。传送塔加 fade=true 走游戏里的黑屏过渡；没点亮的塔要 force=true"), [IsAny](FCtx& C)
 	{
 		APlanetCharacter* Me = C.Me;
 		const float HalfH = Me->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
@@ -1337,12 +1337,12 @@ const TArray<FPlanetApi::FCommand>& FPlanetApi::Commands()
 			if (Me->bMapOpen) Me->ToggleMap();
 			Me->GoToRocketStation();
 		}
-		else if (OneOf(T, { TEXT("satellite"), TEXT("red"), TEXT("mars"), TEXT("planet2"), TEXT("赤砂星"), TEXT("第二颗星球") }))
+		else if (APlanetWorld* Sat = OneOf(T, { TEXT("satellite"), TEXT("mars"), TEXT("planet2"), TEXT("第二颗星球") }) ? APlanetWorld::FindPlanetByName(C.Planet, TEXT("red"))
+			: T.IsNumeric() ? nullptr : APlanetWorld::FindPlanetByName(C.Planet, T); Sat && Sat->IsSatellite())
 		{
-			// Straight to the red planet's rocket station, no ride
-			APlanetWorld* Sat = C.Planet->GetSatellite();
-			const APlanetRocketStation* St = Sat ? Sat->GetRocketStation() : nullptr;
-			if (!St) return C.Fail(TEXT("没有第二颗星球"));
+			// Straight to that planet's rocket station, no ride
+			const APlanetRocketStation* St = Sat->GetRocketStation();
+			if (!St) return C.Fail(FString::Printf(TEXT("%s上没有火箭站"), *Sat->GetPlanetName()));
 			if (Me->IsOnRocket()) return C.Fail(TEXT("正在坐火箭，落地再说"));
 			StopWalk(Me, TEXT("cancelled"));
 			if (Me->bMapOpen) Me->ToggleMap();
@@ -2001,8 +2001,8 @@ const TArray<FPlanetApi::FCommand>& FPlanetApi::Commands()
 		return true;
 	});
 
-	Add(TEXT("rocket"), G, TEXT("action"), TEXT("action?"),
-		TEXT("可回收火箭（两颗星球之间）：action=status（默认：火箭停在哪、在做什么、飞到百分之几）/ ride（人在火箭站时登船，飞去另一颗星球，约 30 秒，用 state 的 mode=rocket 看是否还在路上）/ call（把火箭叫到你所在星球的火箭站）"), [](FCtx& C)
+	Add(TEXT("rocket"), G, TEXT("action to"), TEXT("action? to?"),
+		TEXT("可回收火箭（五颗星球之间）：action=status（默认：火箭停在哪、在做什么、飞到百分之几，以及 planets 列表）/ ride（人在火箭站时登船，飞去 to 那颗星球：名字、red / ice / mushroom / lava / home 或序号；不给 to 就是在家去赤砂星、在外面回家；30–40 秒，用 state 的 mode=rocket 看是否还在路上）/ call（把火箭叫到你所在星球的火箭站）"), [](FCtx& C)
 	{
 		APlanetCharacter* Me = C.Me;
 		APlanetRocket* R = C.Planet->GetRocket();
@@ -2016,15 +2016,23 @@ const TArray<FPlanetApi::FCommand>& FPlanetApi::Commands()
 			if (!St) return C.Fail(TEXT("这颗星球上没有火箭站"));
 			if (!R->IsParkedAt(St)) return C.Fail(FString::Printf(TEXT("火箭不在这里（%s），先 call"), *R->Describe()));
 			if (FVector::Dist(Me->GetActorLocation(), St->GetActorLocation()) > 2500.f) return C.Fail(TEXT("离火箭站太远（先 teleport target=rocket）"));
+			const FString ToName = C.Str(TEXT("to"));
+			APlanetWorld* ToPlanet = !ToName.IsEmpty() ? APlanetWorld::FindPlanetByName(C.Planet, ToName)
+				: Here->IsSatellite() ? APlanetWorld::FindMain(C.Planet) : APlanetWorld::FindPlanetByName(C.Planet, TEXT("red"));
+			if (!ToPlanet) return C.Fail(FString::Printf(TEXT("没有叫「%s」的星球（rocket 的 planets 列表里有）"), *ToName));
+			if (ToPlanet == Here) return C.Fail(TEXT("已经在这颗星球上了"));
+			APlanetRocketStation* ToSt = ToPlanet->GetRocketStation();
+			if (!ToSt) return C.Fail(FString::Printf(TEXT("%s上没有火箭站"), *ToPlanet->GetPlanetName()));
 			StopWalk(Me, TEXT("cancelled"));
-			if (!R->Launch(Me)) return C.Fail(TEXT("现在不能起飞"));
+			if (Me->IsClockPanelOpen()) Me->ToggleClockPanel();
+			if (!R->Launch(Me, ToSt)) return C.Fail(TEXT("现在不能起飞"));
 		}
 		else if (OneOf(Act, { TEXT("call"), TEXT("呼叫") }))
 		{
 			if (!St) return C.Fail(TEXT("这颗星球上没有火箭站"));
 			if (R->IsParkedAt(St)) { C.Out->SetStringField(TEXT("note"), TEXT("火箭已经在这里")); }
 			else if (R->IsBusy()) return C.Fail(FString::Printf(TEXT("火箭正忙：%s"), *R->Describe()));
-			else if (!R->Launch(nullptr)) return C.Fail(TEXT("现在叫不动"));
+			else if (!R->Launch(nullptr, St)) return C.Fail(TEXT("现在叫不动"));
 		}
 		else if (!OneOf(Act, { TEXT("status"), TEXT("状态") })) return C.Fail(TEXT("action 是 status / ride / call"));
 		C.Out->SetStringField(TEXT("rocket"), R->Describe());
@@ -2034,6 +2042,23 @@ const TArray<FPlanetApi::FCommand>& FPlanetApi::Commands()
 		C.Out->SetBoolField(TEXT("riding"), Me->IsOnRocket());
 		C.Out->SetStringField(TEXT("you_are_on"), Here->GetPlanetName());
 		if (St) C.Out->SetNumberField(TEXT("station_distance_m"), Rnd(FVector::Dist(Me->GetActorLocation(), St->GetActorLocation()) / 100.0, 10));
+		TArray<TSharedPtr<FJsonValue>> List;
+		int32 Index = 0;
+		for (APlanetWorld* P : APlanetWorld::AllPlanets(C.Planet))
+		{
+			++Index;
+			if (!P) continue;
+			TSharedPtr<FJsonObject> O = MakeShared<FJsonObject>();
+			O->SetNumberField(TEXT("index"), Index);
+			O->SetStringField(TEXT("name"), P->GetPlanetName());
+			O->SetStringField(TEXT("about"), P->GetPlanetBlurb());
+			O->SetBoolField(TEXT("here"), P == Here);
+			O->SetNumberField(TEXT("radius_m"), Rnd(P->GetRadius() / 100.0, 1));
+			O->SetNumberField(TEXT("distance_km"), Rnd(FVector::Dist(Here->GetActorLocation(), P->GetActorLocation()) / 100000.0, 10));
+			if (St && P->GetRocketStation() && P != Here) O->SetNumberField(TEXT("ride_seconds"), Rnd(St->RideSecondsTo(P->GetRocketStation()), 1));
+			List.Add(MakeShared<FJsonValueObject>(O));
+		}
+		C.Out->SetArrayField(TEXT("planets"), List);
 		return true;
 	});
 

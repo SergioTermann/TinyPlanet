@@ -340,7 +340,7 @@ void APlanetHUD::DrawMiniMap(APlanetWorld* Planet, const APlanetCharacter* C)
 	// The villa and the dock are built a moment after the planet: repaint when they appear
 	FVector DockA, DockB;
 	float DockW = 0.f;
-	const int32 Stamp = (Planet->HasHome() ? 1000 : 0) + (Planet->GetDockDeck(DockA, DockB, DockW) ? 2000 : 0) + (Planet->IsSatellite() ? 4000 : 0);
+	const int32 Stamp = (Planet->HasHome() ? 1000 : 0) + (Planet->GetDockDeck(DockA, DockB, DockW) ? 2000 : 0) + (Planet->IsSatellite() ? 4000 + Planet->SatKind * 10000 : 0);
 	bool bRepaint = !MiniTex || !FMath::IsNearlyEqual(MiniShown.Half, WantHalf) || MiniShown.Stamp != Stamp;
 	if (!bRepaint) bRepaint = MiniProject(MeDir, MiniShown.Up, MiniShown.North, MiniShown.East, Rad).Size() > WantView * MiniReanchor;
 	if (bRepaint && !MiniJob.IsValid() && LocalE.IsNormalized())
