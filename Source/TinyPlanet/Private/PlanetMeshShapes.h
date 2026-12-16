@@ -435,6 +435,21 @@ namespace PlanetShapes
 		}
 	}
 
+	/** Copies every triangle of Src into Dst, moved by Xf (no scale): build a piece once in its own frame, place it anywhere. */
+	inline void AppendXf(B& Dst, const B& Src, const FTransform& Xf)
+	{
+		for (const B::FTri& T : Src.Tris)
+		{
+			B::FTri O = T;
+			for (int32 k = 0; k < 3; ++k)
+			{
+				O.P[k] = FVector3f(Xf.TransformPosition(FVector(T.P[k])));
+				O.N[k] = FVector3f(Xf.TransformVectorNoScale(FVector(T.N[k])));
+			}
+			Dst.Tris.Add(O);
+		}
+	}
+
 	/** SoftBox given by its corners (axis-aligned). */
 	inline void SoftBoxLH(B& M, const FVector& Lo, const FVector& Hi, float R, const FLinearColor& Col, float Bulge = 0.f)
 	{

@@ -7,6 +7,7 @@
 #include "PlanetInteract.h"
 #include "LowPolyMeshBuilder.h"
 #include "PlanetMeshShapes.h"
+#include "PlanetHomeFurniture.h"
 
 #include "Components/StaticMeshComponent.h"
 #include "Components/PointLightComponent.h"
@@ -122,7 +123,6 @@ void APlanetSkyDeck::Build()
 	const FLinearColor Seam = B::VC(62, 46, 34), Rim = B::VC(128, 88, 58);
 	const FLinearColor Wood[3] = { B::VC(184, 132, 88), B::VC(170, 120, 78), B::VC(192, 142, 96) };
 	const FLinearColor Rail = B::VC(240, 234, 222), Iron = B::VC(58, 60, 66);
-	const FLinearColor Steel = B::VC(190, 194, 198), Cushion = B::VC(236, 230, 214), Stripe = B::VC(70, 150, 162);
 	const FLinearColor Leaf = B::VC(70, 140, 58), LeafDk = B::VC(50, 112, 50), Bark = B::VC(112, 82, 58), Planter = B::VC(84, 66, 52);
 	const FLinearColor White = FLinearColor::White;
 
@@ -273,22 +273,19 @@ void APlanetSkyDeck::Build()
 		const FVector Foot = Out * (DR - 150.f);
 		FLounger L{ FVector(Foot.X, Foot.Y, FloorZ(DR - 245.f)), -Out, FVector::CrossProduct(FVector::UpVector, -Out) };
 		Loungers.Add(L);
-		const FQuat Q = FRotationMatrix::MakeFromXZ(L.Side, FVector::UpVector).ToQuat();   // lounger X = its side
-		auto LP = [&](float X, float Y, float Z) { return L.Foot + L.Side * X + L.Along * Y + FVector(0.f, 0.f, Z); };
-		// frame, cushion, backrest at 40 degrees, legs (the beach lounger of the villa, head end away from the rail)
-		OBox(Deco, LP(0.f, 65.f, 25.f), FVector(34.f, 65.f, 5.f), Q, Steel);
-		OBox(Deco, LP(0.f, 64.f, 33.5f), FVector(31.f, 61.f, 3.5f), Q, Cushion);
-		OBox(Deco, LP(0.f, 64.f, 37.5f), FVector(31.f, 8.f, 0.6f), Q, Stripe);
-		const FQuat Back = Q * FQuat(FVector::XAxisVector, FMath::DegreesToRadians(40.f));
-		OBox(Deco, LP(0.f, 156.f, 52.f), FVector(32.f, 34.f, 4.f), Back, Cushion);
-		OBox(Deco, LP(0.f, 134.f, 25.f), FVector(34.f, 6.f, 5.f), Q, Steel);
-		for (const float X : { -30.f, 30.f }) for (const float Y : { 8.f, 126.f })
-			OBox(Deco, LP(X, Y, 10.f), FVector(2.f, 2.f, 10.f), Q, Steel);
+		// The villa's teak lounger, head end away from the rail (built in its own frame: X across, Y along, Z up)
+		{
+			PlanetHomeDetail::FKit Piece;
+			PlanetHomeFurniture::Lounger(Piece, 0.f, 0.f, 0.f);
+			const FMatrix Frame(-L.Side, L.Along, FVector::UpVector, L.Foot);
+			PlanetShapes::AppendXf(Deco, Piece.Body, FTransform(Frame));
+		}
 	}
 	// A little table between the loungers
 	{
 		const FVector C = Polar(DR - 210.f, 170.f, FloorZ(DR - 210.f));
-		PlanetShapes::Lathe(Deco, C, { FVector2D(20.f, 0.f), FVector2D(6.f, 4.f), FVector2D(5.f, 44.f), FVector2D(30.f, 46.f), FVector2D(30.f, 50.f) }, 16, Rail);
+		PlanetShapes::Lathe(Deco, C, { FVector2D(20.f, 0.f), FVector2D(20.f, 1.2f), FVector2D(7.f, 4.f), FVector2D(3.f, 8.f), FVector2D(3.f, 42.f), FVector2D(8.f, 45.f) }, 32, Rail);
+		PlanetShapes::Lathe(Deco, C + FVector(0.f, 0.f, 45.f), { FVector2D(29.f, 0.f), FVector2D(30.f, 0.8f), FVector2D(30.f, 3.6f), FVector2D(29.2f, 4.4f), FVector2D(0.f, 4.4f) }, 40, Rail);
 	}
 
 	// ---- Lanterns on posts ----

@@ -667,6 +667,33 @@ def build_glow():
     finish(m)
 
 
+def build_space():
+    """Additive, unlit glow for the night / space sky (nebulae, the galactic band, star sprites).
+
+    The procedural mesh stores sqrt(colour) in 8-bit linear vertex colours (dark nebula tones would band
+    otherwise); squaring here gets the colour back, Intensity fades it in at night and in space.
+    """
+    m = new_material("M_Space")
+    m.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
+    m.set_editor_property("blend_mode", unreal.BlendMode.BLEND_ADDITIVE)
+    m.set_editor_property("two_sided", True)
+    for flag in ("use_translucency_vertex_fog", "apply_cloud_fogging"):
+        try:
+            m.set_editor_property(flag, False)
+        except Exception as e:  # noqa
+            unreal.log_warning(f"cannot set {flag}: {e}")
+    vc = expr(m, unreal.MaterialExpressionVertexColor, -900, 0)
+    sq = expr(m, unreal.MaterialExpressionMultiply, -650, 0)
+    MEL.connect_material_expressions(vc, "", sq, "A")
+    MEL.connect_material_expressions(vc, "", sq, "B")
+    i = sparam(m, "Intensity", 1.0, -650, 200)
+    mul = expr(m, unreal.MaterialExpressionMultiply, -400, 100)
+    MEL.connect_material_expressions(sq, "", mul, "A")
+    MEL.connect_material_expressions(i, "", mul, "B")
+    MEL.connect_material_property(mul, "", MP.MP_EMISSIVE_COLOR)
+    finish(m)
+
+
 def build_water():
     """Translucent water.
 
@@ -1143,7 +1170,7 @@ def build_explorer_toon():
 
 
 _steps = {"style": build_style, "toon": build_toon, "terrain": build_terrain, "ground": build_ground, "grass": build_grass, "foliage": build_foliage, "skin": build_skin, "cloth": build_cloth, "hair": build_hair, "lit": build_lit, "glass": build_glass,
-          "glow": build_glow, "water": build_water, "board": build_board, "explorer_import": build_explorer_import, "explorer": build_explorer,
+          "glow": build_glow, "space": build_space, "water": build_water, "board": build_board, "explorer_import": build_explorer_import, "explorer": build_explorer,
           "explorer_toon_import": build_explorer_toon_import, "explorer_toon": build_explorer_toon, "map": build_map}
 _only = [x.strip() for x in os.environ.get("TP_ONLY", "").split(",") if x.strip()]
 for _name, _fn in _steps.items():

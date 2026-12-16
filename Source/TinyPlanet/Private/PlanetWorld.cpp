@@ -186,8 +186,7 @@ void APlanetWorld::EnsureGeneratedComponents()
 	TreeCollision->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cylinder.Cylinder")));
 	Bushes = NewISM(TEXT("Bushes"), Root, false);
 
-	Stars = NewISM(TEXT("Stars"), SunPivot, false);
-	Stars->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere")));
+	Stars = NewProc(TEXT("Stars"), SunPivot, false);
 	Stars->SetCastShadow(false);
 	Stars->bAffectDynamicIndirectLighting = false;
 
@@ -1000,25 +999,7 @@ void APlanetWorld::ScatterProps()
 	}
 }
 
-void APlanetWorld::BuildStars()
-{
-	Stars->ClearInstances();
-	UMaterialInterface* Unlit = LoadMat(TEXT("/Game/Materials/M_Glow.M_Glow"), TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
-	StarMID = UMaterialInstanceDynamic::Create(Unlit, this);
-	StarMID->SetVectorParameterValue(TEXT("Color"), FLinearColor(1.f, 0.97f, 0.92f));
-	StarMID->SetScalarParameterValue(TEXT("Intensity"), 25.f);
-	Stars->SetMaterial(0, StarMID);
-
-	FRandomStream R(Seed + 3);
-	const float Dist = 40000000.f; // 400 km
-	for (int32 i = 0; i < 3500; ++i)
-	{
-		const FVector D = R.GetUnitVector();
-		if (FMath::Abs(D.X * 0.3f + D.Z) > 0.35f && R.FRand() < 0.55f) continue; // denser galactic band
-		const float S = FMath::Pow(R.FRand(), 3.f) * 900.f + 180.f;
-		Stars->AddInstance(FTransform(FRotator::ZeroRotator, D * Dist, FVector(S)), false);
-	}
-}
+// BuildStars() lives in PlanetSpaceSky.cpp
 
 // ==========================================================================================
 // Grass around the player
@@ -1343,9 +1324,7 @@ void APlanetWorld::UpdateStarBrightness()
 	// Out in space (the rocket ride) the stars are out by day too
 	const float Space = FMath::SmoothStep(60000.f, 130000.f, Altitude);
 	const float Intensity = FMath::Max(FMath::Lerp(30.f, 0.f, FMath::SmoothStep(-0.2f, 0.12f, Elev)), 30.f * Space);
-	StarMID->SetScalarParameterValue(TEXT("Intensity"), Intensity);
-	// Opaque star quads would show as dark specks against the day sky: hide them entirely.
-	if (Stars) Stars->SetVisibility(Intensity > 0.5f);
+	SetSkyGlow(Intensity / 30.f);
 }
 
 // ==========================================================================================

@@ -647,12 +647,99 @@ void APlanetWorld::BuildHome()
 		G.Box(GB, FVector(BX, -150.f, Fl + 86.f), FVector(BX + 65.f, 60.f, Fl + 92.f), K.Oak, true);
 		for (const float y : { -146.f, 50.f }) G.Box(GB, FVector(BX + 4.f, y, Fl), FVector(BX + 60.f, y + 6.f, Fl + 86.f), K.Frame);
 		G.Box(GB, FVector(BX + 4.f, -146.f, Fl + 20.f), FVector(BX + 60.f, 56.f, Fl + 24.f), K.Frame);
-		G.Box(GB, FVector(BX, -140.f, Fl + 110.f), FVector(BX + 2.f, 50.f, Fl + 200.f), B::VC(198, 160, 110));
-		const FLinearColor ToolCols[4] = { B::VC(200, 40, 40), B::VC(40, 40, 44), B::VC(230, 180, 40), B::VC(60, 110, 190) };
-		for (int32 t = 0; t < 9; ++t)
+		// Pegboard with real tools hanging on it (all facing +X, into the garage)
 		{
-			const float y = -125.f + t * 19.f, z = Fl + 125.f + (t % 3) * 22.f;
-			G.Box(GB, FVector(BX + 2.f, y, z), FVector(BX + 5.f, y + 4.f + (t % 2) * 6.f, z + 18.f + (t % 4) * 6.f), ToolCols[t % 4]);
+			using namespace PlanetShapes;
+			const FLinearColor Board = B::VC(198, 160, 110), Hole = B::VC(120, 92, 60), Wood = B::VC(176, 120, 64), Metal = B::VC(150, 154, 160);
+			G.Box(GB, FVector(BX, -140.f, Fl + 110.f), FVector(BX + 2.f, 50.f, Fl + 200.f), Board);
+			RBox(G, GB, FVector(BX, -142.f, Fl + 108.f), FVector(BX + 2.6f, 52.f, Fl + 110.f), 0.4f, Wood);
+			RBox(G, GB, FVector(BX, -142.f, Fl + 200.f), FVector(BX + 2.6f, 52.f, Fl + 202.f), 0.4f, Wood);
+			for (float z = Fl + 115.f; z < Fl + 197.f; z += 6.f)
+				for (float y = -136.f; y < 48.f; y += 6.f)
+					G.Box(GB, FVector(BX + 1.95f, y - 0.45f, z - 0.45f), FVector(BX + 2.12f, y + 0.45f, z + 0.45f), Hole);
+			const float X = BX + 3.5f;
+			auto Hook = [&](float y, float z) { Tube(GB, { FVector(BX + 2.f, y, z), FVector(X + 1.f, y, z), FVector(X + 1.4f, y, z + 1.2f) }, 0.25f, 4, Metal); };
+			// Spirit level on two pegs, three paint brushes hanging below the hand tools
+			{
+				const FLinearColor Alu = B::VC(232, 190, 40), Vial = B::VC(150, 220, 90);
+				for (const float y : { -118.f, -82.f }) Hook(y, Fl + 131.f);
+				SoftBox(GB, FVector(X + 0.2f, -100.f, Fl + 135.f), FVector(0.9f, 30.f, 2.4f), 0.6f, Alu);
+				for (const float y : { -126.f, -100.f, -74.f })
+				{
+					G.Box(GB, FVector(X + 1.f, y - 2.6f, Fl + 133.6f), FVector(X + 1.2f, y + 2.6f, Fl + 136.4f), B::VC(40, 40, 44));
+					Tube(GB, { FVector(X + 1.25f, y - 2.f, Fl + 135.f), FVector(X + 1.25f, y + 2.f, Fl + 135.f) }, 0.9f, 8, Vial);
+				}
+				const FLinearColor Paint[3] = { B::VC(60, 120, 200), B::VC(240, 240, 236), B::VC(210, 70, 50) };
+				for (int32 t = 0; t < 3; ++t)
+				{
+					const float y = -40.f + t * 10.f, zt = Fl + 152.f, W = 1.8f + t * 0.7f;
+					Hook(y, zt + 0.6f);
+					Lathe(GB, FVector(X, y, zt - 13.f), { {0.9f, 0.f}, {1.1f, 3.f}, {0.8f, 9.f}, {0.9f, 12.f}, {0.6f, 13.f}, {0.f, 13.2f} }, 10, Wood);
+					SoftBox(GB, FVector(X, y, zt - 14.5f), FVector(0.7f, W, 1.6f), 0.3f, Metal);
+					SoftBox(GB, FVector(X, y, zt - 17.6f), FVector(0.55f, W - 0.1f, 1.8f), 0.3f, B::VC(150, 110, 70));
+					SoftBox(GB, FVector(X, y, zt - 20.6f), FVector(0.58f, W - 0.05f, 1.5f), 0.4f, Paint[t]);
+				}
+			}
+			// Three screwdrivers, handles up
+			const FLinearColor Grips[3] = { B::VC(200, 40, 40), B::VC(230, 180, 40), B::VC(60, 110, 190) };
+			for (int32 t = 0; t < 3; ++t)
+			{
+				const float y = -128.f + t * 7.f, zt = Fl + 186.f;
+				Hook(y, zt - 11.f);
+				Lathe(GB, FVector(X, y, zt - 11.f), { {1.f, 0.f}, {1.5f, 1.5f}, {1.5f, 8.5f}, {1.1f, 10.f}, {0.f, 10.4f} }, 10, Grips[t]);
+				Lathe(GB, FVector(X, y, zt - 11.f - 12.f - t * 3.f), { {0.f, 0.f}, {0.35f, 0.6f}, {0.35f, 12.f + t * 3.f} }, 8, Metal, false, false);
+			}
+			// Two spanners
+			for (int32 t = 0; t < 2; ++t)
+			{
+				const float y = -98.f + t * 9.f, L = 18.f + t * 5.f, zt = Fl + 188.f;
+				Hook(y, zt + 1.f);
+				G.OBox(GB, FVector(X, y, zt - L * 0.5f), FVector(0.35f, 1.1f, L * 0.5f - 2.f), FQuat::Identity, Metal);
+				Tube(GB, Arc(FVector(X, y, zt - 1.f), 2.f + t * 0.3f, FVector::RightVector, FVector::UpVector, 0.f, 360.f, 20), 0.6f, 6, Metal, true);
+				Tube(GB, Arc(FVector(X, y, zt - L + 1.f), 2.2f + t * 0.3f, FVector::RightVector, FVector::UpVector, 0.f, 360.f, 20), 0.6f, 6, Metal, true);
+			}
+			// Claw hammer, head up
+			{
+				const float y = -74.f, zt = Fl + 190.f;
+				Hook(y + 2.f, zt - 6.f);
+				Lathe(GB, FVector(X, y, zt - 30.f), { {1.2f, 0.f}, {1.4f, 10.f}, {1.f, 26.f} }, 10, Wood);
+				Lathe(GB, FVector(X, y, zt - 30.f), { {1.5f, -0.4f}, {1.6f, 9.f} }, 10, B::VC(30, 30, 34));
+				SoftBox(GB, FVector(X, y, zt - 2.f), FVector(1.5f, 6.f, 1.7f), 0.6f, Metal);
+				Lathe(GB, FVector(X, y + 6.f, zt - 2.f), { {1.7f, 0.f}, {1.7f, 1.2f}, {0.f, 1.3f} }, 12, Metal, false, true, FQuat(FVector::XAxisVector, -HALF_PI));
+			}
+			// Hand saw: blade with a toothed edge and a wooden grip
+			{
+				const float y0 = -58.f, y1 = -12.f, zt = Fl + 180.f;
+				Hook(y1 + 2.f, zt + 4.f);
+				FVector Bl[8] = { { X - 0.15f, y0, zt - 3.f }, { X - 0.15f, y1, zt - 6.f }, { X - 0.15f, y1, zt + 6.f }, { X - 0.15f, y0, zt + 2.f },
+				                  { X + 0.15f, y0, zt - 3.f }, { X + 0.15f, y1, zt - 6.f }, { X + 0.15f, y1, zt + 6.f }, { X + 0.15f, y0, zt + 2.f } };
+				G.Hexa(GB, Bl, B::VC(200, 204, 210));
+				for (float y = y0 + 1.f; y < y1 - 1.f; y += 1.6f)
+				{
+					const float zb = zt - 3.f - (y - y0) / (y1 - y0) * 3.f;
+					G.Box(GB, FVector(X - 0.2f, y, zb - 0.7f), FVector(X + 0.2f, y + 0.8f, zb), B::VC(160, 164, 170));
+				}
+				SoftBox(GB, FVector(X, y1 + 5.f, zt), FVector(1.4f, 6.f, 7.f), 2.f, Wood);
+				SoftBox(GB, FVector(X + 1.5f, y1 + 5.5f, zt + 0.5f), FVector(0.1f, 2.5f, 3.f), 0.1f, B::VC(90, 60, 34));
+			}
+			// Pliers: two crossing jaws with red grips
+			{
+				const float y = 8.f, zt = Fl + 190.f;
+				Hook(y, zt + 1.f);
+				for (const float s : { -1.f, 1.f })
+				{
+					Tube(GB, { FVector(X, y + s * 0.6f, zt), FVector(X, y - s * 0.6f, zt - 7.f), FVector(X, y - s * 3.f, zt - 20.f) }, 0.6f, 6, Metal);
+					Tube(GB, { FVector(X, y - s * 1.4f, zt - 11.f), FVector(X, y - s * 3.2f, zt - 21.f) }, 0.95f, 8, B::VC(200, 40, 40));
+				}
+				Lathe(GB, FVector(X - 0.8f, y, zt - 7.f), { {1.f, 0.f}, {1.f, 1.6f} }, 10, Metal, true, true, FQuat(FVector::YAxisVector, HALF_PI));
+			}
+			// A coil of extension cable on a hook
+			{
+				const float y = 32.f, zt = Fl + 178.f;
+				Hook(y, zt + 9.f);
+				for (int32 k = 0; k < 4; ++k)
+					Tube(GB, Arc(FVector(X + 1.f + k * 0.5f, y + k * 0.3f, zt - k * 0.6f), 8.f, FVector::RightVector, FVector::UpVector, 0.f, 360.f, 20), 0.7f, 6, B::VC(230, 150, 30), true);
+			}
 		}
 		for (int32 sh = 0; sh < 4; ++sh)
 		{
@@ -667,25 +754,43 @@ void APlanetWorld::BuildHome()
 		for (const float x : { -560.f, -440.f }) G.Box(GB, FVector(x - 2.f, -HW + WT, Fl), FVector(x + 2.f, -HW + WT + 45.f, Fl + 200.f), K.Steel);
 		G.CollOnly(FVector(-560.f, -HW + WT, Fl), FVector(-440.f, -HW + WT + 45.f, Fl + 200.f));
 		{
-			const FQuat Wheel(FVector::XAxisVector, PI * 0.5f);
 			const float BY = HW - WT - 14.f;
+			using namespace PlanetShapes;
+			const FLinearColor Bike = B::VC(40, 150, 140), Tyre = K.Black, Spoke = B::VC(200, 204, 210);
 			for (const float wx : { -430.f, -300.f })
 			{
-				GB.AddFrustum(FVector(wx, BY + 2.f, Fl + 34.f), 33.f, 33.f, 4.f, 14, K.Black, G.Rng, 0.f, true, Wheel);
-				GB.AddFrustum(FVector(wx, BY + 3.f, Fl + 34.f), 6.f, 6.f, 6.f, 8, K.Steel, G.Rng, 0.f, true, Wheel);
+				const FVector Hub(wx, BY, Fl + 34.f);
+				Tube(GB, Arc(Hub, 31.f, FVector::ForwardVector, FVector::UpVector, 0.f, 360.f, 40), 2.4f, 8, Tyre, true);
+				Tube(GB, Arc(Hub, 28.f, FVector::ForwardVector, FVector::UpVector, 0.f, 360.f, 40), 0.9f, 6, Spoke, true);
+				Lathe(GB, Hub + FVector(0.f, -3.f, 0.f), { {1.6f, 0.f}, {1.6f, 6.f} }, 10, Spoke, true, true, FQuat(FVector::XAxisVector, -HALF_PI));
+				for (int32 k = 0; k < 16; ++k)
+				{
+					const float a = k * 2.f * PI / 16.f;
+					Tube(GB, { Hub + FVector(0.f, (k % 2) ? 2.6f : -2.6f, 0.f), Hub + FVector(FMath::Cos(a) * 27.5f, 0.f, FMath::Sin(a) * 27.5f) }, 0.12f, 3, Spoke);
+				}
 			}
-			const FLinearColor Bike = B::VC(40, 150, 140);
-			auto Tube = [&](const FVector& A, const FVector& Bv)
-			{
-				const FVector D = Bv - A;
-				G.OBox(GB, (A + Bv) * 0.5f, FVector(D.Size() * 0.5f, 1.8f, 1.8f), FRotationMatrix::MakeFromX(D).ToQuat(), Bike);
-			};
+			auto Pipe = [&](const FVector& A, const FVector& Bv, float R = 1.6f) { Tube(GB, { A, Bv }, R, 8, Bike); };
 			const FVector RearHub(-430.f, BY, Fl + 34.f), FrontHub(-300.f, BY, Fl + 34.f), Crank(-372.f, BY, Fl + 36.f);
 			const FVector SeatTop(-388.f, BY, Fl + 92.f), HeadTop(-318.f, BY, Fl + 96.f), HeadBot(-322.f, BY, Fl + 78.f);
-			Tube(RearHub, Crank); Tube(RearHub, SeatTop); Tube(Crank, SeatTop); Tube(SeatTop, HeadTop); Tube(Crank, HeadBot); Tube(HeadBot, FrontHub);
-			Tube(HeadTop, HeadBot);
-			G.Box(GB, FVector(-398.f, BY - 5.f, Fl + 94.f), FVector(-376.f, BY + 5.f, Fl + 99.f), K.Black);
-			G.Box(GB, FVector(-319.f, BY - 22.f, Fl + 98.f), FVector(-315.f, BY + 22.f, Fl + 102.f), K.Black);
+			Pipe(Crank, SeatTop); Pipe(SeatTop, HeadTop); Pipe(Crank, HeadBot, 2.f); Pipe(HeadTop, HeadBot, 2.2f);
+			for (const float dy : { -2.5f, 2.5f })
+			{
+				Pipe(RearHub + FVector(0.f, dy, 0.f), Crank + FVector(0.f, dy * 0.6f, 0.f), 0.9f);     // chain stays
+				Pipe(RearHub + FVector(0.f, dy, 0.f), SeatTop + FVector(6.f, dy * 0.4f, -8.f), 0.9f);  // seat stays
+				Pipe(HeadBot + FVector(0.f, dy * 0.6f, 0.f), FrontHub + FVector(0.f, dy, 0.f), 1.1f);    // fork
+			}
+			// Crank, chainring and pedals
+			Lathe(GB, Crank + FVector(0.f, 3.f, 0.f), { {9.f, 0.f}, {9.f, 0.6f} }, 24, Spoke, true, true, FQuat(FVector::XAxisVector, -HALF_PI));
+			Tube(GB, { Crank + FVector(0.f, 4.f, 0.f), Crank + FVector(8.f, 4.f, -14.f) }, 0.8f, 6, K.Black);
+			SoftBox(GB, Crank + FVector(8.f, 7.f, -14.f), FVector(4.5f, 3.f, 0.8f), 0.5f, K.Black);
+			Tube(GB, { RearHub + FVector(0.f, 3.4f, 0.f), Crank + FVector(0.f, 3.4f, 9.f) }, 0.3f, 4, B::VC(80, 80, 84));
+			Tube(GB, { RearHub + FVector(0.f, 3.4f, -4.f), Crank + FVector(0.f, 3.4f, -9.f) }, 0.3f, 4, B::VC(80, 80, 84));
+			// Saddle and handlebar
+			Tube(GB, { SeatTop, SeatTop + FVector(-3.f, 0.f, 6.f) }, 1.1f, 8, Spoke);
+			SoftBox(GB, SeatTop + FVector(-1.f, 0.f, 8.f), FVector(12.f, 5.f, 1.8f), 1.6f, K.Black, FQuat::Identity, 0.6f);
+			Tube(GB, { HeadTop, HeadTop + FVector(2.f, 0.f, 6.f) }, 1.4f, 8, Spoke);
+			Tube(GB, { HeadTop + FVector(2.f, -22.f, 6.f), HeadTop + FVector(2.f, 22.f, 6.f) }, 1.1f, 8, Spoke);
+			for (const float s : { -1.f, 1.f }) Tube(GB, { HeadTop + FVector(2.f, s * 14.f, 6.f), HeadTop + FVector(2.f, s * 22.5f, 6.f) }, 1.6f, 8, K.Black);
 		}
 		G.Box(GB, FVector(-140.f, -HW + WT, Fl + 100.f), FVector(-100.f, -HW + WT + 14.f, Fl + 160.f), K.White);
 		G.Box(GB, FVector(-130.f, -HW + WT + 14.f, Fl + 140.f), FVector(-110.f, -HW + WT + 15.f, Fl + 144.f), B::VC(60, 200, 120));
@@ -716,34 +821,67 @@ void APlanetWorld::BuildHome()
 			G.OBox(CB, (Lo + Hi) * 0.5f, (Hi - Lo) * 0.5f, FQuat::Identity, Col);
 		};
 		const FLinearColor Paint = B::VC(196, 38, 44), Tint = B::VC(34, 44, 56), Rubber = B::VC(28, 28, 30);
-		FVector Lower[8] = { { -212.f, -90.f, 28.f }, { 212.f, -90.f, 28.f }, { 212.f, 90.f, 28.f }, { -212.f, 90.f, 28.f },
-		                     { -208.f, -91.f, 88.f }, { 206.f, -91.f, 78.f }, { 206.f, 91.f, 78.f }, { -208.f, 91.f, 88.f } };
-		G.Hexa(CB, Lower, Paint);
+		const FLinearColor PaintDk = B::VC(150, 26, 32), Chrome = B::VC(214, 218, 222), Lamp = B::VC(250, 246, 220);
+		// Lower body: one rounded shell whose top falls gently towards the nose
+		PlanetShapes::SoftBox(CB, FVector(-3.f, 0.f, 55.5f), FVector(213.f, 90.f, 28.f), 10.f, Paint, FQuat(FVector::YAxisVector, FMath::DegreesToRadians(1.38f)));
+		// Glasshouse (tinted: opaque from outside, see-through from the driver's seat) and a rounded roof
 		FVector Cabin[8] = { { -176.f, -86.f, 86.f }, { 92.f, -86.f, 80.f }, { 92.f, 86.f, 80.f }, { -176.f, 86.f, 86.f },
 		                     { -150.f, -74.f, 146.f }, { 20.f, -74.f, 146.f }, { 20.f, 74.f, 146.f }, { -150.f, 74.f, 146.f } };
 		G.Hexa(CB, Cabin, Tint);
-		CBox(FVector(-150.f, -75.f, 145.f), FVector(20.f, 75.f, 150.f), Paint);                       // roof
+		PlanetShapes::SoftBox(CB, FVector(-65.f, 0.f, 148.f), FVector(87.f, 77.f, 3.2f), 3.f, Paint);
 		for (const float sy : { -1.f, 1.f })
 		{
-			CBox(FVector(-52.f, sy * 72.f, 86.f), FVector(-40.f, sy * 87.f, 146.f), Paint);          // B pillar
-			CBox(FVector(70.f, sy * 86.f, 92.f), FVector(88.f, sy * 104.f, 104.f), Paint);           // mirror
-			CBox(FVector(-46.f, sy * 91.f, 32.f), FVector(-45.f, sy * 91.6f, 86.f), B::VC(120, 20, 26));
-			CBox(FVector(58.f, sy * 91.f, 32.f), FVector(59.f, sy * 91.6f, 82.f), B::VC(120, 20, 26));
-			CBox(FVector(-22.f, sy * 91.f, 74.f), FVector(-6.f, sy * 92.6f, 77.f), K.Steel);
-			CBox(FVector(-112.f, sy * 91.f, 76.f), FVector(-96.f, sy * 92.6f, 79.f), K.Steel);
-			CBox(FVector(206.f, sy * 52.f, 62.f), FVector(210.f, sy * 82.f, 72.f), B::VC(250, 246, 220));   // headlight
-			CBox(FVector(-212.f, sy * 56.f, 68.f), FVector(-208.f, sy * 84.f, 80.f), B::VC(220, 30, 30));    // tail light
+			PlanetShapes::Tube(CB, { FVector(-176.f, sy * 87.f, 86.5f), FVector(92.f, sy * 87.f, 80.5f) }, 1.f, 6, Chrome);   // belt line trim
+			PlanetShapes::Tube(CB, { FVector(-176.f, sy * 86.5f, 87.f), FVector(-150.f, sy * 75.f, 145.5f), FVector(20.f, sy * 75.f, 145.5f), FVector(92.f, sy * 86.5f, 81.f) }, 0.9f, 6, K.Black);   // window frame
+			PlanetShapes::SoftBox(CB, FVector(-46.f, sy * 80.f, 116.f), FVector(6.f, 7.5f, 30.f), 2.f, K.Black, FQuat(FVector::XAxisVector, FMath::DegreesToRadians(sy * -11.f)));   // B pillar
+			// Mirror: painted shell, glass on the back
+			PlanetShapes::SoftBox(CB, FVector(79.f, sy * 96.f, 98.f), FVector(7.f, 9.f, 5.5f), 3.f, Paint);
+			PlanetShapes::SoftBox(CB, FVector(72.4f, sy * 96.5f, 98.f), FVector(0.6f, 7.5f, 4.f), 0.5f, B::VC(150, 170, 186));
+			PlanetShapes::Tube(CB, { FVector(80.f, sy * 86.f, 90.f), FVector(80.f, sy * 90.f, 96.f) }, 1.2f, 6, K.Black);
+			// Door seams and handles
+			CBox(FVector(-46.f, sy * 90.6f, 36.f), FVector(-45.f, sy * 91.2f, 84.f), PaintDk);
+			CBox(FVector(58.f, sy * 90.6f, 36.f), FVector(59.f, sy * 91.2f, 80.f), PaintDk);
+			for (const float hx : { -14.f, -104.f })
+			{
+				PlanetShapes::SoftBox(CB, FVector(hx, sy * 91.2f, 75.5f), FVector(8.f, 1.2f, 1.6f), 0.8f, Chrome);
+			}
+			// Lamps: headlight glass in a dark housing, a light strip, round fog lamps; wrap-round tail lights
+			PlanetShapes::SoftBox(CB, FVector(205.f, sy * 66.f, 67.f), FVector(4.f, 16.f, 6.f), 3.f, K.Black);
+			PlanetShapes::SoftBox(CB, FVector(207.5f, sy * 66.f, 67.f), FVector(2.f, 14.f, 4.6f), 2.f, Lamp);
+			CBox(FVector(209.2f, sy * 52.f, 62.6f), FVector(209.6f, sy * 79.f, 63.4f), B::VC(255, 255, 255));
+			PlanetShapes::Lathe(CB, FVector(215.f, sy * 66.f, 38.f), { {3.6f, 0.f}, {3.6f, 1.f}, {3.f, 1.6f} }, 16, Lamp, true, true, FQuat(FVector::YAxisVector, HALF_PI));
+			PlanetShapes::SoftBox(CB, FVector(-210.f, sy * 72.f, 74.f), FVector(3.f, 14.f, 6.f), 2.5f, B::VC(200, 24, 28));
+			PlanetShapes::SoftBox(CB, FVector(-204.f, sy * 85.f, 74.f), FVector(8.f, 3.f, 5.f), 2.5f, B::VC(200, 24, 28));
+			CBox(FVector(-213.4f, sy * 62.f, 71.f), FVector(-212.8f, sy * 80.f, 72.f), B::VC(250, 236, 230));
+			// Wheel wells: a dark half disc behind each wheel with a lip around it
 			for (const float wx : { -135.f, 135.f })
 			{
-				CBox(FVector(wx - 44.f, sy * 90.f, 28.f), FVector(wx + 44.f, sy * 91.5f, 70.f), Rubber);     // wheel arch
+				const float Rw = 42.f, Yw = sy * 90.4f;
+				const FVector Nw(0.f, sy, 0.f);
+				for (int32 k = 0; k < 18; ++k)
+				{
+					const float a0 = PI * k / 18.f, a1 = PI * (k + 1) / 18.f;
+					const FVector C(wx, Yw, 33.f), P0(wx + FMath::Cos(a0) * Rw, Yw, 33.f + FMath::Sin(a0) * Rw), P1(wx + FMath::Cos(a1) * Rw, Yw, 33.f + FMath::Sin(a1) * Rw);
+					CB.AddTriN(C, P0, P1, Nw, Nw, Nw, Rubber);
+				}
+				CBox(FVector(wx - Rw, Yw - sy * 0.01f, 24.f), FVector(wx + Rw, Yw, 33.f), Rubber);
+				PlanetShapes::Tube(CB, PlanetShapes::Arc(FVector(wx, sy * 90.6f, 33.f), Rw + 1.2f, FVector::ForwardVector, FVector::UpVector, 0.f, 180.f, 20), 1.8f, 6, PaintDk);
 			}
 		}
-		CBox(FVector(204.f, -88.f, 26.f), FVector(218.f, 88.f, 50.f), Rubber);                          // bumpers
-		CBox(FVector(-218.f, -88.f, 26.f), FVector(-204.f, 88.f, 50.f), Rubber);
-		CBox(FVector(208.f, -40.f, 50.f), FVector(213.f, 40.f, 64.f), Rubber);                          // grille
-		CBox(FVector(217.f, -25.f, 32.f), FVector(218.5f, 25.f, 44.f), K.White);                        // plates
-		CBox(FVector(-219.5f, -25.f, 32.f), FVector(-218.f, 25.f, 44.f), K.White);
-		CBox(FVector(-120.f, -60.f, 28.f), FVector(120.f, 60.f, 30.f), Rubber);                         // underbody
+		// Bumpers wrapping round the corners, a grille with chrome bars, number plates, the underside
+		PlanetShapes::SoftBox(CB, FVector(211.f, 0.f, 38.f), FVector(8.f, 89.f, 12.f), 6.f, Rubber);
+		PlanetShapes::SoftBox(CB, FVector(-211.f, 0.f, 38.f), FVector(8.f, 89.f, 12.f), 6.f, Rubber);
+		PlanetShapes::SoftBox(CB, FVector(209.f, 0.f, 57.f), FVector(3.f, 40.f, 7.f), 3.f, K.Black);
+		for (const float z : { 53.5f, 57.f, 60.5f }) PlanetShapes::Tube(CB, { FVector(212.2f, -37.f, z), FVector(212.2f, 37.f, z) }, 0.5f, 6, Chrome);
+		PlanetShapes::Lathe(CB, FVector(212.f, 0.f, 57.f), { {3.2f, 0.f}, {3.2f, 0.6f}, {2.4f, 1.f} }, 18, Chrome, true, true, FQuat(FVector::YAxisVector, HALF_PI));   // badge
+		for (const float sx : { 1.f, -1.f })
+		{
+			CBox(FVector(sx * 218.6f, -26.f, 31.f), FVector(sx * 219.2f, 26.f, 45.f), K.Black);
+			CBox(FVector(sx * 219.f, -25.f, 32.f), FVector(sx * 219.6f, 25.f, 44.f), K.White);
+			for (int32 c = 0; c < 6; ++c) CBox(FVector(sx * 219.6f, -18.f + c * 6.5f, 35.5f), FVector(sx * 219.8f, -14.f + c * 6.5f, 40.5f), B::VC(40, 50, 70));
+		}
+		CBox(FVector(-120.f, -60.f, 26.f), FVector(120.f, 60.f, 28.f), Rubber);                         // underbody
+		PlanetShapes::Tube(CB, { FVector(-200.f, -50.f, 28.f), FVector(-222.f, -50.f, 28.f) }, 2.6f, 10, Chrome);   // exhaust
 		// ---- Cockpit: only seen from the driver's seat in first person (the tinted cabin is opaque from outside,
 		// and from inside its faces are culled, so it reads as clear glass)
 		{
@@ -799,14 +937,30 @@ void APlanetWorld::BuildHome()
 			CBox(FVector(10.f, -10.f, 132.f), FVector(13.f, 10.f, 138.f), Trim);
 			CBox(FVector(9.8f, -9.f, 133.f), FVector(10.f, 9.f, 137.f), B::VC(150, 170, 186));
 		}
-		// One wheel, centred on its axle (along Y), hub caps and a spoke bar on both faces
+		// One wheel, centred on its axle (along Y): a rounded tyre with tread grooves, five-spoke alloys on both faces
 		{
-			const FQuat Axle(FVector::XAxisVector, PI * 0.5f);   // frustum +Z -> -Y
-			CarWheel.AddFrustum(FVector(0.f, 12.f, 0.f), 34.f, 34.f, 24.f, 14, Rubber, G.Rng, 0.f, true, Axle);
+			const FQuat Axle(FVector::XAxisVector, PI * 0.5f);   // lathe +Z -> -Y
+			const FLinearColor Alloy = B::VC(196, 200, 206), Hub = B::VC(70, 72, 76);
+			PlanetShapes::Lathe(CarWheel, FVector::ZeroVector, { {22.f, -11.5f}, {30.f, -12.f}, {32.8f, -11.f}, {34.f, -8.f}, {34.f, 8.f}, {32.8f, 11.f}, {30.f, 12.f}, {22.f, 11.5f} }, 32,
+				[&](int32 i) { return Rubber; }, false, false, Axle);
+			for (const float g : { -4.f, 0.f, 4.f })
+			{
+				PlanetShapes::Lathe(CarWheel, FVector::ZeroVector, { {34.05f, g - 0.6f}, {34.05f, g + 0.6f} }, 32, B::VC(18, 18, 20), false, false, Axle);
+			}
 			for (const float sy : { 1.f, -1.f })
 			{
-				CarWheel.AddFrustum(FVector(0.f, sy > 0.f ? 13.5f : -11.f, 0.f), 21.f, 21.f, 2.5f, 10, K.Steel, G.Rng, 0.f, true, Axle);
-				G.OBox(CarWheel, FVector(0.f, sy * 13.8f, 0.f), FVector(17.f, 0.4f, 3.f), FQuat::Identity, B::VC(90, 92, 96));
+				const float Face = sy * 11.f;
+				// Rim lip and dished centre, then the spokes and the hub
+				PlanetShapes::Lathe(CarWheel, FVector::ZeroVector, sy > 0.f ? TArray<FVector2D>{ {18.5f, -10.f}, {19.5f, -12.6f}, {21.5f, -12.6f}, {22.f, -11.5f} } : TArray<FVector2D>{ {22.f, 11.5f}, {21.5f, 12.6f}, {19.5f, 12.6f}, {18.5f, 10.f} }, 32, Alloy, false, false, Axle);
+				PlanetShapes::Lathe(CarWheel, FVector::ZeroVector, sy > 0.f ? TArray<FVector2D>{ {0.f, -10.f}, {18.5f, -10.f} } : TArray<FVector2D>{ {18.5f, 10.f}, {0.f, 10.f} }, 32, B::VC(40, 40, 44), false, false, Axle);
+				for (int32 k = 0; k < 5; ++k)
+				{
+					const float a = k * 2.f * PI / 5.f;
+					const FVector D(FMath::Cos(a), 0.f, FMath::Sin(a));
+					const FQuat Q = FRotationMatrix::MakeFromXY(D, FVector::YAxisVector).ToQuat();
+					G.OBox(CarWheel, D * 11.5f + FVector(0.f, Face * 1.05f, 0.f), FVector(8.f, 1.2f, 2.f), Q, Alloy);
+				}
+				PlanetShapes::Lathe(CarWheel, FVector(0.f, Face * 0.95f, 0.f), { {5.f, 0.f}, {5.f, 1.f}, {3.f, 2.2f}, {0.f, 2.4f} }, 18, Hub, true, true, sy > 0.f ? FQuat(FVector::XAxisVector, -PI * 0.5f) : Axle);
 			}
 		}
 	}

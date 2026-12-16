@@ -1042,11 +1042,14 @@ void APlanetWorld::SpawnEverydayItems(UMaterialInterface* VertexMat)
 		});
 		UStaticMesh* Hammer = Mesh([&](FKit& K, B& M)
 		{
-			RBox(K, M, FVector(-14.f, -1.4f, 0.f), FVector(12.f, 1.4f, 2.4f), 0.6f, B::VC(176, 120, 64));
-			RBox(K, M, FVector(-14.f, -1.5f, 0.f), FVector(-6.f, 1.5f, 2.6f), 0.6f, B::VC(30, 30, 34));   // grip
-			K.Box(M, FVector(11.f, -6.f, 0.f), FVector(15.f, 3.5f, 3.f), B::VC(90, 94, 100));
-			Lathe(M, FVector(13.f, 3.5f, 1.5f), { {1.6f, 0.f}, {1.6f, 1.5f}, {0.f, 1.5f} }, 14, B::VC(90, 94, 100), false, true, AlongY);
-			K.OBox(M, FVector(13.f, -7.6f, 1.5f), FVector(1.2f, 2.f, 1.2f), FQuat(FVector::ZAxisVector, 0.25f), B::VC(90, 94, 100));   // claw
+			// Ash handle with a rubber grip, a forged head: round striking face on +Y, curved claw on -Y
+			const FLinearColor Ash = B::VC(196, 146, 84), Grip = B::VC(30, 30, 34), Head = B::VC(96, 100, 108), Face = B::VC(170, 174, 180);
+			TaperTube(M, { FVector(-14.f, 0.f, 1.2f), FVector(-6.f, 0.f, 1.2f), FVector(4.f, 0.f, 1.2f), FVector(13.f, 0.f, 1.2f) }, { 1.3f, 1.25f, 1.0f, 1.05f }, 12, [&](int32) { return Ash; });
+			TaperTube(M, { FVector(-14.3f, 0.f, 1.2f), FVector(-10.f, 0.f, 1.2f), FVector(-5.5f, 0.f, 1.2f) }, { 1.45f, 1.5f, 1.35f }, 12, [&](int32) { return Grip; }, 8, 0.05f);
+			SoftBox(M, FVector(13.f, 0.f, 1.5f), FVector(1.9f, 2.4f, 1.5f), 0.5f, Head);                                    // eye
+			Lathe(M, FVector(13.f, 2.f, 1.5f), { {1.25f, 0.f}, {1.35f, 1.8f}, {1.6f, 2.6f}, {1.6f, 3.4f}, {1.4f, 3.6f}, {0.f, 3.6f} }, 16, [&](int32 i) { return i >= 3 ? Face : Head; }, false, true, AlongY);
+			for (const float cx : { 12.35f, 13.65f })   // split claw: two curved prongs
+				TaperTube(M, { FVector(cx, -2.f, 1.5f), FVector(cx, -4.f, 1.4f), FVector(cx, -6.f, 1.1f), FVector(cx, -7.6f, 0.6f) }, { 0.75f, 0.68f, 0.52f, 0.3f }, 10, [&](int32) { return Head; });
 		});
 		Item(Hammer, TEXT("锤子"), TEXT("工具"), TEXT("碳钢锤头、白蜡木柄"), TEXT("羊角锤。"), InGarage(FVector(BenchX, 2.f, BenchTop), 0.f), [&](APlanetProp::FSpec& S)
 		{
@@ -1056,9 +1059,16 @@ void APlanetWorld::SpawnEverydayItems(UMaterialInterface* VertexMat)
 		});
 		UStaticMesh* Measure = Mesh([&](FKit& K, B& M)
 		{
-			RBox(K, M, FVector(-3.6f, -1.9f, 0.f), FVector(3.6f, 1.9f, 6.8f), 1.4f, B::VC(250, 200, 30));
-			Lathe(M, FVector(0.f, 1.9f, 3.4f), { {2.4f, 0.f}, {2.4f, 0.1f}, {0.f, 0.1f} }, 18, Black, false, true, AlongY);
-			K.Box(M, FVector(3.6f, -1.f, 0.3f), FVector(4.6f, 1.f, 1.4f), B::VC(230, 220, 120));   // tape end
+			// Rounded yellow case with a rubber band, lock button, belt clip and the steel tape's hook poking out
+			const FLinearColor Case = B::VC(250, 200, 30), Rubber = B::VC(40, 40, 44), Tape = B::VC(236, 214, 70);
+			SoftBox(M, FVector(0.f, 0.f, 3.4f), FVector(3.6f, 1.9f, 3.4f), 1.8f, Case);
+			SoftBox(M, FVector(0.f, 0.f, 3.4f), FVector(3.7f, 1.3f, 3.5f), 1.7f, Rubber);
+			Lathe(M, FVector(0.f, 1.9f, 3.6f), { {2.2f, 0.f}, {2.2f, 0.12f}, {0.f, 0.16f} }, 24, B::VC(200, 40, 36), false, true, AlongY);         // badge
+			Lathe(M, FVector(0.f, -1.9f, 3.6f), { {2.2f, 0.f}, {2.2f, 0.12f}, {0.f, 0.16f} }, 24, Shade(Case, 0.9f), false, true, FQuat(FVector::XAxisVector, PI * 0.5f));
+			SoftBox(M, FVector(1.2f, 0.f, 6.95f), FVector(1.1f, 0.5f, 0.35f), 0.3f, Rubber);                          // lock
+			K.Box(M, FVector(-3.9f, -0.9f, 1.2f), FVector(-3.6f, 0.9f, 5.6f), Shade(K.Steel, 0.9f));                 // belt clip
+			K.Box(M, FVector(3.4f, -0.85f, 0.45f), FVector(4.4f, 0.85f, 0.55f), Tape);                               // tape
+			K.Box(M, FVector(4.3f, -1.f, 0.45f), FVector(4.5f, 1.f, 1.5f), K.Steel);                                  // hook
 		});
 		Item(Measure, TEXT("卷尺"), TEXT("工具"), TEXT("ABS 外壳、钢卷尺 5 m"), TEXT("5 米钢卷尺。按 E 量一量。"), InGarage(FVector(BenchX, 40.f, BenchTop), 0.f), [&](APlanetProp::FSpec& S)
 		{
@@ -1090,9 +1100,43 @@ void APlanetWorld::SpawnEverydayItems(UMaterialInterface* VertexMat)
 		});
 		UStaticMesh* Sunscreen = Mesh([&](FKit& K, B& M)
 		{
-			RBox(K, M, FVector(-2.f, -3.4f, 3.f), FVector(2.f, 3.4f, 16.f), 1.4f, B::VC(250, 160, 50));
-			Thin(K, M, FVector(1.95f, -2.6f, 6.f), FVector(2.06f, 2.6f, 12.f), White);
-			Lathe(M, FVector::ZeroVector, { {0.f, 0.f}, {2.4f, 0.f}, {2.4f, 3.f}, {0.f, 3.f} }, 16, White);
+			// Squeeze tube standing on its flip cap: round at the cap, pinched flat into a crimped seal at the top
+			const FLinearColor Tube = B::VC(250, 160, 50), Cap = White, Label = B::VC(255, 236, 200);
+			Lathe(M, FVector::ZeroVector, { {0.f, 0.f}, {2.2f, 0.f}, {2.4f, 0.4f}, {2.4f, 2.6f}, {2.1f, 3.f}, {0.f, 3.f} }, 20, Cap);
+			K.Box(M, FVector(-0.5f, -2.42f, 1.f), FVector(0.5f, -2.3f, 2.4f), Shade(Cap, 0.85f));   // hinge
+			// One smooth loft: a round-ish section at the cap squashed into a flat seam at the top
+			constexpr int32 Rows = 14, Sides = 28;
+			TArray<FVector> P; P.SetNum((Rows + 1) * Sides);
+			for (int32 r = 0; r <= Rows; ++r)
+			{
+				const float t = r / float(Rows), z = 3.f + t * 12.8f, w = FMath::Lerp(2.f, 3.4f, FMath::Pow(t, 0.7f)), d = FMath::Lerp(2.f, 0.3f, FMath::Pow(t, 1.4f));
+				for (int32 k = 0; k < Sides; ++k)
+				{
+					const float A = 2.f * PI * k / Sides, c = FMath::Cos(A), sn = FMath::Sin(A);
+					const float e = FMath::Lerp(1.f, 0.45f, t);   // squarer as it flattens
+					P[r * Sides + k] = FVector(d * FMath::Sign(c) * FMath::Pow(FMath::Abs(c), e), w * FMath::Sign(sn) * FMath::Pow(FMath::Abs(sn), e), z);
+				}
+			}
+			auto At = [&](int32 r, int32 k) { return P[FMath::Clamp(r, 0, Rows) * Sides + (k + Sides) % Sides]; };
+			auto Nrm = [&](int32 r, int32 k)
+			{
+				const FVector Around = At(r, k + 1) - At(r, k - 1), Up = At(r + 1, k) - At(r - 1, k), V = At(r, k);
+				FVector N = FVector::CrossProduct(Around, Up).GetSafeNormal();
+				return FVector::DotProduct(N, FVector(V.X, V.Y, 0.f)) < 0.f ? -N : N;
+			};
+			for (int32 r = 0; r < Rows; ++r)
+			{
+				const float t = (r + 0.5f) / Rows;
+				const FLinearColor Col = t > 0.3f && t < 0.72f ? Label : Tube;
+				for (int32 k = 0; k < Sides; ++k)
+				{
+					M.AddTriN(At(r, k), At(r, k + 1), At(r + 1, k + 1), Nrm(r, k), Nrm(r, k + 1), Nrm(r + 1, k + 1), Col);
+					M.AddTriN(At(r, k), At(r + 1, k + 1), At(r + 1, k), Nrm(r, k), Nrm(r + 1, k + 1), Nrm(r + 1, k), Col);
+				}
+			}
+			K.Box(M, FVector(-0.32f, -3.45f, 15.4f), FVector(0.32f, 3.45f, 16.2f), Shade(Tube, 0.85f));      // crimp
+			for (int32 c = 0; c < 8; ++c) K.Box(M, FVector(-0.34f, -3.f + c * 0.85f, 15.5f), FVector(0.34f, -2.7f + c * 0.85f, 16.1f), Shade(Tube, 0.7f));
+			Thin(K, M, FVector(1.3f, -1.4f, 8.2f), FVector(1.62f, 1.4f, 9.4f), B::VC(240, 110, 40));        // "SPF 50"
 		});
 		Item(Sunscreen, TEXT("防晒霜"), TEXT("日用品"), TEXT("PE 软管"), TEXT("SPF 50 防晒霜。"), InHouse(FVector(885.f, 466.f, SideTop), 0.f), [&](APlanetProp::FSpec& S)
 		{

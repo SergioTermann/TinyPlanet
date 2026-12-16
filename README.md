@@ -38,7 +38,7 @@
 - 玩家周围动态生成的高 / 矮草丛和三种野花（橙色的加州罂粟、黄色的金田菊、蓝紫色的羽扇豆），草会随风动：风沿着地面吹，一阵阵风团（约 9 米大小，每秒 4 米左右）从草地上扫过，风到的地方草叶顺风压弯、过去了再弹回来；每根草叶有自己的节奏，矮草抖得快、高草摆得慢，越往叶尖弯得越多，花头跟着花茎点头（`M_Grass` 里的 `GRASS_WIND_CODE`，每根草叶的相位和高度存在网格 UV 里）；金黄的地方长枯黄的野燕麦，绿的地方长绿草（卡通画风下是宽叶的动画风格草丛，写实画风下是细草叶）
 - 海水：半透明，颜色和清澈度按**海底深度**变化（浅滩清、深水暗蓝绿），海面有缓慢漂移的波纹，反射真实的天空颜色和太阳反光带；
   泡沫只出现在真正的浅海岸边，所以人泡在水里时，水下的身体是透过海水看到的偏暗、偏蓝绿色，不会再被刷成白色
-- 漂浮的云层、白天隐藏 / 夜晚出现的星空
+- 漂浮的云层、白天隐藏 / 夜晚出现的星空：彩色的星（蓝白、黄、橙红，最亮的带十字星芒）、一条有暗尘带的银河、几团彩色星云和一个远处的旋涡星系；坐火箭飞到两颗星球中间时看得最清楚
 - 一栋约 200 m² 的两层现代别墅（见下文）：出生点就在别墅正门前的小路上，一进游戏就能看到整栋房子
 
 ![金黄色的丘陵和加州栎（写实画风）](Docs/california.png)
@@ -653,6 +653,7 @@ xcrun devicectl device install app --device <iPhone 的 UDID> Binaries/IOS/TinyP
 - `PlanetIOSScene.cpp` —— iOS 27 的 UIScene 场景代理：把引擎窗口接到系统场景、保持视图铺满屏幕、转发前后台切换。
 - `PlanetPlane.cpp` —— 飞机：机身、机翼、浮筒和螺旋桨建模（`SmoothMesh`，按位置分区上色），沿大圆飞行、离地 / 爬升 / 俯冲 / 降落、地面和水面滑行、碰撞、着陆灯和频闪灯，以及在别墅附近找一条能起飞的平地停机。
 - `PlanetInfoScreen.cpp` —— 门口的北京天气屏：投影底座和浮空面板建模，HTTP 拉取 Open-Meteo 的天气和 PM2.5，每秒把时间、天气图标、三天预报画到面板的渲染目标上。
+- `PlanetSpaceSky.cpp` —— 夜空和太空：450 km 外一层按方向画好颜色的球壳（深蓝底色、银河光带和暗尘带、星云、远处的星系），400 km 外约五千颗发光星点（核心 + 光晕，最亮的带星芒），都用 `M_Space` 叠加上去，随太阳高度和飞行高度淡入淡出（`SetSkyGlow`）。
 - `PlanetSatellite.cpp` —— 第二颗星球赤砂星：它也是一个 `APlanetWorld`（`bSatellite`），只是不带太阳、天空、时钟和画风；红色荒漠的高度和颜色函数（方山、沙丘、陨石坑、平整的火箭站）、岩石和水晶散布；`FindMain` / `FindNearest` 让重力、小地图、天光和星空认得两颗星球，大气随视角挪到你所在的那颗上。
 - `PlanetRocket.cpp` —— 火箭站（发射台、发射塔、乘员通道、控制台和状态屏）和可回收火箭（箭体、栅格舵、着陆腿、火焰、烟尘）：倒计时、沿三次贝塞尔曲线按弧长匀速飞、半路翻转、点火减速着陆，乘坐时的三段镜头；以及在小星球上给火箭站选址。
 - `PlanetSkyDeck.cpp` —— 空中平台：在别墅附近选址，浮岛岩石、球冠木地板、栏杆、躺椅、灯笼和树的建模（隐藏的程序网格做精确碰撞），以及地面和平台两个光圈之间的光柱升降。
@@ -660,8 +661,8 @@ xcrun devicectl device install app --device <iPhone 的 UDID> Binaries/IOS/TinyP
 - `PlanetWaterways.cpp` —— 水道：在球面格点上找出所有船开得进去的水域，用一组最省的人工河道（生成树）把它们连起来，河道走向圆滑处理后在 `HeightAt` 里挖成平底、沙岸的河床；避开别墅、码头、出生点和已点亮的传送塔。
 - `PlanetHome.cpp` —— 别墅和车库：选址（找一块平地）、建模、碰撞、灯光（分区开关和淡入淡出）；草和树会自动避开别墅和小路。
 - `PlanetHomeKit.h` —— 别墅尺寸常量和建模小工具（盒子、墙、窗、椅子、书……），`PlanetHome.cpp` 和 `PlanetHomeProps.cpp` 共用。
-- `PlanetHomeFurniture.h` —— 别墅里能坐、能躺、能开关的固定家具的近景模型：L 形沙发（软垫靠垫）、茶几、电视和电视柜、落地灯、床（床垫、被子、枕头、软包床头）和床头柜、球形床头灯、办公椅（五星脚、气压杆、扶手）、阅读扶手椅、弹簧臂台灯、柚木躺椅，以及厨房里真正凹下去的水槽和鹅颈龙头。
-- `PlanetMeshShapes.h` —— 小物件用的平滑形状：旋转体（杯子、瓶子、锅、花瓶）、沿路径扫出的管子（把手、提梁、花茎）、粗细渐变的管子（香蕉）、按轮廓挤出的形状（吉他琴身）、软垫盒（坐垫、床垫、枕头）、椭球、球面三角、足球拼块、圆角板。
+- `PlanetHomeFurniture.h` —— 别墅里能坐、能躺、能开关的固定家具的近景模型：L 形沙发（软垫靠垫）、茶几、电视和电视柜、落地灯、床（床垫、被子、枕头、软包床头）和床头柜、球形床头灯、办公椅（五星脚、气压杆、扶手）、阅读扶手椅、弹簧臂台灯、柚木躺椅（空中平台的三张躺椅也用它），以及厨房里真正凹下去的水槽和鹅颈龙头。
+- `PlanetMeshShapes.h` —— 小物件用的平滑形状：旋转体（杯子、瓶子、锅、花瓶）、沿路径扫出的管子（把手、提梁、花茎）、粗细渐变的管子（香蕉）、按轮廓挤出的形状（吉他琴身）、软垫盒（坐垫、床垫、枕头）、椭球、球面三角、足球拼块、圆角板，以及把一块拼好的网格整体搬到别处的 `AppendXf`。小汽车（软边车身、五辐轮毂、灯组、格栅、车牌、后视镜）、车库的洞洞板工具墙和自行车也都用这些形状搭。
 - `PlanetHomeItems.cpp` —— 日常用品（水杯、手机、闹钟、文具、手电筒……50 多种）的建模、摆放和用法，以及房间表：`APlanetWorld::RoomAt` 判断一个位置在哪个房间，`FindRoom` 认房间的中英文名。
 - `PlanetHomeProps.cpp` —— 在别墅里摆放所有可交互的东西（门、开关、电器、座位、白板 / 笔记本 / 黑板、四块打字板、各种小物件，以及每件物品的模型、重量、材质、说明和易碎程度），以及给物件用的"局部重力"（屋里按房子的地板方向，外面按星球径向）和海水深度。
 - `PlanetInteract` —— 可交互物体：`APlanetProp`（物理小物件，带重量 / 尺寸 / 材质 / 说明，可拿、可扔、可吃 / 喝 / 读、会浮在水上，带可动部件 `FPart` 的能打开（盖子 / 封面 / 瓶盖绕铰链转、滑动或显现），易碎的会摔碎成碎片并在一分钟后复原）、`APlanetMover`（门）、`APlanetSwitch`（开关）、`APlanetAppliance`（电视 / 台灯 / 水龙头）、`APlanetSeat`（坐 / 躺）、`APlanetBoard`（可以写字的板子，渲染目标 + 存盘；打字板把文字自动换行、缩放后画到板上，存成 txt）。
@@ -688,7 +689,7 @@ xcrun devicectl device install app --device <iPhone 的 UDID> Binaries/IOS/TinyP
 - `TinyPlanetGameMode` / `PlanetHUD` —— 在星球陆地上生成玩家；HUD 显示操作说明、状态、时钟、准星和交互提示、书写工具条、世界时钟面板、星图（塔图标、你的位置、列表、信息面板和传送按钮、黑屏过渡）、技能栏（动作 / 生活两页）和状态、背包面板（负重 / 速度 / 重量和容积）、物品信息卡、通话卡片和字幕、相机取景框和照片缩略图、手表面板。
 
 ## 重新生成材质和地图
-`Content/Python/setup_project.py` 会创建 `M_Terrain`、`M_Ground`、`M_Grass`、`M_Foliage`、`M_Skin`、`M_Cloth`、`M_Hair`、`M_Lit`、`M_Glass`、`M_Glow`、`M_Water` 以及 `Maps/PlanetMap`：
+`Content/Python/setup_project.py` 会创建 `M_Terrain`、`M_Ground`、`M_Grass`、`M_Foliage`、`M_Skin`、`M_Cloth`、`M_Hair`、`M_Lit`、`M_Glass`、`M_Glow`、`M_Space`（星空用的叠加发光材质）、`M_Water` 以及 `Maps/PlanetMap`：
 
 ```bash
 ~/airsim/UE_5.6/Engine/Binaries/Mac/UnrealEditor-Cmd ~/Desktop/TinyPlanet/TinyPlanet.uproject -run=pythonscript -script=$HOME/Desktop/TinyPlanet/Content/Python/setup_project.py

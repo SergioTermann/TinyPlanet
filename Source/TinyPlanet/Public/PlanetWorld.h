@@ -231,7 +231,8 @@ private:
 	UPROPERTY(Transient) TArray<TObjectPtr<UInstancedStaticMeshComponent>> TreeISMs;
 	UPROPERTY(Transient) TObjectPtr<UInstancedStaticMeshComponent> TreeCollision;
 	UPROPERTY(Transient) TObjectPtr<UInstancedStaticMeshComponent> Bushes;
-	UPROPERTY(Transient) TObjectPtr<UInstancedStaticMeshComponent> Stars;
+	/** Night / space sky: section 0 = nebulae and the galactic band on a far shell, section 1 = star sprites (PlanetSpaceSky.cpp). */
+	UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> Stars;
 	UPROPERTY(Transient) TObjectPtr<UHierarchicalInstancedStaticMeshComponent> Grass;
 	UPROPERTY(Transient) TObjectPtr<UHierarchicalInstancedStaticMeshComponent> GrassShort;
 	/** Golden summer-dry grass (most of the open land); Grass / GrassShort are the green kind. */
@@ -242,6 +243,7 @@ private:
 	UPROPERTY(Transient) TObjectPtr<USceneComponent> CloudPivot;
 	UPROPERTY(Transient) TObjectPtr<UInstancedStaticMeshComponent> Clouds;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> StarMID;
+	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> NebulaMID;
 
 	// Home (see PlanetHome.cpp)
 	UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> HomeMesh;
@@ -369,6 +371,8 @@ private:
 	void BuildGasGiant();
 	void ScatterProps();
 	void BuildStars();
+	/** 0 = day sky (hidden) … 1 = full night / deep space. */
+	void SetSkyGlow(float Glow);
 	void UpdateSun();
 	void UpdateGrass(bool bForce);
 	void BuildClouds();
