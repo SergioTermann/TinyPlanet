@@ -355,7 +355,7 @@ void APlanetHUD::DrawWriting(const APlanetCharacter* C)
 	}
 
 	// Help bar
-	const FString Help = FString::Printf(TEXT("%s · 左键 写 · 右键 擦 · 1-%d 换颜色 · 滚轮 粗细 · C 清空 · E / Esc 离开（自动保存）"), *B->DisplayName, FMath::Min(4, Spec.Inks.Num()));
+	const FString Help = FString::Printf(TEXT("%s · 左键 写 · 右键 擦 · 1-%d 换颜色 · 滚轮 粗细 · C 清空 · E / Esc / 点板外 离开（自动保存）"), *B->DisplayName, FMath::Min(4, Spec.Inks.Num()));
 	const FVector2D HS = Measure(Help, 12.f);
 	Rect(CX - HS.X * 0.5f - 14.f * S, 14.f * S, HS.X + 28.f * S, HS.Y + 10.f * S, FLinearColor(0.02f, 0.04f, 0.08f, 0.6f));
 	Text(Help, CX, 19.f * S, 12.f, Soft, false, true);

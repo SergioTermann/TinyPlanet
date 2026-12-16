@@ -501,6 +501,39 @@ void APlanetWorld::SpawnHomeInteractables()
 			const FTransform SurfaceXf(Rot.GetRotation(), House.TransformPosition(FVector(150.f, GY - 38.f, F2 + 3.f + Ctr)));
 			PlaceTyped(S, SurfaceXf, TypedFrame(Size, B::VC(120, 84, 52), Ctr, false), Ctr);
 		}
+		// Memo screens: three big displays hovering over the lawn across the path from the yard notice board, turned
+		// towards the path near the spawn point. Their lower edge is about 2.2 m up, over your head; they can be used from
+		// a few metres away on the ground (GetExtraReach) or hovering with the jetpack; no posts, they just float.
+		{
+			const FVector2D Size(420.f, 240.f);
+			const float Ctr = 340.f;
+			const FTypedLook L{ FLinearColor(0.015f, 0.03f, 0.06f), FLinearColor(0.82f, 0.94f, 1.f), FLinearColor(0.08f, 0.36f, 0.62f), FLinearColor() };
+			struct FScreen { const TCHAR* Name; const TCHAR* Key; FVector2D At; const TCHAR* Text; };
+			const FScreen Screens[] = {
+				{ TEXT("备忘屏 1"), TEXT("MemoScreen1"), FVector2D(1250.f, 680.f), TEXT("备忘录\n点一下屏幕就能打字，点别处就保存退出。") },
+				{ TEXT("备忘屏 2"), TEXT("MemoScreen2"), FVector2D(1780.f, 820.f), TEXT("待办\n- \n- \n- ") },
+				{ TEXT("备忘屏 3"), TEXT("MemoScreen3"), FVector2D(2300.f, 680.f), TEXT("想法\n随手记下来。") },
+			};
+			// a slim dark bezel and a dark back, like a big monitor
+			UStaticMesh* Bezel = MakeMesh([&, Size](FKit& K, B& M)
+			{
+				const float HW = Size.X * 0.5f, HH = Size.Y * 0.5f, R = 6.f;
+				const FLinearColor Dark = B::VC(30, 34, 42), Edge = B::VC(52, 60, 74);
+				K.Box(M, FVector(-6.f, -HW - R, -HH - R), FVector(-0.3f, HW + R, HH + R), Dark);   // back
+				K.Box(M, FVector(-6.f, -HW - R, HH), FVector(1.2f, HW + R, HH + R), Edge);
+				K.Box(M, FVector(-6.f, -HW - R, -HH - R), FVector(1.2f, HW + R, -HH), Edge);
+				K.Box(M, FVector(-6.f, -HW - R, -HH), FVector(1.2f, -HW, HH), Edge);
+				K.Box(M, FVector(-6.f, HW, -HH), FVector(1.2f, HW + R, HH), Edge);
+			});
+			for (const FScreen& Sc : Screens)
+			{
+				APlanetBoard::FSpec S = TypedSpec(Sc.Name, Sc.Key, Sc.Name, Size, L, Sc.Text);
+				S.bScreen = true;
+				S.TextCm = 15.f;   // read from the ground a few metres away
+				const FVector Face(1780.f - Sc.At.X, -Sc.At.Y, 0.f);
+				PlaceTyped(S, OnGround(Sc.At.X, Sc.At.Y, Face.GetSafeNormal(), Ctr), Bezel, 0.f);
+			}
+		}
 	}
 
 	// ==================================================================================
@@ -1108,7 +1141,7 @@ void APlanetWorld::SpawnHomeInteractables()
 		TEXT("沿着码头走到尽头，小船在等你。") });
 	AddBook(B::VC(120, 70, 140), TEXT("写字入门"), HX(FVector(270.f, -282.f, F2 + 100.5f), 95.f), {
 		TEXT("书房的白板、书桌上的笔记本、厨房的小黑板都可以写字。"),
-		TEXT("写字时：左键写，右键擦，1-4 换颜色，滚轮调粗细，C 清空，E 或 Esc 离开。"),
+		TEXT("写字时：左键写，右键擦，1-4 换颜色，滚轮调粗细，C 清空，E、Esc 或点板子外面离开。直接点一块板子也能开始写。"),
 		TEXT("写过的内容会自动保存，下次回来还在。") });
 
 	const FLinearColor Cush[3] = { B::VC(222, 128, 60), B::VC(72, 140, 140), B::VC(236, 220, 180) };

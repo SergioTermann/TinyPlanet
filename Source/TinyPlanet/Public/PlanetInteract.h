@@ -33,6 +33,8 @@ public:
 
 	/** What E does, shown as "[E] ..." ("" = nothing). */
 	virtual FString GetUsePrompt(const APlanetCharacter* By) const { return FString(); }
+	/** How much farther than arm's length it can be used from (cm): big things up in the air. */
+	virtual float GetExtraReach() const { return 0.f; }
 	virtual void Use(APlanetCharacter* By) {}
 	virtual bool CanCarry() const { return false; }
 	/** A seat this object offers: hip transform (X = facing, Z = up), pose, and where to stand up again. */
@@ -367,6 +369,7 @@ class TINYPLANET_API APlanetBoard : public APlanetInteractable
 
 public:
 	APlanetBoard();
+	virtual float GetExtraReach() const override { return Spec.bScreen ? 250.f : 0.f; }
 
 	struct FSpec
 	{
@@ -386,6 +389,7 @@ public:
 		FString Heading;                             // fixed title strip at the top (typed boards); empty = none
 		FLinearColor HeadingColor = FLinearColor(0.1f, 0.2f, 0.35f);
 		FString DefaultText;                         // shown until the first save
+		bool bScreen = false;                        // a self-lit display (bright text on a dark face): glows at night too
 	};
 	/** Surface: centre of the writing face, X = out of the face, Y = right, Z = up (world). Camera: world view to write from. */
 	void Init(APlanetWorld* InPlanet, const FSpec& InSpec, const FTransform& Surface, const FTransform& Camera,

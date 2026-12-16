@@ -29,6 +29,8 @@
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SBorder.h"
+#include "Widgets/SOverlay.h"
+#include "EngineUtils.h"
 #include "Widgets/Text/STextBlock.h"
 #include "Widgets/SBoxPanel.h"
 #include "Styling/CoreStyle.h"
@@ -143,7 +145,19 @@ void APlanetCharacter::TickInteraction(float DeltaSeconds)
 			if (bInspecting) StopInspect();
 			else SetFirstPerson(!bFirstPerson);
 		}
-		if (!DrivenCar && !Seat.IsValid())
+		// Desktop: a click on a board (under the crosshair, or the cursor when it shows) starts writing on it.
+		// Phones tap the view instead (PlanetTouch.cpp).
+		bool bBoardClick = false;
+		if (!DrivenCar && !IsPhotoMode() && !bInspecting && !Held.IsValid() && !APlanetPlayerController::IsTouchUI()
+			&& PC->WasInputKeyJustPressed(EKeys::LeftMouseButton))
+		{
+			int32 VW = 0, VH = 0;
+			PC->GetViewportSize(VW, VH);
+			float X = VW * 0.5f, Y = VH * 0.5f;
+			if (PC->bShowMouseCursor) APlanetPlayerController::GetPointer(PC, X, Y);
+			bBoardClick = ClickBoardAt(X, Y);
+		}
+		if (!DrivenCar && !Seat.IsValid() && !bBoardClick)
 		{
 			if (IsPhotoMode())
 			{
@@ -205,7 +219,7 @@ void APlanetCharacter::UpdateFocus()
 	// Start the ray level with the explorer, so nothing between a third-person camera and them gets picked
 	const float T0 = FMath::Max(0.f, FVector::DotProduct(Chest - O, D) - 50.f);
 	const FVector Start = O + D * T0;
-	const FVector End = Start + D * (Reach + 80.f);
+	const FVector End = Start + D * (Reach + 80.f + 250.f);   // + the most extra reach anything has (GetExtraReach)
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(PlanetFocus), false, this);
 	if (APlanetProp* H = Held.Get()) Params.AddIgnoredActor(H);
 	if (DrivenCar) Params.AddIgnoredActor(DrivenCar);
@@ -214,7 +228,7 @@ void APlanetCharacter::UpdateFocus()
 	{
 		APlanetInteractable* I = Cast<APlanetInteractable>(Hit.GetActor());
 		const APlanetProp* P = Cast<APlanetProp>(I);
-		if (I && FVector::Dist(Hit.ImpactPoint, Chest) <= Reach
+		if (I && FVector::Dist(Hit.ImpactPoint, Chest) <= Reach + I->GetExtraReach()
 			&& !(I->GetUsePrompt(this).IsEmpty() && !(P && P->CanCarry() && !Held.IsValid() && !Seat.IsValid())))
 		{
 			Focus = I;
@@ -245,7 +259,7 @@ void APlanetCharacter::GatherNearby(TArray<APlanetInteractable*>& Out, int32 Max
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(PlanetNearby), false, this);
 	if (const APlanetProp* H = Held.Get()) Params.AddIgnoredActor(H);
 	TArray<FOverlapResult> Overlaps;
-	World->OverlapMultiByChannel(Overlaps, Chest, FQuat::Identity, ECC_Visibility, FCollisionShape::MakeSphere(Reach), Params);
+	World->OverlapMultiByChannel(Overlaps, Chest, FQuat::Identity, ECC_Visibility, FCollisionShape::MakeSphere(Reach + 250.f), Params);
 
 	TMap<APlanetInteractable*, float> Best;
 	for (const FOverlapResult& R : Overlaps)
@@ -265,7 +279,7 @@ void APlanetCharacter::GatherNearby(TArray<APlanetInteractable*>& Out, int32 Max
 		const FBox Box = Comp->Bounds.GetBox();
 		const FVector Near = Box.GetClosestPointTo(Chest);
 		const float Dist = FVector::Dist(Near, Chest);
-		if (Dist > Reach) continue;
+		if (Dist > Reach + I->GetExtraReach()) continue;
 		// Things in front come first; things right behind you count as a bit further away
 		const FVector To = FVector::VectorPlaneProject(Box.GetCenter() - Chest, Up).GetSafeNormal();
 		const float Score = Dist - 60.f * FVector::DotProduct(To, Facing);
@@ -676,6 +690,71 @@ void APlanetCharacter::StartWriting(APlanetBoard* InBoard)
 	if (InBoard->IsTyped()) OpenTextEditor(InBoard);
 }
 
+static constexpr float BoardClickDist = 2500.f;
+
+APlanetBoard* APlanetCharacter::FindBoardOnRay(const FVector& O, const FVector& D, float MaxDist, FVector2D* OutUV) const
+{
+	UWorld* W = GetWorld();
+	if (!W) return nullptr;
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(PlanetBoardClick), false, this);
+	if (const APlanetProp* H = Held.Get()) Params.AddIgnoredActor(H);
+	FHitResult Hit;
+	const bool bHit = W->LineTraceSingleByChannel(Hit, O, O + D * MaxDist, ECC_Visibility, Params);
+	APlanetBoard* Best = nullptr;
+	float BestT = MaxDist;
+	for (TActorIterator<APlanetBoard> It(W); It; ++It)
+	{
+		FVector2D UV(-1.f, -1.f);
+		if (!It->RayToUV(O, D, UV)) continue;
+		const float T = FVector::Dist(O, It->UVToWorld(UV));
+		// Something else in front hides it (its own frame / bezel doesn't)
+		if (T > BestT || (bHit && Hit.GetActor() != *It && T > Hit.Distance + 40.f)) continue;
+		Best = *It;
+		BestT = T;
+		if (OutUV) *OutUV = UV;
+	}
+	return Best;
+}
+
+bool APlanetCharacter::ClickBoardAt(float X, float Y)
+{
+	APlayerController* PC = Cast<APlayerController>(Controller);
+	if (!PC || Board.IsValid() || IsPanelOpen() || DrivenCar || IsPhotoMode()) return false;
+	FVector O, D;
+	if (!PC->DeprojectScreenPositionToWorld(X, Y, O, D)) return false;
+	APlanetBoard* B = FindBoardOnRay(O, D, BoardClickDist);
+	if (!B) return false;
+	// A board with its own desk sits you down there: only from nearby
+	if (const APlanetSeat* Desk = B->DeskSeat.Get())
+	{
+		if (FVector::Dist(Desk->GetActorLocation(), GetActorLocation()) > 600.f)
+		{
+			Toast(FString::Printf(TEXT("走近%s再写"), *B->DisplayName));
+			return true;
+		}
+	}
+	if (Activity != EPlanetActivity::None) StopActivity();
+	StartWriting(B);
+	return true;
+}
+
+void APlanetCharacter::ClickWhileWriting(float X, float Y)
+{
+	APlanetBoard* B = Board.Get();
+	APlayerController* PC = Cast<APlayerController>(Controller);
+	if (!B || !PC) return;
+	FVector O, D;
+	if (!PC->DeprojectScreenPositionToWorld(X, Y, O, D)) { StopWriting(); return; }
+	FVector2D UV(-1.f, -1.f);
+	B->RayToUV(O, D, UV);
+	// A little slack round the edge, so a stroke started just off the board doesn't end the writing
+	if (UV.X >= -0.06f && UV.X <= 1.06f && UV.Y >= -0.06f && UV.Y <= 1.06f) return;
+	APlanetBoard* Other = FindBoardOnRay(O, D, BoardClickDist);
+	StopWriting();   // saves
+	PlanetAudio::Play2D(this, TEXT("Click"), 0.2f);
+	if (Other && Other != B && !Other->DeskSeat.IsValid()) StartWriting(Other);
+}
+
 void APlanetCharacter::StopWriting()
 {
 	CloseTextEditor();
@@ -705,6 +784,22 @@ void APlanetCharacter::TickWriting(float DeltaSeconds)
 	{
 		// The keys belong to the text box; Esc / Ctrl+Enter in it asks to finish
 		if (bTextEditDone) { StopWriting(); return; }
+		// A click / tap outside the text box: on the board keeps typing, anywhere else saves and leaves.
+		// Desktop: the box's backdrop catches it (the game gets no input while typing). Phone: it comes as the pointer.
+		if (bTextClickOutside)
+		{
+			bTextClickOutside = false;
+			int32 VW = 0, VH = 0;
+			PC->GetViewportSize(VW, VH);
+			if (WriteTime > 0.3f) { ClickWhileWriting(TextClickFrac.X * VW, TextClickFrac.Y * VH); return; }
+		}
+		float TX = 0.f, TY = 0.f;
+		if (WriteTime > 0.3f && APlanetPlayerController::IsTouchUI() && PC->WasInputKeyJustPressed(EKeys::LeftMouseButton)
+			&& APlanetPlayerController::GetPointer(PC, TX, TY))
+		{
+			ClickWhileWriting(TX, TY);
+			return;
+		}
 		if (TextEditorBox.IsValid() && FSlateApplication::IsInitialized() && !TextEditorBox->HasKeyboardFocus()
 			&& FSlateApplication::Get().GetActiveTopLevelWindow().IsValid())
 		{
@@ -732,6 +827,11 @@ void APlanetCharacter::TickWriting(float DeltaSeconds)
 	FVector2D UV;
 	bPenOnBoard = B->RayToUV(O, D, UV);
 	if (bPenOnBoard) PenUV = FVector2D(FMath::Clamp(UV.X, 0.f, 1.f), FMath::Clamp(UV.Y, 0.f, 1.f));
+	if (!bPenOnBoard && WriteTime > 0.5f && PC->WasInputKeyJustPressed(EKeys::LeftMouseButton))
+	{
+		ClickWhileWriting(X, Y);
+		if (Board.Get() != B) return;
+	}
 
 	const bool bDraw = PC->IsInputKeyDown(EKeys::LeftMouseButton);
 	const bool bErase = PC->IsInputKeyDown(EKeys::RightMouseButton);
@@ -760,10 +860,10 @@ void APlanetCharacter::OpenTextEditor(APlanetBoard* InBoard)
 	TWeakObjectPtr<APlanetCharacter> WeakMe = this;
 	const bool bTouch = APlanetPlayerController::IsTouchUI();
 	const FString Hint = bTouch
-		? FString::Printf(TEXT("%s · 直接打字 · 换行键 换行 · 点「写完」保存"), *InBoard->DisplayName)
-		: FString::Printf(TEXT("%s · 直接打字（可以用中文输入法）· Enter 换行 · Esc 或 Ctrl+Enter 写完（自动保存）"), *InBoard->DisplayName);
+		? FString::Printf(TEXT("%s · 直接打字 · 换行键 换行 · 点「写完」或点别处保存"), *InBoard->DisplayName)
+		: FString::Printf(TEXT("%s · 直接打字（可以用中文输入法）· Enter 换行 · Esc / Ctrl+Enter / 点别处 写完（自动保存）"), *InBoard->DisplayName);
 	// On a phone the on-screen keyboard comes up from below: keep the box at the top, under "返回"
-	SAssignNew(TextEditorRoot, SBox)
+	TSharedRef<SWidget> EditorBox = SNew(SBox)
 	.HAlign(HAlign_Center)
 	.VAlign(bTouch ? VAlign_Top : VAlign_Bottom)
 	.Padding(bTouch ? FMargin(0.f, 110.f, 0.f, 0.f) : FMargin(0.f, 0.f, 0.f, 20.f))
@@ -776,6 +876,7 @@ void APlanetCharacter::OpenTextEditor(APlanetBoard* InBoard)
 			.BorderImage(FCoreStyle::Get().GetBrush(TEXT("WhiteBrush")))
 			.BorderBackgroundColor(FLinearColor(0.02f, 0.04f, 0.08f, 0.82f))
 			.Padding(FMargin(10.f))
+			.OnMouseButtonDown_Lambda([](const FGeometry&, const FPointerEvent&) { return FReply::Handled(); })
 			[
 				SNew(SVerticalBox)
 				+ SVerticalBox::Slot()
@@ -842,6 +943,37 @@ void APlanetCharacter::OpenTextEditor(APlanetBoard* InBoard)
 			]
 		]
 	];
+	if (bTouch)
+	{
+		// Taps outside the box go on to the game (touch controls, the pointer)
+		TextEditorRoot = EditorBox;
+	}
+	else
+	{
+		SAssignNew(TextEditorRoot, SOverlay)
+		+ SOverlay::Slot()
+		[
+			SNew(SBorder)
+			.Visibility(EVisibility::Visible)
+			.BorderImage(FCoreStyle::Get().GetBrush(TEXT("NoBrush")))
+			.OnMouseButtonDown_Lambda([WeakMe](const FGeometry& G, const FPointerEvent& E)
+			{
+				if (APlanetCharacter* Me = WeakMe.Get())
+				{
+					const FVector2D L = FVector2D(G.AbsoluteToLocal(E.GetScreenSpacePosition()));
+					const FVector2D S = FVector2D(G.GetLocalSize());
+					Me->TextClickFrac = FVector2D(L.X / FMath::Max(S.X, 1.0), L.Y / FMath::Max(S.Y, 1.0));
+					Me->bTextClickOutside = true;
+				}
+				return FReply::Handled();
+			})
+		]
+		+ SOverlay::Slot()
+		[
+			EditorBox
+		];
+	}
+	bTextClickOutside = false;
 	VC->AddViewportWidgetContent(TextEditorRoot.ToSharedRef(), 50);
 	bTextEditDone = false;
 

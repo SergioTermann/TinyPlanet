@@ -63,6 +63,8 @@ public:
 	void StandUp();
 	/** Write on a board with the mouse (left = pen, right = eraser). */
 	void StartWriting(APlanetBoard* InBoard);
+	/** A tap / click on the view at a screen point (viewport pixels): a board under it starts writing on it. */
+	bool ClickBoardAt(float X, float Y);
 	void StopWriting();
 	/** A short message shown in the middle of the screen. */
 	void Toast(const FString& Message);
@@ -226,6 +228,13 @@ private:
 	TSharedPtr<class SWidget> TextEditorRoot;
 	TSharedPtr<class SMultiLineEditableTextBox> TextEditorBox;
 	bool bTextEditDone = false;
+	// Desktop: a click outside the text box (it has all the input then), as a fraction of the view
+	bool bTextClickOutside = false;
+	FVector2D TextClickFrac = FVector2D::ZeroVector;
+	/** The nearest board a ray from the camera meets, unblocked, within MaxDist. */
+	APlanetBoard* FindBoardOnRay(const FVector& O, const FVector& D, float MaxDist, FVector2D* OutUV = nullptr) const;
+	/** A click while writing at a screen point: on the board = keep on, another board = switch to it, elsewhere = save and leave. */
+	void ClickWhileWriting(float X, float Y);
 	void OpenTextEditor(APlanetBoard* InBoard);
 	void CloseTextEditor();
 	/** The text box being typed in (typed boards), for the API. */

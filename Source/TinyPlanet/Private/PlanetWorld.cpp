@@ -1632,9 +1632,12 @@ void APlanetWorld::TickAutoShot()
 		bToonStyle = !bToonStyle;
 		ApplyStyle();
 		APlayerController* PC = World->GetFirstPlayerController();
+		// -TPAutoBoard=<board name> picks another board (e.g. "备忘屏 2")
+		FString Want = TEXT("院子公告栏");
+		FParse::Value(FCommandLine::Get(), TEXT("TPAutoBoard="), Want);
 		for (TActorIterator<APlanetBoard> It(World); It && PC; ++It)
 		{
-			if (It->GetSpec().Name == TEXT("院子公告栏")) { PC->SetViewTarget(*It); break; }
+			if (It->GetSpec().Name == Want) { PC->SetViewTarget(*It); break; }
 		}
 		++Step;
 	}

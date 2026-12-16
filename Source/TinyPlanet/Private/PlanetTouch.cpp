@@ -478,6 +478,14 @@ bool APlanetPlayerController::InputTouch(const FInputDeviceId DeviceId, uint32 H
 			break;
 		case EFinger::Stick:
 			StickKnob = StickOrigin;
+			// The stick takes the lower left wherever it's touched: a quick tap there without moving can still be a tap on a board
+			if (!F->bMoved && FPlatformTime::Seconds() - F->T0 < 0.35)
+			{
+				if (APlanetCharacter* Me = Cast<APlanetCharacter>(GetPawn()))
+				{
+					if (Me->ClickBoardAt(Loc.X, Loc.Y)) PlanetAudio::Play2D(this, TEXT("Click"), 0.25f);
+				}
+			}
 			break;
 		case EFinger::Pointer:
 			PointerPos = Loc;
@@ -485,8 +493,15 @@ bool APlanetPlayerController::InputTouch(const FInputDeviceId DeviceId, uint32 H
 			SendKey(EKeys::LeftMouseButton, IE_Released);
 			break;
 		case EFinger::Look:
-			// No tap-to-click on the view: picking up and putting down are buttons of the "nearby" list
+			// Picking up and putting down are buttons of the "nearby" list; a quick tap on a board starts writing on it
 			PinchDist = 0.f;
+			if (!F->bMoved && FPlatformTime::Seconds() - F->T0 < 0.35)
+			{
+				if (APlanetCharacter* Me = Cast<APlanetCharacter>(GetPawn()))
+				{
+					if (Me->ClickBoardAt(Loc.X, Loc.Y)) PlanetAudio::Play2D(this, TEXT("Click"), 0.25f);
+				}
+			}
 			break;
 		}
 		Fingers.Remove(Handle);

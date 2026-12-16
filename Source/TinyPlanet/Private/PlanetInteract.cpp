@@ -1230,7 +1230,9 @@ void APlanetBoard::UpdateTypedGlow()
 	// grey. A soft glow of its own keeps it readable by day; at night it fades back to a faint glow.
 	if (!MID) return;
 	const float Night = Planet ? Planet->GetNightAt(SurfaceXf.GetLocation()) : 0.f;
-	MID->SetScalarParameterValue(TEXT("EmissiveStrength"), FMath::Lerp(3.f, 0.3f, FMath::SmoothStep(0.2f, 0.8f, Night)));
+	// a display lights itself: a little dimmer at night so it doesn't glare, but never dark
+	const float NightGlow = Spec.bScreen ? 1.4f : 0.3f;
+	MID->SetScalarParameterValue(TEXT("EmissiveStrength"), FMath::Lerp(Spec.bScreen ? 2.6f : 3.f, NightGlow, FMath::SmoothStep(0.2f, 0.8f, Night)));
 }
 
 void APlanetBoard::Init(APlanetWorld* InPlanet, const FSpec& InSpec, const FTransform& Surface, const FTransform& CameraXf,
@@ -1265,8 +1267,9 @@ void APlanetBoard::Init(APlanetWorld* InPlanet, const FSpec& InSpec, const FTran
 	MID->SetTextureParameterValue(TEXT("Tex"), RT);
 	MID->SetVectorParameterValue(TEXT("Tint"), FLinearColor::White);
 	MID->SetScalarParameterValue(TEXT("EmissiveStrength"), Spec.bChalk ? 0.1f : 0.16f);
-	MID->SetScalarParameterValue(TEXT("Roughness"), Spec.bChalk ? 0.95f : (Spec.bRuled ? 0.8f : 0.3f));
-	MID->SetScalarParameterValue(TEXT("Specular"), Spec.bChalk ? 0.2f : 0.5f);
+	// a display is matte (an anti-glare panel): a glossy one turns into a grey mirror of the sky when seen at an angle
+	MID->SetScalarParameterValue(TEXT("Roughness"), Spec.bChalk || Spec.bScreen ? 0.95f : (Spec.bRuled ? 0.8f : 0.3f));
+	MID->SetScalarParameterValue(TEXT("Specular"), Spec.bScreen ? 0.05f : (Spec.bChalk ? 0.2f : 0.5f));
 	MID->SetScalarParameterValue(TEXT("SkyOcclusion"), Planet ? Planet->GetIndoorSkyOcclusion(SurfaceXf.GetLocation()) : 1.f);
 	SurfaceComp = AddMesh(R, MakeQuad(this, Spec.Size.X, Spec.Size.Y, BoardMat), MID, false);
 	SurfaceComp->SetRelativeLocation(FVector(0.05f, 0.f, 0.f));

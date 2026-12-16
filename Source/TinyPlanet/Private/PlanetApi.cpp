@@ -37,6 +37,9 @@
 #include "Misc/FileHelper.h"
 #include "Serialization/JsonSerializer.h"
 #include "UnrealClient.h"
+#include "Engine/GameViewportClient.h"
+#include "Framework/Application/SlateApplication.h"
+#include "Widgets/SViewport.h"
 
 /** Things an API call asked to keep going for a while (see APlanetCharacter::ApiTick). */
 struct FPlanetApiDrive
@@ -1924,7 +1927,7 @@ const TArray<FPlanetApi::FCommand>& FPlanetApi::Commands()
 		return true;
 	});
 	Add(TEXT("board_type"), G, TEXT("target text"), TEXT("target? text? append? clear?"),
-		TEXT("打字板（院子公告栏、车库留言板、海边告示牌、露台留言板）：给 text 就把板上的字换成它（\\n 换行，支持中文，最多 4000 字）；append=true 接在后面另起一行；clear=true 擦掉；都不给就读出板上的字。字会自动换行，太多时自动缩小。不给 target = 最近的打字板"),
+		TEXT("打字板（院子公告栏、车库留言板、海边告示牌、露台留言板、备忘屏 1–3）：给 text 就把板上的字换成它（\\n 换行，支持中文，最多 4000 字）；append=true 接在后面另起一行；clear=true 擦掉；都不给就读出板上的字。字会自动换行，太多时自动缩小。不给 target = 最近的打字板"),
 		[](FCtx& C)
 	{
 		auto IsTypedBoard = [](APlanetInteractable* X) { const APlanetBoard* B = Cast<APlanetBoard>(X); return B && B->IsTyped(); };
@@ -2187,6 +2190,37 @@ const TArray<FPlanetApi::FCommand>& FPlanetApi::Commands()
 		}, Hold, false);
 		C.Out->SetNumberField(TEXT("x"), At.X);
 		C.Out->SetNumberField(TEXT("y"), At.Y);
+		return true;
+	});
+	Add(TEXT("click"), G, TEXT("x y"), TEXT("x? y? button?"),
+		TEXT("模拟鼠标在画面上点一下（走 Slate，和真点一样：会点到文字框、按钮或者 3D 画面）：x、y 是画面像素坐标，不给就是画面中心；button = left（默认）/ right"), [](FCtx& C)
+	{
+		UGameViewportClient* VC = C.World->GetGameViewport();
+		TSharedPtr<SViewport> VW = VC ? VC->GetGameViewportWidget() : nullptr;
+		if (!VW.IsValid() || !FSlateApplication::IsInitialized()) return C.Fail(TEXT("没有游戏画面"));
+		int32 PX = 0, PY = 0;
+		C.PC->GetViewportSize(PX, PY);
+		const FVector2D Pixel(C.Num(TEXT("x"), PX * 0.5), C.Num(TEXT("y"), PY * 0.5));
+		const FGeometry& Geo = VW->GetCachedGeometry();
+		const FVector2D LocalSize = FVector2D(Geo.GetLocalSize());
+		const FVector2D Local(Pixel.X * LocalSize.X / FMath::Max(PX, 1), Pixel.Y * LocalSize.Y / FMath::Max(PY, 1));
+		const FVector2D Abs = FVector2D(Geo.LocalToAbsolute(Local));
+		const FKey Button = C.Str(TEXT("button"), TEXT("left")) == TEXT("right") ? EKeys::RightMouseButton : EKeys::LeftMouseButton;
+		FSlateApplication& App = FSlateApplication::Get();
+		const FPointerEvent Move(App.CursorPointerIndex, Abs, Abs, TSet<FKey>(), EKeys::Invalid, 0.f, FModifierKeysState());
+		App.ProcessMouseMoveEvent(Move);
+		const FPointerEvent Down(App.CursorPointerIndex, Abs, Abs, TSet<FKey>({ Button }), Button, 0.f, FModifierKeysState());
+		App.ProcessMouseButtonDownEvent(nullptr, Down);
+		// Let go a moment later, so the game sees a whole frame with the button down
+		FTimerHandle Handle;
+		C.World->GetTimerManager().SetTimer(Handle, [Abs, Button]()
+		{
+			if (!FSlateApplication::IsInitialized()) return;
+			FSlateApplication& A = FSlateApplication::Get();
+			A.ProcessMouseButtonUpEvent(FPointerEvent(A.CursorPointerIndex, Abs, Abs, TSet<FKey>(), Button, 0.f, FModifierKeysState()));
+		}, 0.08f, false);
+		C.Out->SetNumberField(TEXT("x"), Pixel.X);
+		C.Out->SetNumberField(TEXT("y"), Pixel.Y);
 		return true;
 	});
 	Add(TEXT("mouse"), G, TEXT("dx dy"), TEXT("dx? dy?"),
