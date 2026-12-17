@@ -214,7 +214,6 @@ void APlanetPlayerController::LayoutTouch()
 	}
 
 	const APlanetVehicle* V = C ? C->GetDrivenVehicle() : nullptr;
-	const FString Noun = V ? V->GetNoun() : FString();
 
 	// ---- Nearby: what is in reach and what you can do with it, without aiming ----
 	if (C && !V)
@@ -284,28 +283,27 @@ void APlanetPlayerController::LayoutTouch()
 			}
 			if (const APlanetVehicle* Car = bSeated ? nullptr : C->GetEnterableVehicle())
 			{
-				const FString N = Car->GetNoun();
-				Name(N == TEXT("boat") ? TEXT("小船") : N == TEXT("plane") ? TEXT("飞机") : TEXT("汽车"));
-				Chip(TEXT("Drive"), N == TEXT("boat") ? TEXT("开船") : N == TEXT("plane") ? TEXT("开飞机") : TEXT("驾驶"), EKeys::E, nullptr, true, true);
+				Name(Car->GetDisplayName());
+				Chip(TEXT("Drive"), Car->GetEnterVerb(), EKeys::E, nullptr, true, true);
 				NextRow();
 			}
 		}
 	}
 
-	const bool bPlane = Noun == TEXT("plane"), bBoat = Noun == TEXT("boat");
 	FString JumpLabel = TEXT("跳"), UseLabel = TEXT("用"), DashLabel = TEXT("冲");
 	if (V)
 	{
-		JumpLabel = bPlane ? TEXT("拉升") : bBoat ? TEXT("熄火") : TEXT("手刹");
-		UseLabel = bPlane ? TEXT("下飞机") : bBoat ? TEXT("下船") : TEXT("下车");
-		DashLabel = bPlane ? TEXT("加力") : TEXT("加速");
+		JumpLabel = V->GetJumpLabel();
+		UseLabel = V->GetExitVerb();
+		DashLabel = V->GetBoostLabel();
 	}
 	else if (C && C->IsSeated()) JumpLabel = TEXT("起身");
 	Round("Jump", JumpLabel, EKeys::SpaceBar, RX - 13.f * U, H - 17.f * U, 10.f, true);
 	if (V) Round("Use", UseLabel, EKeys::E, RX - 33.f * U, H - 10.f * U, 7.f);   // on foot the "nearby" list has the actions
 	Round("Dash", DashLabel, EKeys::LeftShift, RX - 11.f * U, H - 40.f * U, 6.5f);
-	const bool bDown = bPlane || (C && !V && (C->IsFlyingMode() || C->bJetting || C->GlideBlend > 0.3f));
-	if (bDown) Round("Down", bPlane ? TEXT("俯冲") : TEXT("降"), EKeys::LeftControl, RX - 29.f * U, H - 30.f * U, 6.5f);
+	const TCHAR* VDown = V ? V->GetDownLabel() : nullptr;
+	const bool bDown = VDown || (C && !V && (C->IsFlyingMode() || C->bJetting || C->GlideBlend > 0.3f));
+	if (bDown) Round("Down", VDown ? VDown : TEXT("降"), EKeys::LeftControl, RX - 29.f * U, H - 30.f * U, 6.5f);
 	if (!V)
 	{
 		Round("Fly", C && C->IsFlyingMode() ? TEXT("落地") : TEXT("飞"), EKeys::F, RX - 47.f * U, H - 21.f * U, 5.5f);

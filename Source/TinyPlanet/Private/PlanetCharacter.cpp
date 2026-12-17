@@ -489,7 +489,7 @@ void APlanetCharacter::VerticalFly(const FInputActionValue& Value)
 {
 	VerticalInput = Value.Get<float>();
 	if (IsOnRocket()) { VerticalInput = 0.f; return; }
-	if (DrivenCar) { DrivenCar->SetLift(bMapOpen ? 0.f : VerticalInput); return; }   // the plane: Space climbs, Ctrl dives
+	if (DrivenCar) { DrivenCar->SetLift(bMapOpen ? 0.f : VerticalInput); return; }   // plane / balloon / sub: Space up, Ctrl down
 	if (!IsFlyingMode()) return;
 
 	const FVector Up = -GetCharacterMovement()->GetGravityDirection();
@@ -746,9 +746,9 @@ APlanetVehicle* APlanetCharacter::FindNearbyVehicle() const
 	if (!P) return nullptr;
 	APlanetVehicle* Best = nullptr;
 	float BestDist = BIG_NUMBER;
-	for (APlanetVehicle* V : { static_cast<APlanetVehicle*>(P->GetCar()), static_cast<APlanetVehicle*>(P->GetBoat()), static_cast<APlanetVehicle*>(P->GetPlane()) })
+	for (APlanetVehicle* V : P->GetVehicles())
 	{
-		if (!V || V->GetDriver()) continue;
+		if (V->GetDriver()) continue;
 		const float Dist = FVector::Dist(V->GetActorLocation(), GetActorLocation());
 		if (Dist < V->GetEnterRadius() && Dist < BestDist) { Best = V; BestDist = Dist; }
 	}
@@ -805,7 +805,7 @@ void APlanetCharacter::MoveStopped(const FInputActionValue& Value)
 
 void APlanetCharacter::EnterCar(APlanetVehicle* Car)
 {
-	if (Car && !DrivenCar) PlanetAudio::Play(this, TEXT("DoorClose"), Car->GetActorLocation(), 0.45f, 1.25f, 2000.f);
+	if (Car && !DrivenCar && Car->HasDoors()) PlanetAudio::Play(this, TEXT("DoorClose"), Car->GetActorLocation(), 0.45f, 1.25f, 2000.f);
 	LeaveInteractions();
 	DrivenCar = Car;
 	bSwimming = false;
@@ -845,7 +845,7 @@ void APlanetCharacter::EnterCar(APlanetVehicle* Car)
 
 void APlanetCharacter::ExitCar()
 {
-	if (DrivenCar) PlanetAudio::Play(this, TEXT("DoorOpen"), DrivenCar->GetActorLocation(), 0.4f, 1.25f, 2000.f);
+	if (DrivenCar && DrivenCar->HasDoors()) PlanetAudio::Play(this, TEXT("DoorOpen"), DrivenCar->GetActorLocation(), 0.4f, 1.25f, 2000.f);
 	APlanetVehicle* Car = DrivenCar;
 	if (!Car) return;
 	UCapsuleComponent* Cap = GetCapsuleComponent();
@@ -1139,20 +1139,6 @@ void APlanetCharacter::Tick(float DeltaSeconds)
 	ElbowL->SetRelativeRotation(FMath::RInterpTo(ElbowL->GetRelativeRotation(), FRotator(ElbowT, 0, 0), DeltaSeconds, 10.f));
 	ElbowR->SetRelativeRotation(FMath::RInterpTo(ElbowR->GetRelativeRotation(), FRotator(ElbowT, 0, 0), DeltaSeconds, 10.f));
 
-	// Sitting at the helm of an open vehicle: legs forward, hands on the wheel
-	if (DrivenCar && DrivenCar->ShowsDriver())
-	{
-		// Set outright: the walk cycle above would otherwise keep pulling the joints back
-		LegL->SetRelativeRotation(FRotator(80.f, 0, -4.f));
-		LegR->SetRelativeRotation(FRotator(80.f, 0, 4.f));
-		KneeL->SetRelativeRotation(FRotator(-100.f, 0, 0));
-		KneeR->SetRelativeRotation(FRotator(-100.f, 0, 0));
-		ArmL->SetRelativeRotation(FRotator(46.f, 0, 7.f));
-		ArmR->SetRelativeRotation(FRotator(46.f, 0, -7.f));
-		ElbowL->SetRelativeRotation(FRotator(44.f, 0, 0));
-		ElbowR->SetRelativeRotation(FRotator(44.f, 0, 0));
-		for (UStaticMeshComponent* F : Flames) F->SetVisibility(false);
-	}
 
 	// Body bob and lean
 	const float Bob = bAir ? FMath::Sin(GetGameTimeSinceCreation() * 2.f) * 3.f : FMath::Abs(FMath::Sin(WalkPhase)) * 4.f * FMath::Min(SpeedAlpha, 1.f);
@@ -1170,6 +1156,7 @@ void APlanetCharacter::Tick(float DeltaSeconds)
 	}
 	const float Lean = bFlying ? FMath::Clamp(GroundSpeed / FlySpeed, 0.f, 1.5f) * -18.f : SpeedAlpha * -6.f;
 	BodyPivot->SetRelativeRotation(FMath::RInterpTo(BodyPivot->GetRelativeRotation(), FRotator(Lean, 0.f, 0.f), DeltaSeconds, 6.f));
+	if (DrivenCar && DrivenCar->ShowsDriver()) PoseRiding(DeltaSeconds);
 
 	// Climbing: hands reach up the rock in turn, feet push
 	if (bClimbing)
@@ -1222,7 +1209,7 @@ void APlanetCharacter::Tick(float DeltaSeconds)
 			// Flying high over such a small planet a level camera sees only sky: tilt it down with the altitude
 			// (towards the horizon below) while the mouse is left alone
 			LookIdleTime += DeltaSeconds;
-			if (Cast<APlanetPlane>(DrivenCar) && LookIdleTime > 1.5f)
+			if (DrivenCar->TiltsCameraWithAltitude() && LookIdleTime > 1.5f)
 			{
 				const APlanetWorld* PW = GetPlanetMovement() ? GetPlanetMovement()->GetPlanet() : nullptr;
 				const float R = PW ? PW->GetRadius() : 15000.f;
@@ -1244,6 +1231,7 @@ void APlanetCharacter::Tick(float DeltaSeconds)
 
 	TickFlinch(DeltaSeconds);
 	UpdateFirstPersonCamera(DeltaSeconds);
+	UpdateUnderwaterView();
 	UpdateSkinnedBody();
 }
 

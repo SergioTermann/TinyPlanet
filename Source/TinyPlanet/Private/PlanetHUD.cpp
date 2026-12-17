@@ -154,28 +154,9 @@ void APlanetHUD::DrawHUD()
 		}
 		if (const APlanetVehicle* Car = C->GetDrivenVehicle())
 		{
-			const FString Noun = Car->GetNoun();
-			const bool bBoat = Noun == TEXT("boat"), bPlane = Noun == TEXT("plane");
-			if (bPlane)
-			{
-				Text(FString::Printf(TEXT("%s%s · 速度 %.0f km/h · 高度 %.0f m"), Car->IsAirborne() ? TEXT("飞行中") : TEXT("开飞机（地面滑行）"),
-					C->IsSprinting() ? TEXT(" +加力") : TEXT(""), Car->GetSpeedKmh(), Car->GetAltitudeMeters()), X, Y, 11.5f, Accent, true); Y += Line;
-			}
-			else
-			{
-				Text(FString::Printf(TEXT("%s%s · 速度 %.0f km/h"), bBoat ? TEXT("开船") : TEXT("驾驶"), C->IsSprinting() ? TEXT(" +加速") : TEXT(""), Car->GetSpeedKmh()), X, Y, 11.5f, Accent, true); Y += Line;
-			}
+			Text(Car->GetStatusLine(C->IsSprinting()), X, Y, 11.5f, Accent, true); Y += Line;
 			Text(Clock, X, Y, 10.5f, Soft); Y += Line;
-			if (bTouch)
-			{
-				Text(bPlane ? TEXT("摇杆 上 / 下 加速·减速、左右转弯 · 拉升（54 km/h 以上离地）· 俯冲 · 加力")
-				     : bBoat ? TEXT("摇杆 油门 / 倒车、左右转舵 · 加速 全速 · 下船（在码头或岸边）")
-				           : TEXT("摇杆 油门·刹车 / 倒车、左右转向 · 加速 · 手刹"), X, Y, 10.5f, Soft);
-			}
-			else
-			Text(bPlane ? TEXT("W/S 加速 / 减速 · A/D 转弯 · 空格 拉升（54 km/h 以上离地）· Ctrl 俯冲 · Shift 加力 · 慢下来就降落 · E 下飞机（空中跳下去会开滑翔翼）")
-			     : bBoat ? TEXT("W/S 油门 / 倒车 · A/D 舵 · Shift 全速 · 空格 熄火 · E 下船（在码头或岸边）")
-			           : TEXT("W/S 油门·刹车 / 倒车 · A/D 转向 · Shift 加速 · 空格 手刹 · E 下车"), X, Y, 10.5f, Soft);
+			Text(Car->GetHelpLine(bTouch), X, Y, 10.5f, Soft);
 		}
 		else if (const APlanetRocket* Ride = Cast<APlanetRocket>(C->RocketRide.Get()))
 		{
@@ -317,8 +298,7 @@ void APlanetHUD::DrawPrompt(const APlanetCharacter* C)
 	}
 	else if (const APlanetVehicle* V = C->GetEnterableVehicle())
 	{
-		const FString Noun = V->GetNoun();
-		Lines.Add(Noun == TEXT("boat") ? TEXT("[E] 开船") : Noun == TEXT("plane") ? TEXT("[E] 开飞机") : TEXT("[E] 驾驶汽车"));
+		Lines.Add(FString::Printf(TEXT("%s   [E] %s"), V->GetDisplayName(), V->GetEnterVerb()));
 	}
 	if (Lines.Num() == 0) return;
 

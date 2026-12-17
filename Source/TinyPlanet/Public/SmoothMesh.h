@@ -285,7 +285,29 @@ inline void Tube(FB& B, const TArray<FVector>& Pts, const TArray<FVector>& Outs,
 	Loft(B, Ks, NU, 3);
 }
 
+/** A ring tube of radius r around C, radius R, in the plane of A and B (a whole ring, or the arc A0..A1 degrees). */
+inline void Torus(FB& M, const FVector& C, const FVector& A, const FVector& B, float R, float r, int32 NMaj = 40, int32 NMin = 8,
+	float A0 = 0.f, float A1 = 360.f)
+{
+	const FVector N = FVector::CrossProduct(A, B).GetSafeNormal();
+	TArray<FVector> G;
+	const int32 Rows = NMaj + 1;
+	for (int32 i = 0; i < Rows; ++i)
+	{
+		const float a = FMath::DegreesToRadians(FMath::Lerp(A0, A1, float(i) / NMaj));
+		const FVector Dir = A * FMath::Cos(a) + B * FMath::Sin(a);
+		const FVector Ctr = C + Dir * R;
+		for (int32 j = 0; j < NMin; ++j)
+		{
+			const float b = 2.f * PI * j / NMin;
+			G.Add(Ctr + Dir * r * FMath::Cos(b) + N * r * FMath::Sin(b));
+		}
+	}
+	Surface(M, G, NMin, Rows);
+}
+
 inline TArray<float> Fill(int32 Num, float V) { TArray<float> A; A.Init(V, Num); return A; }
+inline TArray<FVector> FillV(int32 Num, const FVector& V) { TArray<FVector> A; A.Init(V, Num); return A; }
 
 inline float Piecewise(const TArray<FVector2D>& T, float X)
 {

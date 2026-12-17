@@ -37,6 +37,25 @@ public:
 	virtual float GetEnterRadius() const override { return 560.f; }
 	virtual float GetChaseDistance() const override { return 1600.f; }
 	virtual const TCHAR* GetNoun() const override { return TEXT("plane"); }
+	virtual const TCHAR* GetDisplayName() const override { return TEXT("飞机"); }
+	virtual const TCHAR* GetEnterVerb() const override { return TEXT("开飞机"); }
+	virtual const TCHAR* GetExitVerb() const override { return TEXT("下飞机"); }
+	virtual const TCHAR* GetJumpLabel() const override { return TEXT("拉升"); }
+	virtual const TCHAR* GetBoostLabel() const override { return TEXT("加力"); }
+	virtual const TCHAR* GetDownLabel() const override { return TEXT("俯冲"); }
+	virtual FString GetStatusLine(bool bSprinting) const override
+	{
+		return FString::Printf(TEXT("%s%s · 速度 %.0f km/h · 高度 %.0f m"), bAirborne ? TEXT("飞行中") : TEXT("开飞机（地面滑行）"),
+			bSprinting ? TEXT(" +加力") : TEXT(""), GetSpeedKmh(), GetAltitudeMeters());
+	}
+	virtual const TCHAR* GetHelpLine(bool bTouch) const override
+	{
+		return bTouch ? TEXT("摇杆 上 / 下 加速·减速、左右转弯 · 拉升（54 km/h 以上离地）· 俯冲 · 加力")
+		              : TEXT("W/S 加速 / 减速 · A/D 转弯 · 空格 拉升（54 km/h 以上离地）· Ctrl 俯冲 · Shift 加力 · 慢下来就降落 · E 下飞机（空中跳下去会开滑翔翼）");
+	}
+	virtual bool UsesLift() const override { return true; }
+	virtual bool TiltsCameraWithAltitude() const override { return true; }
+	virtual float GetStandOff() const override { return HalfWidth + 150.f; }
 	virtual bool IsAirborne() const override { return bAirborne; }
 	virtual float GetAltitudeMeters() const override { return Altitude * 0.01f; }
 

@@ -217,6 +217,9 @@ void APlanetCharacter::SwitchUser()
 void APlanetCharacter::ReloadForUser()
 {
 	ReloadAt = 0.0;
+	// The login screen told the game window to ignore input (UI only); the window outlives the level, so hand
+	// the input back first
+	if (APlayerController* PC = Cast<APlayerController>(Controller)) PC->SetInputMode(FInputModeGameOnly());
 	UE_LOG(LogTemp, Log, TEXT("TinyPlanet: building the level again for %s"), PlanetUser::IsLoggedIn() ? TEXT("whoever just logged in") : TEXT("the login screen"));
 	UGameplayStatics::OpenLevel(this, FName(*UGameplayStatics::GetCurrentLevelName(this, true)));
 }
@@ -234,6 +237,7 @@ bool APlanetCharacter::TickLogin()
 		if (!bNoteShown)
 		{
 			bNoteShown = true;
+			SetCursorMode(IsPanelOpen());   // the game has the input again (see ReloadForUser)
 			const FString Note = PlanetUser::TakeNote();
 			Toast(Note.IsEmpty() ? FString::Printf(TEXT("这是 %s 的星球"), *PlanetUser::GetName()) : Note);
 		}

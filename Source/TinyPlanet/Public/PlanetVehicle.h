@@ -5,9 +5,22 @@
 #include "PlanetVehicle.generated.h"
 
 class APlanetWorld;
+class UMaterialInterface;
+class UMaterialInstanceDynamic;
+class UStaticMeshComponent;
+struct FLowPolyMeshBuilder;
+
+/** How the driver's body is posed while aboard. */
+enum class ERiderPose : uint8
+{
+	Hidden,   // inside (the car)
+	Sit,      // at a helm or wheel, legs forward
+	Pedal,    // on the bike: feet follow the pedals, hands on the bars (GetRiderTargets)
+	Stand,    // in the balloon's basket, hands on the rim (GetRiderTargets)
+};
 
 /**
- * Something the player can get into with E and drive: the car, the boat or the plane.
+ * Something the player can get into with E and drive: the car, the boat, the plane, the bike, the balloon, the submarine.
  * The character only talks to this interface (input, entering, getting out).
  */
 UCLASS(Abstract)
@@ -55,8 +68,41 @@ public:
 	virtual bool IsAirborne() const { return false; }
 	/** Height above sea level, for the HUD (only the plane reports one). */
 	virtual float GetAltitudeMeters() const { return 0.f; }
-	/** "car" / "boat" / "plane" for the HUD. */
+	/** "car" / "boat" / "plane" / "bike" / "balloon" / "sub": the API's id. */
 	virtual const TCHAR* GetNoun() const { return TEXT("vehicle"); }
+
+	// ---- Words and buttons for the HUD and the touch screen ----
+	/** 汽车 / 小船 / 飞机 ... */
+	virtual const TCHAR* GetDisplayName() const { return TEXT("汽车"); }
+	/** What E does next to it: 驾驶 / 开船 / 骑车 ... */
+	virtual const TCHAR* GetEnterVerb() const { return TEXT("驾驶"); }
+	/** What E does aboard: 下车 / 下船 ... */
+	virtual const TCHAR* GetExitVerb() const { return TEXT("下车"); }
+	/** The HUD's first line while driving it. */
+	virtual FString GetStatusLine(bool bSprinting) const;
+	/** The key help under it (touch: the on-screen controls). */
+	virtual const TCHAR* GetHelpLine(bool bTouch) const;
+	/** Touch buttons: Space, Shift, and Ctrl (null = no Ctrl button). */
+	virtual const TCHAR* GetJumpLabel() const { return TEXT("手刹"); }
+	virtual const TCHAR* GetBoostLabel() const { return TEXT("加速"); }
+	virtual const TCHAR* GetDownLabel() const { return nullptr; }
+	/** Space / Ctrl move it up and down (the API reports lift, altitude or depth). */
+	virtual bool UsesLift() const { return false; }
+	/** Below the sea surface (cm), for the submarine. */
+	virtual float GetDepthMeters() const { return 0.f; }
+	/** High above such a small planet the chase camera tilts down towards it while the mouse is left alone. */
+	virtual bool TiltsCameraWithAltitude() const { return false; }
+	/** Getting in and out slams a door. */
+	virtual bool HasDoors() const { return true; }
+	/** Lives on the water (teleporting to it puts you in the water beside it). */
+	virtual bool IsWaterCraft() const { return false; }
+	/** How far beside it to stand when teleporting there. */
+	virtual float GetStandOff() const { return 240.f; }
+
+	// ---- The driver's pose ----
+	virtual ERiderPose GetRiderPose() const { return ShowsDriver() ? ERiderPose::Sit : ERiderPose::Hidden; }
+	/** World targets for the ankles and hands, and how far the body leans forward (degrees), for Pedal / Stand. */
+	virtual bool GetRiderTargets(FVector& AnkleL, FVector& AnkleR, FVector& HandL, FVector& HandR, float& Lean) const { return false; }
 
 	/** Puts it back where it started (the garage, the dock), standing still. The driver, if any, comes along. */
 	void ReturnToStart()
@@ -78,6 +124,15 @@ public:
 	float GetDistanceFromStart() const { return bHasStart ? FVector::Dist(StartAt.GetLocation(), GetActorLocation()) : 0.f; }
 
 protected:
+	/** A lit material (M_Lit, or M_Glass when Opacity < 1) owned by this vehicle. */
+	UMaterialInstanceDynamic* MakeMat(const FLinearColor& Color, float Roughness, float Metallic,
+		const FLinearColor& Emissive = FLinearColor::Black, float Opacity = 1.f);
+	/** One mesh component per non-empty builder (Mats[i] goes with Builders[i]), attached to Parent. NoShadow: bit i = no shadow. */
+	void AddMeshParts(const TArray<FLowPolyMeshBuilder>& Builders, const TArray<UMaterialInterface*>& Mats, USceneComponent* Parent, uint32 NoShadow = 0);
+	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> MeshParts;
+	/** Ground / sea checks shared by the new vehicles: the point on the ground under Pos and its normal (traced, terrain if nothing hit). */
+	bool TraceDown(const FVector& Pos, const FVector& Up, float Above, float Below, FHitResult& Hit) const;
+
 	/** The engine's sound: a loop (Name in /Game/Audio) that idles while someone is at the wheel and rises with
 	 *  speed (TopSpeed, cm/s) and throttle. Call every tick. */
 	void TickEngineSound(float DeltaSeconds, const TCHAR* Name, float TopSpeed, float Volume = 0.55f);

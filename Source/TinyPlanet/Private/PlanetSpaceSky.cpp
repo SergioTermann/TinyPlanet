@@ -9,7 +9,7 @@
 namespace
 {
 	/** Fractal noise, roughly 0..1. */
-	float Fbm(const FVector& P, int32 Octaves)
+	float SkyFbm(const FVector& P, int32 Octaves)
 	{
 		float Sum = 0.f, Amp = 0.5f, Norm = 0.f;
 		FVector Q = P;
@@ -51,15 +51,15 @@ namespace
 		};
 		// A deep blue night rather than a flat black
 		FLinearColor C(0.004f, 0.006f, 0.016f);
-		C += FLinearColor(0.003f, 0.004f, 0.012f) * Fbm(D * 1.5f, 3);
+		C += FLinearColor(0.003f, 0.004f, 0.012f) * SkyFbm(D * 1.5f, 3);
 
 		// Galactic band: a soft milky glow, clumpy along its length, split by a dark dust lane, brightest at the core
 		const float B = FVector::DotProduct(D, GalaxyNormal);
-		const float Wobble = (Fbm(D * 3.f + FVector(40.f), 3) - 0.5f) * 0.08f;
+		const float Wobble = (SkyFbm(D * 3.f + FVector(40.f), 3) - 0.5f) * 0.08f;
 		const float Band = FMath::Exp(-FMath::Square((B + Wobble) / 0.16f));
-		const float Clump = Fbm(D * 7.f, 4);
+		const float Clump = SkyFbm(D * 7.f, 4);
 		const float Core = FMath::Exp(-FMath::Square(FMath::Acos(FMath::Clamp(FVector::DotProduct(D, GalaxyCore), -1.f, 1.f)) / 0.7f));
-		const float Dust = 1.f - 0.75f * FMath::Exp(-FMath::Square((B - Wobble * 0.6f + 0.01f) / 0.035f)) * Fbm(D * 9.f + FVector(11.f), 3);
+		const float Dust = 1.f - 0.75f * FMath::Exp(-FMath::Square((B - Wobble * 0.6f + 0.01f) / 0.035f)) * SkyFbm(D * 9.f + FVector(11.f), 3);
 		C += (FLinearColor(0.07f, 0.065f, 0.075f) * (0.35f + 1.3f * Clump) * Band + FLinearColor(0.22f, 0.15f, 0.09f) * Core * Band * (0.6f + 0.8f * Clump)) * Dust;
 
 		// Coloured nebulae: soft blobs torn into wisps by noise
@@ -68,8 +68,8 @@ namespace
 			const float Ang = FMath::Acos(FMath::Clamp(FVector::DotProduct(D, N.Dir), -1.f, 1.f));
 			if (Ang > N.Size * 2.6f) continue;
 			const float Fall = FMath::Exp(-FMath::Square(Ang / N.Size));
-			const float Wisp = FMath::Pow(Fbm(D * 5.f + FVector(N.Seed), 5), 2.2f) * 2.4f;
-			const float Hot = FMath::Exp(-FMath::Square(Ang / (N.Size * 0.3f))) * Fbm(D * 11.f + FVector(N.Seed * 2.f), 3);
+			const float Wisp = FMath::Pow(SkyFbm(D * 5.f + FVector(N.Seed), 5), 2.2f) * 2.4f;
+			const float Hot = FMath::Exp(-FMath::Square(Ang / (N.Size * 0.3f))) * SkyFbm(D * 11.f + FVector(N.Seed * 2.f), 3);
 			C += N.Col * Fall * Wisp + FLinearColor(0.12f, 0.1f, 0.12f) * Hot * Fall * 0.6f;
 		}
 
@@ -196,8 +196,8 @@ void APlanetWorld::BuildStars()
 		{
 			const float Z = FMath::Sqrt(FMath::Max(0.f, 1.f - X * X - Y * Y));
 			const FVector P(X, Y, Z);
-			const float Maria = FMath::SmoothStep(0.48f, 0.58f, Fbm(P * 1.5f + FVector(3.1f, 7.7f, 1.3f), 4));
-			const float Grain = Fbm(P * 7.f + FVector(1.7f, 0.4f, 5.2f), 3);
+			const float Maria = FMath::SmoothStep(0.48f, 0.58f, SkyFbm(P * 1.5f + FVector(3.1f, 7.7f, 1.3f), 4));
+			const float Grain = SkyFbm(P * 7.f + FVector(1.7f, 0.4f, 5.2f), 3);
 			const float B = (0.7f + 0.3f * Z) * FMath::Lerp(1.f, 0.5f, Maria) * (0.88f + 0.24f * Grain);
 			return Tint * B;
 		};

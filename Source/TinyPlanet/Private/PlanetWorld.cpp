@@ -1659,6 +1659,9 @@ void APlanetWorld::BeginPlay()
 	SpawnCar();
 	SpawnBoat();
 	SpawnPlane();
+	SpawnBike();
+	SpawnBalloon();
+	SpawnSub();
 	SpawnSkyDeck();
 	SpawnHomeInteractables();
 	SpawnInfoScreen();

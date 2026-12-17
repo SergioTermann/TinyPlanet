@@ -34,6 +34,16 @@ public:
 	virtual bool ShowsDriver() const override { return true; }
 	virtual float GetEnterRadius() const override { return 480.f; }
 	virtual const TCHAR* GetNoun() const override { return TEXT("boat"); }
+	virtual const TCHAR* GetDisplayName() const override { return TEXT("小船"); }
+	virtual const TCHAR* GetEnterVerb() const override { return TEXT("开船"); }
+	virtual const TCHAR* GetExitVerb() const override { return TEXT("下船"); }
+	virtual const TCHAR* GetJumpLabel() const override { return TEXT("熄火"); }
+	virtual const TCHAR* GetHelpLine(bool bTouch) const override
+	{
+		return bTouch ? TEXT("摇杆 油门 / 倒车、左右转舵 · 加速 全速 · 下船（在码头或岸边）")
+		              : TEXT("W/S 油门 / 倒车 · A/D 舵 · Shift 全速 · 空格 熄火 · E 下船（在码头或岸边）");
+	}
+	virtual bool IsWaterCraft() const override { return true; }
 
 	static constexpr float HalfLength = 225.f;
 	static constexpr float HalfBeam = 90.f;

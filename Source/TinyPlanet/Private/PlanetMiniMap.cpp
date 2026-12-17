@@ -16,6 +16,9 @@
 #include "PlanetCar.h"
 #include "PlanetBoat.h"
 #include "PlanetPlane.h"
+#include "PlanetBike.h"
+#include "PlanetBalloon.h"
+#include "PlanetSub.h"
 #include "PlanetHomeKit.h"
 #include "PlanetFont.h"
 #include "Engine/Canvas.h"
@@ -564,6 +567,20 @@ void APlanetHUD::DrawMiniMap(APlanetWorld* Planet, const APlanetCharacter* C)
 	};
 	Vehicle(Planet->GetCar(), FLinearColor(0.95f, 0.3f, 0.22f), 450.f, 190.f, false);
 	Vehicle(Planet->GetBoat(), FLinearColor(0.97f, 0.97f, 0.94f), 520.f, 200.f, true);
+	Vehicle(Planet->GetBike(), FLinearColor(0.45f, 0.9f, 0.55f), 200.f, 70.f, false);
+	Vehicle(Planet->GetSub(), FLinearColor(1.f, 0.78f, 0.1f), 380.f, 150.f, true);
+	// The balloon: a round dot in its colours
+	if (const AActor* Bl = Planet->GetBalloon(); Bl && Bl != Driven)
+	{
+		const FVector2D P = WorldToScreen(Bl->GetActorLocation());
+		if (Inside(P, 7.f * S))
+		{
+			const float R = FMath::Max(APlanetBalloon::EnvelopeR * K, 4.5f * S);
+			Disc(P, R + 1.5f * S, FLinearColor(0.f, 0.f, 0.f, 0.7f), 16);
+			Disc(P, R, FLinearColor(0.95f, 0.35f, 0.2f), 16);
+			Disc(P, R * 0.45f, FLinearColor(0.98f, 0.85f, 0.55f), 12);
+		}
+	}
 	// The plane: a little cross (fuselage, wing, tail) in its colours
 	if (const AActor* Pl = Planet->GetPlane(); Pl && Pl != Driven)
 	{

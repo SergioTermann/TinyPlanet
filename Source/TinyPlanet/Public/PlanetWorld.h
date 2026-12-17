@@ -20,6 +20,10 @@ class UPointLightComponent;
 class APlanetCar;
 class APlanetBoat;
 class APlanetPlane;
+class APlanetBike;
+class APlanetBalloon;
+class APlanetSub;
+class APlanetVehicle;
 class APlanetSkyDeck;
 class APlanetRocketStation;
 class APlanetRocket;
@@ -135,6 +139,12 @@ public:
 	APlanetBoat* GetBoat() const { return Boat; }
 	/** The bush plane parked near the villa (spawned at play time; null in the editor). */
 	APlanetPlane* GetPlane() const { return Plane; }
+	/** The bike by the house, the hot-air balloon on its meadow, the little submarine at the dock (play time only). */
+	APlanetBike* GetBike() const { return Bicycle; }
+	APlanetBalloon* GetBalloon() const { return HotAirBalloon; }
+	APlanetSub* GetSub() const { return Submarine; }
+	/** Everything drivable on this planet (the ones that exist). */
+	TArray<APlanetVehicle*> GetVehicles() const;
 	APlanetSkyDeck* GetSkyDeck() const { return SkyDeck; }
 	/** A spot on the dock next to the boat, and the direction facing the boat. */
 	bool GetDockSpot(FVector& OutPos, FVector& OutFacing) const;
@@ -341,6 +351,12 @@ private:
 	UPROPERTY(Transient) TObjectPtr<APlanetBoat> Boat;
 	UPROPERTY(Transient) TObjectPtr<APlanetPlane> Plane;
 	void SpawnPlane();   // PlanetPlane.cpp
+	UPROPERTY(Transient) TObjectPtr<APlanetBike> Bicycle;
+	UPROPERTY(Transient) TObjectPtr<APlanetBalloon> HotAirBalloon;
+	UPROPERTY(Transient) TObjectPtr<APlanetSub> Submarine;
+	void SpawnBike();      // PlanetBike.cpp
+	void SpawnBalloon();   // PlanetBalloon.cpp
+	void SpawnSub();       // PlanetSub.cpp
 	UPROPERTY(Transient) TObjectPtr<APlanetSkyDeck> SkyDeck;
 	void SpawnSkyDeck();   // PlanetSkyDeck.cpp
 	void SpawnInfoScreen();   // PlanetInfoScreen.cpp: Beijing time and weather by the front door

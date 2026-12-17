@@ -5,6 +5,7 @@
 #include "HAL/FileManager.h"
 #include "HAL/PlatformFileManager.h"
 #include "HAL/PlatformTime.h"
+#include "Misc/CommandLine.h"
 #include "Misc/ConfigCacheIni.h"
 #include "Misc/DateTime.h"
 #include "Misc/FileHelper.h"
@@ -350,6 +351,7 @@ bool TryAutoLogin()
 	if (S.bAutoTried) return S.Current != INDEX_NONE;
 	S.bAutoTried = true;
 	Load();
+	if (FParse::Param(FCommandLine::Get(), TEXT("TPLoggedOut"))) return false;   // tests: start at the login screen
 	const int32 I = Find(S.Last);
 	if (I == INDEX_NONE || !S.Accounts[I].Hash.IsEmpty()) return false;
 	S.Current = I;

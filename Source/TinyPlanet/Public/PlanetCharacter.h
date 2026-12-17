@@ -370,6 +370,12 @@ private:
 	void SaveStickyNotes();
 	void DrawLaptopScreen();
 	void PoseArm(int32 Side, const FVector& WorldTarget, const FVector& Pole, float Twist, float Alpha);
+	/** Two-bone leg IK: the ankle to WorldAnkle (knee forward), the foot turned to FootWorld. PlanetRiding.cpp */
+	void PoseLeg(int32 Side, const FVector& WorldAnkle, const FQuat& FootWorld);
+	/** Aboard a vehicle that shows its driver: sitting, pedalling or standing in the basket. */
+	void PoseRiding(float DeltaSeconds);
+	/** Under the sea surface the view turns blue-green and darker with depth. */
+	void UpdateUnderwaterView();
 	void SpawnPuff(const FVector& Pos, const FVector& Vel, float Size0, float Size1, float Life, float Opacity, const FLinearColor& Color, float Glow);
 	void TickPuffs(float DeltaSeconds);
 	void ShowProp(UStaticMeshComponent* C, bool bShow, const FTransform& Xf);

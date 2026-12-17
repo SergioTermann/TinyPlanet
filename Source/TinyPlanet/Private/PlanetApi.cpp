@@ -17,6 +17,9 @@
 #include "PlanetInteract.h"
 #include "PlanetMovementComponent.h"
 #include "PlanetPlane.h"
+#include "PlanetBike.h"
+#include "PlanetBalloon.h"
+#include "PlanetSub.h"
 #include "PlanetPlayerController.h"
 #include "PlanetVehicle.h"
 #include "PlanetWaypoint.h"
@@ -515,19 +518,19 @@ APlanetInteractable* FPlanetApi::ResolveThing(FCtx& C, const FString& Key, TFunc
 
 APlanetVehicle* FPlanetApi::ResolveVehicle(FCtx& C, const FString& Key)
 {
-	APlanetVehicle* Car = C.Planet->GetCar();
-	APlanetVehicle* Boat = C.Planet->GetBoat();
-	APlanetVehicle* Plane = C.Planet->GetPlane();
-	if (OneOf(Key, { TEXT("car"), TEXT("车"), TEXT("汽车"), TEXT("小车") })) return Car;
-	if (OneOf(Key, { TEXT("boat"), TEXT("船"), TEXT("小船") })) return Boat;
-	if (OneOf(Key, { TEXT("plane"), TEXT("airplane"), TEXT("aircraft"), TEXT("飞机"), TEXT("小飞机") })) return Plane;
+	if (OneOf(Key, { TEXT("car"), TEXT("车"), TEXT("汽车"), TEXT("小车") })) return C.Planet->GetCar();
+	if (OneOf(Key, { TEXT("boat"), TEXT("船"), TEXT("小船") })) return C.Planet->GetBoat();
+	if (OneOf(Key, { TEXT("plane"), TEXT("airplane"), TEXT("aircraft"), TEXT("飞机"), TEXT("小飞机") })) return C.Planet->GetPlane();
+	if (OneOf(Key, { TEXT("bike"), TEXT("bicycle"), TEXT("cycle"), TEXT("自行车"), TEXT("单车"), TEXT("脚踏车") })) return C.Planet->GetBike();
+	if (OneOf(Key, { TEXT("balloon"), TEXT("hot air balloon"), TEXT("hot-air balloon"), TEXT("热气球"), TEXT("气球") })) return C.Planet->GetBalloon();
+	if (OneOf(Key, { TEXT("sub"), TEXT("submarine"), TEXT("潜艇"), TEXT("潜水艇"), TEXT("小潜艇") })) return C.Planet->GetSub();
 	if (Key.IsEmpty() || OneOf(Key, { TEXT("nearest"), TEXT("最近"), TEXT("vehicle") }))
 	{
 		const FVector Here = C.Me->GetActorLocation();
 		APlanetVehicle* Best = nullptr;
-		for (APlanetVehicle* V : { Car, Boat, Plane })
+		for (APlanetVehicle* V : C.Planet->GetVehicles())
 		{
-			if (V && (!Best || FVector::Dist(Here, V->GetActorLocation()) < FVector::Dist(Here, Best->GetActorLocation()))) Best = V;
+			if (!Best || FVector::Dist(Here, V->GetActorLocation()) < FVector::Dist(Here, Best->GetActorLocation())) Best = V;
 		}
 		return Best;
 	}
@@ -762,11 +765,15 @@ void FPlanetApi::FillState(FCtx& C, FJsonObject& J)
 		Veh->SetNumberField(TEXT("throttle"), Rnd(V->GetThrottle(), 100));
 		Veh->SetNumberField(TEXT("steer"), Rnd(V->GetSteer(), 100));
 		Veh->SetBoolField(TEXT("handbrake"), V->IsHandbrakeOn());
-		if (V == C.Planet->GetPlane())
+		if (V->UsesLift())
 		{
 			Veh->SetNumberField(TEXT("lift"), Rnd(V->GetLift(), 100));
-			Veh->SetBoolField(TEXT("airborne"), V->IsAirborne());
-			Veh->SetNumberField(TEXT("altitude_m"), Rnd(V->GetAltitudeMeters(), 10));
+			if (V->IsWaterCraft()) Veh->SetNumberField(TEXT("depth_m"), Rnd(V->GetDepthMeters(), 10));
+			else
+			{
+				Veh->SetBoolField(TEXT("airborne"), V->IsAirborne());
+				Veh->SetNumberField(TEXT("altitude_m"), Rnd(V->GetAltitudeMeters(), 10));
+			}
 		}
 		Veh->SetObjectField(TEXT("position"), PosJson(C.Planet, V->GetActorLocation()));
 		const FVector VF = V->GetActorForwardVector();
@@ -1127,9 +1134,9 @@ const TArray<FPlanetApi::FCommand>& FPlanetApi::Commands()
 		// the car and the boat are not "things in the villa" but can be used too
 		const bool bFiltered = !Name.IsEmpty() || !Cat.IsEmpty() || !Q.IsEmpty() || InRoom != INDEX_NONE || C.Has(TEXT("carryable")) || C.Has(TEXT("usable")) || C.Has(TEXT("switchable")) || C.Has(TEXT("on")) || Offset > 0;
 		TArray<TSharedPtr<FJsonValue>> Vehicles;
-		for (APlanetVehicle* V : { static_cast<APlanetVehicle*>(C.Planet->GetCar()), static_cast<APlanetVehicle*>(C.Planet->GetBoat()), static_cast<APlanetVehicle*>(C.Planet->GetPlane()) })
+		for (APlanetVehicle* V : C.Planet->GetVehicles())
 		{
-			if (!V || (!Kind.IsEmpty() && Kind != TEXT("vehicle")) || bFiltered) continue;
+			if ((!Kind.IsEmpty() && Kind != TEXT("vehicle")) || bFiltered) continue;
 			FJson E = NewJson();
 			E->SetStringField(TEXT("id"), V->GetNoun());
 			E->SetStringField(TEXT("kind"), TEXT("vehicle"));
@@ -1422,11 +1429,19 @@ const TArray<FPlanetApi::FCommand>& FPlanetApi::Commands()
 				if (C.Planet->GetDockSpot(DockPos, Facing) && FVector::Dist(DockPos, V->GetActorLocation()) < 900.f) { Me->GoToBoat(); }
 				else TeleportTo(C, V->GetActorLocation() + V->GetActorRightVector() * 260.f + V->GetActorUpVector() * 60.f, V->GetActorLocation() - Me->GetActorLocation(), nullptr);
 			}
+			else if (V->IsWaterCraft())
+			{
+				// the submarine: on the dock or the shore next to it if there is one, else in the water beside it
+				const FVector At = V->GetActorLocation();
+				const bool bDry = FindStandSpot(C, At, -V->GetActorRightVector(), V->GetStandOff(), V, Spot)
+					&& (Spot - Ctr).Size() > C.Planet->GetRadius() + 60.f;
+				if (!bDry) Spot = Ctr + (At + V->GetActorRightVector() * 280.f - Ctr).GetSafeNormal() * (C.Planet->GetRadius() + 60.f);
+				TeleportTo(C, Spot, At - Spot, &At);
+			}
 			else
 			{
-				const bool bPlane = V == C.Planet->GetPlane();
-				if (!FindStandSpot(C, V->GetActorLocation(), -V->GetActorRightVector(), bPlane ? APlanetPlane::HalfWidth + 150.f : 240.f, V, Spot))
-					return C.Fail(bPlane ? TEXT("飞机旁边找不到能站的地方（在天上？）") : TEXT("车旁边找不到能站的地方"));
+				if (!FindStandSpot(C, V->GetActorLocation(), -V->GetActorRightVector(), V->GetStandOff(), V, Spot))
+					return C.Fail(FString::Printf(TEXT("%s旁边找不到能站的地方%s"), V->GetDisplayName(), V->IsAirborne() ? TEXT("（在天上）") : TEXT("")));
 				const FVector At = V->GetActorLocation();
 				TeleportTo(C, Spot, At - Spot, &At);
 			}
@@ -1961,10 +1976,10 @@ const TArray<FPlanetApi::FCommand>& FPlanetApi::Commands()
 
 	// ---------------------------------------------------------------- 车、船和飞机
 	G = TEXT("车、船和飞机");
-	Add(TEXT("enter"), G, TEXT("vehicle"), TEXT("vehicle?"), TEXT("上车、上船或上飞机：vehicle=car / boat / plane（不给 = 离得近的那个）。不用先走过去"), [](FCtx& C)
+	Add(TEXT("enter"), G, TEXT("vehicle"), TEXT("vehicle?"), TEXT("上车、上船、上飞机、骑车、坐热气球、进潜艇：vehicle=car / boat / plane / bike / balloon / sub（不给 = 离得近的那个）。不用先走过去"), [](FCtx& C)
 	{
 		APlanetVehicle* V = ResolveVehicle(C, C.Str(TEXT("vehicle"), C.Str(TEXT("target"))));
-		if (!V) return C.Fail(TEXT("vehicle 只能是 car、boat 或 plane"));
+		if (!V) return C.Fail(TEXT("vehicle 只能是 car、boat、plane、bike、balloon 或 sub（这颗星球上要有）"));
 		if (C.Me->DrivenCar != V)
 		{
 			if (V->GetDriver()) return C.Fail(TEXT("已经有人在开了"));
@@ -1977,16 +1992,16 @@ const TArray<FPlanetApi::FCommand>& FPlanetApi::Commands()
 		C.Out->SetStringField(TEXT("vehicle"), V->GetNoun());
 		return true;
 	});
-	Add(TEXT("exit"), G, TEXT(""), TEXT(""), TEXT("下车 / 下船 / 下飞机（在天上下去会掉下去，喷气背包和滑翔翼照样能用）"), [](FCtx& C)
+	Add(TEXT("exit"), G, TEXT(""), TEXT(""), TEXT("下车 / 下船 / 下飞机 / 出舱（在天上下去会掉下去，喷气背包和滑翔翼照样能用；潜艇在水下出舱会浮上水面）"), [](FCtx& C)
 	{
 		Drive(C.Me).DriveTime = 0.f;
 		if (C.Me->DrivenCar) C.Me->ExitCar();
 		return true;
 	});
 	Add(TEXT("drive"), G, TEXT("throttle steer duration"), TEXT("throttle? steer? lift? duration? handbrake? boost?"),
-		TEXT("开车 / 开船 / 开飞机：像按住按键一段时间。throttle -1..1（负 = 刹车 / 倒车；飞机在天上 = 减速）；steer -1..1（右为正）；lift -1..1 只对飞机：正 = 拉升（空格，地面上 54 km/h 以上才离地），负 = 俯冲（Ctrl）；duration 秒（默认 1）；handbrake=true 手刹；boost=true 加速 / 加力。时间到自动松开。飞机在天上松开油门会保持速度和高度"), [](FCtx& C)
+		TEXT("开车 / 开船 / 开飞机 / 骑车 / 开热气球 / 开潜艇：像按住按键一段时间。throttle -1..1（负 = 刹车 / 倒车；飞机在天上 = 减速；热气球 = 往前 / 往后飘）；steer -1..1（右为正）；lift -1..1（空格 / Ctrl）：飞机 正 = 拉升（地面上 54 km/h 以上才离地）负 = 俯冲，热气球 正 = 点火上升 负 = 放气下降（0 = 保持高度），潜艇 正 = 上浮 负 = 下潜；duration 秒（默认 1）；handbrake=true 手刹 / 刹车；boost=true 加速 / 加力。时间到自动松开。飞机在天上松开油门会保持速度和高度"), [](FCtx& C)
 	{
-		if (!C.Me->DrivenCar) return C.Fail(TEXT("还没上车（先 enter car / boat / plane）"));
+		if (!C.Me->DrivenCar) return C.Fail(TEXT("还没上车（先 enter car / boat / plane / bike / balloon / sub）"));
 		FPlanetApiDrive& D = Drive(C.Me);
 		D.Throttle = FMath::Clamp(float(C.Num(TEXT("throttle"), 0.0)), -1.f, 1.f);
 		D.Steer = FMath::Clamp(float(C.Num(TEXT("steer"), 0.0)), -1.f, 1.f);
@@ -1996,25 +2011,45 @@ const TArray<FPlanetApi::FCommand>& FPlanetApi::Commands()
 		D.DriveTime = FMath::Clamp(float(C.Num(TEXT("duration"), 1.0)), 0.001f, 600.f);
 		C.Out->SetStringField(TEXT("vehicle"), C.Me->DrivenCar->GetNoun());
 		C.Out->SetNumberField(TEXT("speed_kmh"), Rnd(C.Me->DrivenCar->GetSpeedKmh(), 10));
-		if (C.Me->DrivenCar == C.Planet->GetPlane())
+		if (C.Me->DrivenCar->UsesLift())
 		{
-			C.Out->SetNumberField(TEXT("altitude_m"), Rnd(C.Me->DrivenCar->GetAltitudeMeters(), 10));
-			C.Out->SetBoolField(TEXT("airborne"), C.Me->DrivenCar->IsAirborne());
+			if (C.Me->DrivenCar->IsWaterCraft()) C.Out->SetNumberField(TEXT("depth_m"), Rnd(C.Me->DrivenCar->GetDepthMeters(), 10));
+			else
+			{
+				C.Out->SetNumberField(TEXT("altitude_m"), Rnd(C.Me->DrivenCar->GetAltitudeMeters(), 10));
+				C.Out->SetBoolField(TEXT("airborne"), C.Me->DrivenCar->IsAirborne());
+			}
 		}
 		return true;
 	});
 
-	Add(TEXT("park"), G, TEXT("vehicle"), TEXT("vehicle?"), TEXT("把车放回车库前的车道 / 把船放回码头 / 把飞机放回停机的草地，停稳（开丢了、卡住了的时候用）。vehicle=car / boat / plane / all（默认 all）；人在上面会一起回去"), [](FCtx& C)
+	Add(TEXT("park"), G, TEXT("vehicle"), TEXT("vehicle? lat? lon?"), TEXT("把载具放回原来停的地方，停稳（开丢了、卡住了的时候用）：车回车道、船和潜艇回码头、飞机回草地、自行车回小路边、热气球回草坪。vehicle=car / boat / plane / bike / balloon / sub / all（默认 all）；人在上面会一起回去。船和潜艇还可以给 lat/lon：放到那里的海面上（水要够深）"), [](FCtx& C)
 	{
 		const FString Which = C.Str(TEXT("vehicle"), C.Str(TEXT("target"), TEXT("all")));
 		const bool bAll = OneOf(Which, { TEXT("all"), TEXT("全部") });
 		APlanetVehicle* One = bAll ? nullptr : ResolveVehicle(C, Which);
-		if (!bAll && !One) return C.Fail(TEXT("vehicle 只能是 car、boat、plane 或 all"));
+		if (!bAll && !One) return C.Fail(TEXT("vehicle 只能是 car、boat、plane、bike、balloon、sub 或 all"));
 		Drive(C.Me).DriveTime = 0.f;
-		TArray<TSharedPtr<FJsonValue>> Done;
-		for (APlanetVehicle* V : { static_cast<APlanetVehicle*>(C.Planet->GetCar()), static_cast<APlanetVehicle*>(C.Planet->GetBoat()), static_cast<APlanetVehicle*>(C.Planet->GetPlane()) })
+		if (One && (C.Has(TEXT("lat")) || C.Has(TEXT("lon"))))
 		{
-			if (!V || (One && V != One)) continue;
+			if (!One->IsWaterCraft()) return C.Fail(TEXT("只有船和潜艇能用 lat/lon 放到别处"));
+			const FVector D = DirFromLatLon(C.Planet, C.Num(TEXT("lat"), 0.0), C.Num(TEXT("lon"), 0.0));
+			const FVector Ctr = C.Planet->GetPlanetCenter();
+			const float Need = One == C.Planet->GetBoat() ? APlanetBoat::MinDepth : APlanetSub::MinDepth;
+			const float Depth = -C.Planet->GetGroundHeight(Ctr + D * C.Planet->GetRadius());
+			if (Depth < Need) return C.Fail(FString::Printf(TEXT("那里水深 %.1f m，%s至少要 %.1f m"), Depth / 100.f, One->GetDisplayName(), Need / 100.f));
+			FVector Fwd = FVector::VectorPlaneProject(One->GetActorForwardVector(), D);
+			if (!Fwd.Normalize()) Fwd = FVector::CrossProduct(D, FVector::UpVector).GetSafeNormal();
+			One->SetDriveInput(0.f, 0.f);
+			One->PlaceAt(FTransform(FRotationMatrix::MakeFromXZ(Fwd, D).ToQuat(), Ctr + D * C.Planet->GetRadius()));
+			C.Out->SetStringField(TEXT("placed"), One->GetNoun());
+			C.Out->SetNumberField(TEXT("depth_m"), Rnd(Depth / 100.0, 10));
+			return true;
+		}
+		TArray<TSharedPtr<FJsonValue>> Done;
+		for (APlanetVehicle* V : C.Planet->GetVehicles())
+		{
+			if (One && V != One) continue;
 			V->SetDriveInput(0.f, 0.f);
 			V->ReturnToStart();
 			Done.Add(MakeShared<FJsonValueString>(V->GetNoun()));
@@ -2663,6 +2698,9 @@ const TArray<FPlanetApi::FCommand>& FPlanetApi::Commands()
 		C.Out->SetNumberField(TEXT("planet_seed"), C.Planet->GetSeed());
 		C.Out->SetNumberField(TEXT("accounts"), PlanetUser::NumAccounts());
 		C.Out->SetBoolField(TEXT("login_open"), C.Me->IsLoginOpen());
+		// The game window ignoring real input (the login screen's UI-only mode left behind would lock you out)
+		UGameViewportClient* VC = C.Me->GetWorld() ? C.Me->GetWorld()->GetGameViewport() : nullptr;
+		C.Out->SetBoolField(TEXT("input_ignored"), VC && VC->IgnoreInput());
 		return true;
 	});
 	Add(TEXT("planet_survey"), G, TEXT("from"), TEXT("from count? seeds?"),

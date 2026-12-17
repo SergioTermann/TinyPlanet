@@ -34,6 +34,7 @@ public:
 	/** Driver's eyes (left seat, ~1.2 m above the ground), relative to the collision box centre. */
 	virtual FVector GetDriverEyeOffset() const override { return FVector(-34.f, -40.f, 34.f); }
 	virtual const TCHAR* GetNoun() const override { return TEXT("car"); }
+	virtual const TCHAR* GetEnterVerb() const override { return TEXT("开车"); }
 
 	/** Wheel centre relative to the ground point under the car (FL, FR, RL, RR). */
 	static FVector WheelOffset(int32 Index);
