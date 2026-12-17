@@ -109,6 +109,7 @@
 | `key` | `key hold?` | 模拟按一下键盘 / 鼠标键，和真的按键走同一条路：key=X（观察）、Z（打开 / 合上）、V、E、R、G、1–8、Tab、M、Esc、Space、Shift、LMB（左键）、RMB（右键）……；hold = 按住多少秒（默认 0.1） |
 | `tap` | `x y hold?` | 模拟手指点一下触屏（触屏界面下才有用，Mac 上用 -touchui 启动）：x、y 是画面像素坐标（左上角为 0），hold = 按住多少秒（默认 0.1） |
 | `click` | `x y` | 模拟鼠标在画面上点一下（走 Slate，和真点一样：会点到文字框、按钮或者 3D 画面）：x、y 是画面像素坐标，不给就是画面中心；button = left（默认）/ right |
+| `cvar` | `name value?` | 读或改游戏自己的调试变量（只认 tp. 开头的，比如 tp.MoonLight 月光亮度、tp.MoonGlow 月亮亮度、tp.MobileSkyNight）：不给 value 就是读 |
 | `mouse` | `dx? dy?` | 模拟移动鼠标：dx 向右、dy 向上（10 左右是一小段）。平时是转视角；观察举在眼前的小物件时是转动它 |
 | `wheel` | `steps` | 模拟滚轮：正数向前滚（拉近），负数向后。观察物件时调远近，拿着东西时调伸手的距离，平时是镜头缩放 |
 

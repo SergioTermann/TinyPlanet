@@ -56,9 +56,14 @@ public:
 	/** 0 at night .. 1 by day at the player (drives the fake bounce light on leaves and the explorer). */
 	float GetDayFactor() const { return DayFactor; }
 	float DayFactor = 1.f;
-	/** Phones draw one directional light: the night fill has it at night, the sun by day (see UpdateMobileLight). */
+	/** Phones draw one directional light: the moonlight has it at night, the sun by day (see UpdateMoonLight). */
 	bool bMobileFillLight = false;
+	/** Night: the moonlight casts (soft) shadows. */
+	bool bMoonNight = false;
+	void UpdateMoonLight(float Day);
 	void UpdateMobileLight(float Day);
+	/** Where the moon is, in SunPivot space (roughly opposite the sun: a full moon at night). */
+	static FVector MoonDir();
 
 	/** A land position near the north pole, good for spawning the player. */
 	UFUNCTION(BlueprintPure, Category = "Planet")
@@ -264,6 +269,7 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UInstancedStaticMeshComponent> Clouds;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> StarMID;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> NebulaMID;
+	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> MoonMID;
 	/** Phones only: the dome the sky is painted on (the mobile renderer draws the SkyAtmosphere only on an IsSky material). */
 	UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> SkyDome;
 

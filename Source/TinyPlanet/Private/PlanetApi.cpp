@@ -37,6 +37,8 @@
 #include "Misc/FileHelper.h"
 #include "Serialization/JsonSerializer.h"
 #include "UnrealClient.h"
+#include "HAL/IConsoleManager.h"
+#include "Components/DirectionalLightComponent.h"
 #include "Engine/GameViewportClient.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Widgets/SViewport.h"
@@ -665,6 +667,17 @@ TSharedRef<FJsonObject> FPlanetApi::TimeJson(FCtx& C)
 	J->SetNumberField(TEXT("utc_offset_hours"), Rnd(C.Planet->GetClockUtcOffset(), 100));
 	J->SetNumberField(TEXT("sun_elevation_deg"), Rnd(C.Planet->GetClockSunElevation(), 10));
 	J->SetNumberField(TEXT("night"), Rnd(C.Planet->GetNightAmount(), 100));
+	if (C.Planet->FillLight)
+	{
+		// The moon (the moonlight comes from it): how high it stands over the explorer, and a point to look_at
+		const FVector ToMoon = -C.Planet->FillLight->GetForwardVector();
+		const FVector Here = C.Me ? C.Me->GetActorLocation() : C.Planet->GetActorLocation();
+		const FVector Up = (Here - C.Planet->GetActorLocation()).GetSafeNormal();
+		J->SetNumberField(TEXT("moon_elevation_deg"), Rnd(FMath::RadiansToDegrees(FMath::Asin(FMath::Clamp(FVector::DotProduct(Up, ToMoon), -1.0, 1.0))), 10));
+		const FVector P = Here + ToMoon * 50000.f;
+		TArray<TSharedPtr<FJsonValue>> Arr = { MakeShared<FJsonValueNumber>(Rnd(P.X, 1)), MakeShared<FJsonValueNumber>(Rnd(P.Y, 1)), MakeShared<FJsonValueNumber>(Rnd(P.Z, 1)) };
+		J->SetArrayField(TEXT("moon_look"), Arr);
+	}
 	J->SetBoolField(TEXT("previewing"), C.Planet->IsTimePreviewing());
 	return J;
 }
@@ -2221,6 +2234,18 @@ const TArray<FPlanetApi::FCommand>& FPlanetApi::Commands()
 		}, 0.08f, false);
 		C.Out->SetNumberField(TEXT("x"), Pixel.X);
 		C.Out->SetNumberField(TEXT("y"), Pixel.Y);
+		return true;
+	});
+	Add(TEXT("cvar"), G, TEXT("name"), TEXT("name value?"),
+		TEXT("读或改游戏自己的调试变量（只认 tp. 开头的，比如 tp.MoonLight 月光亮度、tp.MoonGlow 月亮亮度、tp.MobileSkyNight）：不给 value 就是读"), [](FCtx& C)
+	{
+		const FString Name = C.Str(TEXT("name")).TrimStartAndEnd();
+		if (!Name.StartsWith(TEXT("tp."))) return C.Fail(TEXT("只能读写 tp. 开头的变量"));
+		IConsoleVariable* V = IConsoleManager::Get().FindConsoleVariable(*Name);
+		if (!V) return C.Fail(FString::Printf(TEXT("没有变量「%s」"), *Name));
+		if (C.Has(TEXT("value"))) V->Set(*C.Str(TEXT("value")), ECVF_SetByConsole);
+		C.Out->SetStringField(TEXT("name"), Name);
+		C.Out->SetStringField(TEXT("value"), V->GetString());
 		return true;
 	});
 	Add(TEXT("mouse"), G, TEXT("dx dy"), TEXT("dx? dy?"),

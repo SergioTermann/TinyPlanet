@@ -30,6 +30,18 @@
 #include "EngineUtils.h"
 #include "HAL/PlatformApplicationMisc.h"
 #include "PlanetMobileSky.h"
+#include "HAL/IConsoleManager.h"
+
+namespace
+{
+	TAutoConsoleVariable<float> CVarMoonLight(TEXT("tp.MoonLight"), 3.f,
+		TEXT("How bright the moonlight is at night (lux; by day the moonlight is a 0.35 fill)."));
+	TAutoConsoleVariable<float> CVarNightBright(TEXT("tp.NightBright"), 0.6f,
+		TEXT("Extra exposure at night, in stops (both looks): lifts the moonlit night without touching the day."));
+	TAutoConsoleVariable<float> CVarNightAmbient(TEXT("tp.NightAmbient"), 1.6f,
+		TEXT("Scales the sky light at night (1 = as dark as the sky itself)."));
+	TAutoConsoleVariable<float> CVarMoonGlow(TEXT("tp.MoonGlow"), 1.f, TEXT("How bright the moon in the night sky is drawn."));
+}
 
 namespace PlanetNoise
 {
@@ -113,13 +125,17 @@ APlanetWorld::APlanetWorld()
 	Sun->DynamicShadowDistanceMovableLight = 12000.f;
 	Sun->ForwardShadingPriority = 1; // the sun, not the night fill, drives forward shading / water / fog
 
+	// The moonlight: a faint cool fill by day, the moon's light (with soft shadows) at night. It comes from the
+	// moon drawn in the night sky (PlanetSpaceSky.cpp) and turns with the sky.
 	FillLight = CreateDefaultSubobject<UDirectionalLightComponent>(TEXT("NightFill"));
 	FillLight->SetupAttachment(SunPivot);
 	FillLight->SetMobility(EComponentMobility::Movable);
-	FillLight->SetRelativeRotation(FRotator(-90.f, 0.f, 0.f));
+	FillLight->SetRelativeRotation((-MoonDir()).Rotation());
 	FillLight->Intensity = 0.35f;
-	FillLight->LightColor = FColor(140, 165, 255);
+	FillLight->LightColor = FColor(165, 185, 255);
 	FillLight->CastShadows = false;
+	FillLight->LightSourceAngle = 2.5f;   // soft moon shadows
+	FillLight->DynamicShadowDistanceMovableLight = 6000.f;
 	FillLight->bAtmosphereSunLight = false;
 
 	Atmosphere = CreateDefaultSubobject<USkyAtmosphereComponent>(TEXT("Atmosphere"));
@@ -1173,10 +1189,27 @@ void APlanetWorld::UpdateExposure()
 		PlanetMobileSky::Update(SkyLight, Up);   // phones: a painted sky instead (PlanetMobileSky.h)
 	}
 	ApplyStyleLight(Day);
-	UpdateMobileLight(Day);
+	UpdateMoonLight(Day);
 	FPostProcessSettings& S = PostProcess->Settings;
 	S.AutoExposureMinBrightness = FMath::Lerp(0.f, 0.8f, Day);
 	S.AutoExposureMaxBrightness = FMath::Lerp(1.f, 1.7f, Day);
+}
+
+void APlanetWorld::UpdateMoonLight(float Day)
+{
+	const UWorld* World = GetWorld();
+	if (!World || bSatellite || !Sun || !FillLight) return;
+	const bool bMobile = World->GetFeatureLevel() < ERHIFeatureLevel::SM5;
+	const bool bNight = bMoonNight ? Day < 0.2f : Day < 0.1f;
+	if (bNight != bMoonNight)
+	{
+		// Moon shadows only at night (by day the fill is faint and shines through the ground from below).
+		// One change a frame: on phones a light that re-registers also gives up its place (see below).
+		bMoonNight = bNight;
+		FillLight->SetCastShadows(bNight);
+		return;
+	}
+	if (bMobile) UpdateMobileLight(Day);
 }
 
 void APlanetWorld::UpdateMobileLight(float Day)
@@ -1288,10 +1321,15 @@ void APlanetWorld::ApplyStyleLight(float Day)
 	// exposure is free to adapt in the dark, so at night the cartoon look is deliberately held darker, with a
 	// deep sky, instead of being brightened into a grey day.
 	const float SunLux = 10.f * (bToon ? G.Sun : 1.f);
-	const float Ambient = (bToon ? FMath::Lerp(G.NightAmbient, G.Ambient, Day) : 1.f) * PlanetMobileSky::IntensityScale(SunLux, Day);
+	const float NightAmb = FMath::Lerp(FMath::Max(0.f, CVarNightAmbient.GetValueOnGameThread()), 1.f, Day);
+	const float Ambient = (bToon ? FMath::Lerp(G.NightAmbient, G.Ambient, Day) : 1.f) * NightAmb * PlanetMobileSky::IntensityScale(SunLux, Day);
 	if (SkyLight && !FMath::IsNearlyEqual(SkyLight->Intensity, Ambient, 0.01f)) SkyLight->SetIntensity(Ambient);
 	if (Sun && !FMath::IsNearlyEqual(Sun->Intensity, SunLux, 0.01f)) Sun->SetIntensity(SunLux);
-	PostProcess->Settings.AutoExposureBias = bToon ? FMath::Lerp(G.NightExposure, G.Exposure, Day) : 0.f;
+	const float MoonLux = FMath::Lerp(FMath::Max(0.f, CVarMoonLight.GetValueOnGameThread()), 0.35f, Day);
+	if (FillLight && !FMath::IsNearlyEqual(FillLight->Intensity, MoonLux, 0.01f)) FillLight->SetIntensity(MoonLux);
+	if (MoonMID) MoonMID->SetScalarParameterValue(TEXT("Intensity"), FMath::Max(0.f, CVarMoonGlow.GetValueOnGameThread()) * 1.1f * (1.f - Day));
+	PostProcess->Settings.AutoExposureBias = (bToon ? FMath::Lerp(G.NightExposure, G.Exposure, Day) : 0.f)
+		+ CVarNightBright.GetValueOnGameThread() * (1.f - Day);
 	if (ToonMID) ToonMID->SetScalarParameterValue(TEXT("Night"), 1.f - Day);
 }
 

@@ -175,7 +175,85 @@ void APlanetWorld::BuildStars()
 		Stars->CreateMeshSection_LinearColor(1, Verts, Tris, Norms, TArray<FVector2D>(), Colors, TArray<FProcMeshTangent>(), false);
 		Stars->SetMaterial(1, StarMID);
 	}
+
+	// ---- Section 2: the moon, where the moonlight (FillLight) comes from; its brightness follows the night (ApplyStyleLight) ----
+	{
+		MoonMID = UMaterialInstanceDynamic::Create(SpaceMat, this);
+		MoonMID->SetScalarParameterValue(TEXT("Intensity"), 0.f);
+		const float Dist = 39000000.f;   // just in front of the stars
+		const float R = Dist * FMath::Tan(FMath::DegreesToRadians(2.f));   // about eight times the real moon: it's a small planet's sky
+		const FVector D = MoonDir();
+		FVector U, V;
+		D.FindBestAxisVectors(U, V);
+		const FVector C = D * Dist;
+		const FLinearColor Tint(0.93f, 0.95f, 1.f);
+		TArray<FVector> Verts, Norms;
+		TArray<int32> Tris;
+		TArray<FLinearColor> Colors;
+		auto Add = [&](float X, float Y, const FLinearColor& Col) { Norms.Add(-D); Colors.Add(Encode(Col, 1.f)); return Verts.Add(C + (U * X + V * Y) * R); };
+		// The face: bright highlands, darker "seas", a little grain, a soft limb
+		auto Face = [&](float X, float Y)
+		{
+			const float Z = FMath::Sqrt(FMath::Max(0.f, 1.f - X * X - Y * Y));
+			const FVector P(X, Y, Z);
+			const float Maria = FMath::SmoothStep(0.48f, 0.58f, Fbm(P * 1.5f + FVector(3.1f, 7.7f, 1.3f), 4));
+			const float Grain = Fbm(P * 7.f + FVector(1.7f, 0.4f, 5.2f), 3);
+			const float B = (0.7f + 0.3f * Z) * FMath::Lerp(1.f, 0.5f, Maria) * (0.88f + 0.24f * Grain);
+			return Tint * B;
+		};
+		constexpr int32 NR = 18, NS = 72;
+		const int32 Centre = Add(0.f, 0.f, Face(0.f, 0.f));
+		TArray<int32> Prev;
+		for (int32 r = 1; r <= NR; ++r)
+		{
+			const float F = float(r) / NR;
+			TArray<int32> Ring;
+			for (int32 k = 0; k < NS; ++k)
+			{
+				const float A = 2.f * PI * k / NS;
+				const float X = F * FMath::Cos(A), Y = F * FMath::Sin(A);
+				Ring.Add(Add(X, Y, Face(X * 0.999f, Y * 0.999f)));
+			}
+			for (int32 k = 0; k < NS; ++k)
+			{
+				const int32 n = (k + 1) % NS;
+				if (r == 1) Tris.Append({ Centre, Ring[k], Ring[n] });
+				else Tris.Append({ Prev[k], Ring[k], Ring[n], Prev[k], Ring[n], Prev[n] });
+			}
+			Prev = MoveTemp(Ring);
+		}
+		// A soft glow round it
+		const float HaloR[] = { 1.f, 1.3f, 2.f, 3.6f };
+		const float HaloB[] = { 0.2f, 0.08f, 0.025f, 0.f };
+		Prev.Reset();
+		for (int32 h = 0; h < UE_ARRAY_COUNT(HaloR); ++h)
+		{
+			TArray<int32> Ring;
+			for (int32 k = 0; k < NS; ++k)
+			{
+				const float A = 2.f * PI * k / NS;
+				Ring.Add(Add(HaloR[h] * FMath::Cos(A), HaloR[h] * FMath::Sin(A), Tint * HaloB[h]));
+			}
+			if (h > 0)
+			{
+				for (int32 k = 0; k < NS; ++k)
+				{
+					const int32 n = (k + 1) % NS;
+					Tris.Append({ Prev[k], Ring[k], Ring[n], Prev[k], Ring[n], Prev[n] });
+				}
+			}
+			Prev = MoveTemp(Ring);
+		}
+		Stars->CreateMeshSection_LinearColor(2, Verts, Tris, Norms, TArray<FVector2D>(), Colors, TArray<FProcMeshTangent>(), false);
+		Stars->SetMaterial(2, MoonMID);
+	}
 	SetSkyGlow(1.f);
+}
+
+FVector APlanetWorld::MoonDir()
+{
+	// +Z (SunPivot space) is straight away from the sun; tilted off it so the moon isn't right overhead at midnight
+	return FVector(0.42f, 0.18f, 1.f).GetSafeNormal();
 }
 
 void APlanetWorld::SetSkyGlow(float Glow)
