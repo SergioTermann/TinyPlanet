@@ -106,6 +106,8 @@ void APlanetWorld::FindDockSite()
 	using namespace PlanetDockDetail;
 	bHasDock = false;
 	if (!bHasHome) return;
+	// Chosen on the sea floor as it was before it was deepened, so the dock keeps its place
+	TGuardValue<bool> OldSeaFloor(bDeepSea, false);
 	const float NeedDepth = APlanetBoat::MinDepth + 25.f;
 	const FVector HomeDT = DockT;
 	float BestScore = BIG_NUMBER;

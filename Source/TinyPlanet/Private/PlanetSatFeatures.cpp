@@ -26,7 +26,7 @@
 
 namespace PlanetSatFeatureDetail
 {
-	USceneComponent* MakeRoot(AActor* Owner, const FTransform& Xf)
+	USceneComponent* MakeSatRoot(AActor* Owner, const FTransform& Xf)
 	{
 		USceneComponent* R = NewObject<USceneComponent>(Owner, TEXT("Root"));
 		R->SetMobility(EComponentMobility::Movable);
@@ -107,7 +107,7 @@ void APlanetBeacon::Init(APlanetWorld* InPlanet, const FTransform& Xf, UStaticMe
 {
 	Planet = InPlanet;
 	InitIdentity(TEXT("探测旗"), Xf);
-	USceneComponent* R = MakeRoot(this, Xf);
+	USceneComponent* R = MakeSatRoot(this, Xf);
 	AddMesh(R, Frame, nullptr, true)->SetMaterial(1, LampMID);
 	FlagMesh = AddMesh(R, Flag, FrameMat, false);
 	Lamp = LampMID;
@@ -171,7 +171,7 @@ void APlanetBouncer::Init(APlanetWorld* InPlanet, const FTransform& Xf, UStaticM
 {
 	Planet = InPlanet;
 	InitIdentity(TEXT("弹跳蘑菇"), Xf);
-	USceneComponent* R = MakeRoot(this, Xf);
+	USceneComponent* R = MakeSatRoot(this, Xf);
 	AddMesh(R, Stem, StemMat, true);
 	CapMesh = AddMesh(R, Cap, CapMID, false);   // stood on through the solid copy added by the spawner
 	CapMesh->SetRelativeLocation(FVector(0.f, 0.f, InCapTop / FMath::Max(Xf.GetScale3D().Z, 0.01f) - 50.f));
@@ -237,7 +237,7 @@ void APlanetVent::Init(APlanetWorld* InPlanet, const FTransform& Xf, UStaticMesh
 {
 	Planet = InPlanet;
 	InitIdentity(TEXT("熔岩喷口"), Xf);
-	USceneComponent* R = MakeRoot(this, Xf);
+	USceneComponent* R = MakeSatRoot(this, Xf);
 	AddMesh(R, Cone, ConeMat, false)->SetMaterial(1, HotMID);   // stood on through the solid copy added by the spawner
 	Hot = HotMID;
 	Blobs = NewObject<UInstancedStaticMeshComponent>(this);
@@ -370,7 +370,7 @@ void APlanetDustDevil::Init(APlanetWorld* InPlanet, const FVector& InHomeDir, US
 
 	const FTransform At(Planet->GetSurfacePoint(Dir));
 	InitIdentity(TEXT("沙尘旋风"), At);
-	USceneComponent* Root = MakeRoot(this, At);
+	USceneComponent* Root = MakeSatRoot(this, At);
 	Puffs = NewObject<UInstancedStaticMeshComponent>(this);
 	Puffs->SetupAttachment(Root);
 	Puffs->SetStaticMesh(Puff);
@@ -464,7 +464,7 @@ void APlanetIceRink::Init(APlanetWorld* InPlanet, float InIceLevel)
 	const FVector D = InPlanet->SatPondDir.IsNearlyZero() ? InPlanet->SatSiteDir : InPlanet->SatPondDir;
 	const FTransform At(FRotationMatrix::MakeFromZ(D).ToQuat(), InPlanet->GetSurfacePoint(D));
 	InitIdentity(TEXT("结冰的池塘"), At);
-	MakeRoot(this, At);
+	MakeSatRoot(this, At);
 }
 
 void APlanetIceRink::SetSlippery(UCharacterMovementComponent* Move, bool bOn)

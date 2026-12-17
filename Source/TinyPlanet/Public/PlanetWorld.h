@@ -147,8 +147,31 @@ public:
 	/** A route through water deep enough for the boat, from one place to another (or, with no ToDir, to the
 	 *  farthest water it can reach): unit directions about 6 m apart. False when the start is not in such water. */
 	bool FindBoatRoute(const FVector& FromDir, const FVector* ToDir, TArray<FVector>& OutDirs, bool& bOutReached) const;
+	/** Bodies of water with room for the boat: every point deep enough within ClearR (cm) all round. Sizes in
+	 *  lattice points (~2 m apart), largest first, with a point inside each. For checking the waterways. */
+	void BoatWaterBodies(float ClearR, TArray<int32>& OutSizes, TArray<FVector>& OutInside) const;
 	/** Distance (cm, along the surface) from this direction to the nearest waterway's centre line; huge when none is near. */
 	float WaterwayDistance(const FVector& UnitDir) const;
+
+	// ---------- Talking to the world (PlanetGodWorld.cpp) ----------
+	/** One edit, already placed on the planet: place / remove / terrain. Dir = unit direction from the centre. */
+	struct FGodEdit
+	{
+		int32 Batch = 0;
+		FString Op, Kind, Color, Said;
+		FVector Dir = FVector::UpVector;
+		float RadiusCm = 0.f, HeightCm = 0.f, Size = 1.f;
+		int32 Count = 1, Seed = 0;
+	};
+	/** Carries out an edit and keeps it (saved by GodSave). OutDone = what happened, in a few words. */
+	bool GodApply(const FGodEdit& E, FString& OutDone);
+	/** The number for the next batch (all the edits of one thing you said). */
+	int32 GodNewBatch() const;
+	/** Takes back the newest batch; returns how many edits went (0 = nothing to undo). */
+	int32 GodUndo();
+	void GodSave() const;
+	const TArray<FGodEdit>& GetGodEdits() const { return GodEdits; }
+	int32 GetGodLampCount() const { return GodLights.Num(); }
 	/** Half the width of a waterway's navigable bed and of the whole cut, banks included (cm). */
 	static constexpr float WaterwayBedHalf = 320.f;
 	static constexpr float WaterwayCutHalf = 1400.f;   // wide, gentle banks (you can walk out of the water anywhere)
@@ -384,6 +407,34 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> HomeGlassInMID;
 
 	float HeightAt(const FVector& UnitDir) const;           // cm above sea level
+	/** The sea floor is drawn this many times deeper than the terrain noise makes it (the coastline stays put).
+	 *  Off while the villa, the dock and the waterways are planned, so those stay where they always were. */
+	static constexpr float SeaDeepen = 2.5f;
+	bool bDeepSea = false;
+
+	// Talking to the world (PlanetGodWorld.cpp): ground bumps on top of HeightAt, and what was placed
+	struct FGodBump { FVector Dir = FVector::UpVector; float RadiusCm = 0.f, HeightCm = 0.f, CosReach = 1.f; };
+	TArray<FGodBump> GodBumps;
+	TArray<FGodEdit> GodEdits;
+	TArray<FVector4> GodProtected;   // xyz = direction, w = radius (cm): buildings the ground must not move under
+	bool bGodDefer = false;          // replaying: rebuild the ground once at the end
+	bool bGodReplaying = false;      // replaying: don't record the edits again
+	UPROPERTY(Transient) TArray<TObjectPtr<UInstancedStaticMeshComponent>> GodISMs;
+	TMap<FString, int32> GodISMIndex;                                      // key -> GodISMs
+	TMap<UInstancedStaticMeshComponent*, FString> GodISMKinds;  // and back
+	UPROPERTY(Transient) TArray<TObjectPtr<UPointLightComponent>> GodLights;
+	float GodBumpAt(const FVector& UnitDir) const;
+	float GodMask(const FVector& UnitDir) const;
+	void GodCollectProtected();
+	TArray<UInstancedStaticMeshComponent*> GodGroundISMs() const;
+	UInstancedStaticMeshComponent* GodISM(const FString& Key, UStaticMesh* Mesh, UMaterialInterface* Mat, bool bCollide);
+	bool GodPlace(const FGodEdit& E, FString& OutDone);
+	bool GodRemove(const FGodEdit& E, FString& OutDone);
+	bool GodTerrain(const FGodEdit& E, FString& OutDone);
+	void GodRebuildGround();
+	void GodClearMade();
+	void GodReplay(bool bRescatter);
+	void GodLoadAndReplay();
 	float NormH(float H) const { return H / TerrainHeight * 2600.f; } // height in design units (26 m relief)
 	/** Height of the open land above sea level (cm): low, so the coasts and banks stay gentle. */
 	float LandPlateau() const { return 0.25f * TerrainHeight; }

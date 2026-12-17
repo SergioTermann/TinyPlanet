@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Character.h"
+#include "PlanetGod.h"
 #include "PlanetCharacter.generated.h"
 
 class USpringArmComponent;
@@ -68,6 +69,15 @@ public:
 	void StopWriting();
 	/** A short message shown in the middle of the screen. */
 	void Toast(const FString& Message);
+
+	// ---------- Talking to the world (PlanetGodPanel.cpp) ----------
+	/** Opens / closes the talk box (Y, or the 对话 button on a phone). */
+	void ToggleGod();
+	bool IsGodOpen() const { return GodRoot.IsValid(); }
+	bool IsGodBusy() const { return bGodBusy; }
+	/** Says something to the world: understood (Claude, or the keyword reader) and carried out. */
+	void GodSay(const FString& Say, bool bForceOffline = false);
+	const TArray<FString>& GetGodLines() const { return GodLines; }
 
 	/** The rocket (PlanetRocket.cpp): you sit inside, hidden, while it flies; nothing else takes keys meanwhile. */
 	void BoardRocket(AActor* Rocket);
@@ -237,6 +247,22 @@ private:
 	void ClickWhileWriting(float X, float Y);
 	void OpenTextEditor(APlanetBoard* InBoard);
 	void CloseTextEditor();
+	// The talk box (PlanetGodPanel.cpp)
+	TSharedPtr<class SWidget> GodRoot;
+	TSharedPtr<class SEditableTextBox> GodInput;
+	TArray<FString> GodLines;                        // what was said, newest last
+	TArray<TPair<FString, FString>> GodHistory;      // (you, the world) for context
+	bool bGodBusy = false;
+	bool bGodClose = false;
+	FString GodPending;                              // sent from the box, said on the next tick
+	void OpenGod();
+	void CloseGod();
+	void TickGod();
+	void GodRun(const FString& Said, const PlanetGod::FAnswer& Answer);
+	/** Where an action points: a unit direction from the planet centre, and how to say it. */
+	bool GodResolve(const FGodAction& A, FVector& OutDir, FString& OutWhere) const;
+	FString GodContext() const;
+	void GodLine(const FString& Line);
 	/** The text box being typed in (typed boards), for the API. */
 	bool IsTypingOnBoard() const { return TextEditorBox.IsValid(); }
 	float WriteTime = 0.f;

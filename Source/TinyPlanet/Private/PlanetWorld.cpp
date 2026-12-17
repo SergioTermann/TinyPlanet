@@ -277,6 +277,11 @@ float APlanetWorld::HeightAt(const FVector& D) const
 		const float FlatBlend = 1.f - FMath::SmoothStep(2200.f, 3600.f, Distance);
 		H = FMath::Lerp(H, RawHeightAt(HomeDir), FlatBlend);
 	}
+	// The noise leaves the seas and lakes very shallow (nowhere 2 m deep, and much of it too shallow for the boat
+	// to cross). Scaling only what is under water keeps every shore where it was.
+	if (bDeepSea && H < 0.f) H *= SeaDeepen;
+	// Hills raised and lakes dug by talking to the world (PlanetGodWorld.cpp)
+	if (GodBumps.Num() > 0) H += GodBumpAt(D);
 	return H;
 }
 
@@ -1406,6 +1411,10 @@ void APlanetWorld::Generate()
 	bHasHome = false;
 	bHasDock = false;
 	bSpawnCached = false;
+	bDeepSea = false;   // planned on the old sea floor, so the villa, dock and waterways stay put
+	GodClearMade();     // edits made by talking to the world come back at the end, on top of the new planet
+	GodEdits.Reset();
+	GodProtected.Reset();
 
 	SkyOn = nullptr;
 	TuneAtmosphere(this);
@@ -1414,6 +1423,7 @@ void APlanetWorld::Generate()
 	PlanWaterways();
 	FindHomeSite(FindSpawnDirection());
 	FillPuddles();   // after the villa's ground is levelled, which can leave a dip of its own
+	bDeepSea = true;
 	BuildTerrain();
 	BuildOcean();
 	BuildGasGiant();
@@ -1481,6 +1491,7 @@ void APlanetWorld::Generate()
 
 	bHasGenerated = true;
 	bGeneratedThisSession = GetWorld() && GetWorld()->IsGameWorld();
+	if (bGeneratedThisSession) GodLoadAndReplay();
 }
 
 void APlanetWorld::LoadClockCity()

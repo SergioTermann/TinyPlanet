@@ -107,6 +107,9 @@ void APlanetCharacter::TickInteraction(float DeltaSeconds)
 	APlayerController* PC = Cast<APlayerController>(Controller);
 	if (!PC) return;
 
+	TickGod();
+	if (IsGodOpen()) return;   // the talk box has the keys (Esc / 收起 / 返回 closes it)
+
 	if (PC->WasInputKeyJustPressed(EKeys::Tab) && !bMapOpen) ToggleClockPanel();
 
 	if (bMapOpen)
@@ -124,6 +127,7 @@ void APlanetCharacter::TickInteraction(float DeltaSeconds)
 	else
 	{
 		if (PC->WasInputKeyJustPressed(EKeys::X)) ToggleInspect();
+		if (PC->WasInputKeyJustPressed(EKeys::Y)) { ToggleGod(); return; }
 		if (PC->WasInputKeyJustPressed(EKeys::P))
 		{
 			const UPlanetMovementComponent* StyleMove = GetPlanetMovement();

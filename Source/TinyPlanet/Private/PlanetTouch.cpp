@@ -140,16 +140,18 @@ void APlanetPlayerController::LayoutTouch()
 	const bool bPanel = C && C->IsClockPanelOpen();
 	const bool bBoard = C && C->GetBoard();
 	const bool bPhoto = C && C->IsPhotoMode();
-	const bool bBusy = bMap || bPanel || bBoard || bPhoto;
+	const bool bGod = C && C->IsGodOpen();
+	const bool bBusy = bMap || bPanel || bBoard || bPhoto || bGod;
 	{
 		struct FTop { FName Id; const TCHAR* Label; FKey Key; };
 		TArray<FTop> Top;
 		Top.Add({ "Esc", TEXT("返回"), EKeys::Escape });
-		if (!bPanel && !bBoard && !bPhoto) Top.Add({ "Map", bMap ? TEXT("关地图") : TEXT("地图"), EKeys::M });
+		if (!bPanel && !bBoard && !bPhoto && !bGod) Top.Add({ "Map", bMap ? TEXT("关地图") : TEXT("地图"), EKeys::M });
 		if (!bBusy)
 		{
 			Top.Add({ "View", TEXT("视角"), EKeys::V });
 			Top.Add({ "Clock", TEXT("时钟"), EKeys::Tab });
+			Top.Add({ "God", TEXT("对话"), EKeys::Y });
 			Top.Add({ "More", bMoreOpen ? TEXT("收起") : TEXT("更多"), FKey() });
 		}
 		const float PW = 11.f, Gap = 1.4f;

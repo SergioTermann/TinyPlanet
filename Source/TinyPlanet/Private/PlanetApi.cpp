@@ -20,6 +20,7 @@
 #include "PlanetVehicle.h"
 #include "PlanetWaypoint.h"
 #include "PlanetWorld.h"
+#include "PlanetGod.h"
 #include "Components/CapsuleComponent.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
@@ -2316,11 +2317,135 @@ const TArray<FPlanetApi::FCommand>& FPlanetApi::Commands()
 		}
 		C.Out->SetBoolField(TEXT("reachable"), bReached);
 		C.Out->SetNumberField(TEXT("length_m"), Rnd(Len, 10));
+		// Where the boat's own probes (ahead of the bow, both sides amidships) would touch bottom along the way
+		{
+			int32 Shallow = 0;
+			TArray<TSharedPtr<FJsonValue>> Spots;
+			for (int32 i = 1; i < Dirs.Num(); ++i)
+			{
+				const FVector A = Ctr + Dirs[i - 1] * R, B = Ctr + Dirs[i] * R;
+				const FVector Up = Dirs[i];
+				const FVector T = FVector::VectorPlaneProject(B - A, Up).GetSafeNormal();
+				if (T.IsNearlyZero()) continue;
+				const FVector S = FVector::CrossProduct(Up, T);
+				for (float F = 0.f; F < 1.f; F += 0.25f)
+				{
+					const FVector P = FMath::Lerp(A, B, F);
+					const float Dep = FMath::Min3(-C.Planet->GetGroundHeight(P + T * (APlanetBoat::HalfLength + 30.f)),
+						-C.Planet->GetGroundHeight(P + T * APlanetBoat::HalfLength * 0.5f + S * APlanetBoat::HalfBeam),
+						-C.Planet->GetGroundHeight(P + T * APlanetBoat::HalfLength * 0.5f - S * APlanetBoat::HalfBeam));
+					if (Dep >= APlanetBoat::MinDepth) continue;
+					++Shallow;
+					if (Spots.Num() < 20)
+					{
+						FJson E = NewJson();
+						E->SetNumberField(TEXT("depth_cm"), Rnd(Dep, 1));
+						E->SetObjectField(TEXT("position"), PosJson(C.Planet, P));
+						AddObj(Spots, E);
+					}
+				}
+			}
+			C.Out->SetNumberField(TEXT("aground_checks"), Shallow);
+			C.Out->SetArrayField(TEXT("aground_spots"), Spots);
+		}
 		if (Dirs.Num()) C.Out->SetObjectField(TEXT("end"), PosJson(C.Planet, Ctr + Dirs.Last() * R));
 		C.Out->SetArrayField(TEXT("points"), Pts);
 		return true;
 	});
 
+	Add(TEXT("waterway_check"), G, TEXT(""), TEXT("max?"),
+		TEXT("沿每条水道的中心线（每 2 米）用船自己的探测点（船头前方、船身中部左右两舷）量水深，两个方向都量；列出船会搁浅的地方（max = 最多列多少处，默认 40）"), [](FCtx& C)
+	{
+		const TArray<APlanetWorld::FWaterway>& Ways = C.Planet->GetWaterways();
+		const FVector Ctr = C.Planet->GetPlanetCenter();
+		const float R = C.Planet->GetRadius();
+		const int32 Max = FMath::Clamp(int32(C.Num(TEXT("max"), 40)), 1, 500);
+		const float Need = APlanetBoat::MinDepth;
+		TArray<TSharedPtr<FJsonValue>> Bad;
+		int32 NumBad = 0, NumPts = 0;
+		float Worst = BIG_NUMBER;
+		for (int32 w = 0; w < Ways.Num(); ++w)
+		{
+			const TArray<FVector>& Ds = Ways[w].Dirs;
+			for (int32 i = 0; i < Ds.Num(); ++i)
+			{
+				const FVector P = Ctr + Ds[i] * R;
+				const FVector Up = Ds[i];
+				const FVector A = Ctr + Ds[FMath::Max(0, i - 1)] * R, B = Ctr + Ds[FMath::Min(Ds.Num() - 1, i + 1)] * R;
+				const FVector T = FVector::VectorPlaneProject(B - A, Up).GetSafeNormal();
+				if (T.IsNearlyZero()) continue;
+				const FVector S = FVector::CrossProduct(Up, T);
+				++NumPts;
+				float Min = -C.Planet->GetGroundHeight(P);
+				for (const float Dir : { 1.f, -1.f })
+				{
+					const FVector L = T * Dir;
+					Min = FMath::Min(Min, -C.Planet->GetGroundHeight(P + L * (APlanetBoat::HalfLength + 30.f)));
+					Min = FMath::Min(Min, -C.Planet->GetGroundHeight(P + L * APlanetBoat::HalfLength * 0.5f + S * APlanetBoat::HalfBeam));
+					Min = FMath::Min(Min, -C.Planet->GetGroundHeight(P + L * APlanetBoat::HalfLength * 0.5f - S * APlanetBoat::HalfBeam));
+				}
+				Worst = FMath::Min(Worst, Min);
+				if (Min >= Need) continue;
+				++NumBad;
+				if (Bad.Num() >= Max) continue;
+				FJson E = NewJson();
+				E->SetNumberField(TEXT("waterway"), w + 1);
+				E->SetNumberField(TEXT("at"), Rnd(Ds.Num() > 1 ? double(i) / (Ds.Num() - 1) : 0.0, 1000));
+				E->SetNumberField(TEXT("depth_cm"), Rnd(Min, 1));
+				E->SetNumberField(TEXT("centre_depth_cm"), Rnd(-C.Planet->GetGroundHeight(P), 1));
+				E->SetObjectField(TEXT("position"), PosJson(C.Planet, P));
+				AddObj(Bad, E);
+			}
+		}
+		C.Out->SetNumberField(TEXT("waterways"), Ways.Num());
+		C.Out->SetNumberField(TEXT("points_checked"), NumPts);
+		C.Out->SetNumberField(TEXT("too_shallow"), NumBad);
+		C.Out->SetNumberField(TEXT("need_cm"), Need);
+		C.Out->SetNumberField(TEXT("shallowest_cm"), NumPts ? Rnd(Worst, 1) : 0.0);
+		C.Out->SetArrayField(TEXT("spots"), Bad);
+		// How much of the water is too shallow for the boat (by area, ~2 m lattice)
+		{
+			const int32 N = 60000;
+			const float Golden = PI * (3.f - FMath::Sqrt(5.f));
+			int32 Bins[5] = { 0, 0, 0, 0, 0 };   // 0-30, 30-55, 55-100, 100-200, 200+ cm
+			const float Edges[4] = { 30.f, Need, 100.f, 200.f };
+			for (int32 i = 0; i < N; ++i)
+			{
+				const float Z = 1.f - 2.f * (i + 0.5f) / N, Rr = FMath::Sqrt(1.f - Z * Z);
+				const FVector D(FMath::Cos(Golden * i) * Rr, FMath::Sin(Golden * i) * Rr, Z);
+				const float Dep = -C.Planet->GetGroundHeight(Ctr + D * R);
+				if (Dep <= 0.f) continue;
+				int32 b = 0;
+				while (b < 4 && Dep >= Edges[b]) ++b;
+				++Bins[b];
+			}
+			FJson H = NewJson();
+			H->SetNumberField(TEXT("0-30cm"), Bins[0]);
+			H->SetNumberField(TEXT("30-55cm"), Bins[1]);
+			H->SetNumberField(TEXT("55-100cm"), Bins[2]);
+			H->SetNumberField(TEXT("100-200cm"), Bins[3]);
+			H->SetNumberField(TEXT("200cm+"), Bins[4]);
+			C.Out->SetObjectField(TEXT("water_depth_points"), H);
+		}
+		// Is all the water one piece for the boat? Water with room for the whole hull (clear = cm all round)
+		for (const float Clear : { 100.f, float(C.Num(TEXT("clear"), 280.0)) })
+		{
+			TArray<int32> Sizes;
+			TArray<FVector> Inside;
+			C.Planet->BoatWaterBodies(Clear, Sizes, Inside);
+			TArray<TSharedPtr<FJsonValue>> Arr;
+			for (int32 b = 0; b < Sizes.Num() && b < 30; ++b)
+			{
+				if (Sizes[b] < 10) break;
+				FJson E = NewJson();
+				E->SetNumberField(TEXT("points"), Sizes[b]);
+				E->SetObjectField(TEXT("position"), PosJson(C.Planet, Ctr + Inside[b] * R));
+				AddObj(Arr, E);
+			}
+			C.Out->SetArrayField(FString::Printf(TEXT("bodies_clear_%d"), FMath::RoundToInt(Clear)), Arr);
+		}
+		return true;
+	});
 	Add(TEXT("waterways"), G, TEXT(""), TEXT("points?"), TEXT("水道：把所有海和湖连起来的人工河道，每条多长、两头和中间在哪（teleport target=waterway2 at=0.5 连船带过去）；points=true 再给出每条的中心线（每 2 米一个点）"), [](FCtx& C)
 	{
 		const TArray<APlanetWorld::FWaterway>& Ways = C.Planet->GetWaterways();
@@ -2483,6 +2608,50 @@ const TArray<FPlanetApi::FCommand>& FPlanetApi::Commands()
 		}
 		C.Planet->SetClockCity(Idx);
 		C.Out->SetObjectField(TEXT("time"), TimeJson(C));
+		return true;
+	});
+	Add(TEXT("god"), G, TEXT("say"), TEXT("say? offline? open?"),
+		TEXT("和世界对话（等于在 Y / 对话 框里说话）：say=要说的话，offline=true 不用 Claude、只用关键词理解；open=true/false 打开或收起对话框。Claude 的回答是异步的，用 god_state 看结果"), [](FCtx& C)
+	{
+		if (C.Has(TEXT("open")) && C.Bool(TEXT("open"), true) != C.Me->IsGodOpen()) C.Me->ToggleGod();
+		const FString Say = C.Str(TEXT("say"));
+		if (!Say.IsEmpty())
+		{
+			if (Say.StartsWith(TEXT("sk-ant-"))) return C.Fail(TEXT("钥匙请在游戏的对话框里自己输入，不经过 API"));
+			C.Me->GodSay(Say, C.Bool(TEXT("offline"), false));
+		}
+		C.Out->SetBoolField(TEXT("busy"), C.Me->IsGodBusy());
+		const TArray<FString>& Lines = C.Me->GetGodLines();
+		C.Out->SetStringField(TEXT("last"), Lines.Num() ? Lines.Last() : FString());
+		return true;
+	});
+	Add(TEXT("god_state"), G, TEXT(""), TEXT("lines?"), TEXT("和世界对话的状态：最近的对话、是否在等 Claude、有没有钥匙（只说有没有）、存下来的改动"), [](FCtx& C)
+	{
+		C.Out->SetBoolField(TEXT("open"), C.Me->IsGodOpen());
+		C.Out->SetBoolField(TEXT("busy"), C.Me->IsGodBusy());
+		C.Out->SetBoolField(TEXT("has_key"), PlanetGod::HasApiKey());
+		C.Out->SetStringField(TEXT("model"), PlanetGod::GetModel());
+		const TArray<FString>& Lines = C.Me->GetGodLines();
+		TArray<TSharedPtr<FJsonValue>> Arr;
+		const int32 Want = FMath::Clamp(int32(C.Num(TEXT("lines"), 8)), 1, 40);
+		for (int32 i = FMath::Max(0, Lines.Num() - Want); i < Lines.Num(); ++i) Arr.Add(MakeShared<FJsonValueString>(Lines[i]));
+		C.Out->SetArrayField(TEXT("lines"), Arr);
+		TArray<TSharedPtr<FJsonValue>> Ed;
+		for (const APlanetWorld::FGodEdit& E : C.Planet->GetGodEdits())
+		{
+			FJson J = NewJson();
+			J->SetNumberField(TEXT("batch"), E.Batch);
+			J->SetStringField(TEXT("op"), E.Op);
+			J->SetStringField(TEXT("kind"), E.Kind);
+			J->SetObjectField(TEXT("at"), PosJson(C.Planet, C.Planet->GetSurfacePoint(E.Dir)));
+			if (E.Op == TEXT("terrain")) J->SetNumberField(TEXT("height_m"), Rnd(E.HeightCm / 100.0, 10));
+			if (E.RadiusCm > 0.f) J->SetNumberField(TEXT("radius_m"), Rnd(E.RadiusCm / 100.0, 10));
+			if (E.Op == TEXT("place")) J->SetNumberField(TEXT("count"), E.Count);
+			J->SetStringField(TEXT("said"), E.Said);
+			Ed.Add(MakeShared<FJsonValueObject>(J));
+		}
+		C.Out->SetArrayField(TEXT("edits"), Ed);
+		C.Out->SetNumberField(TEXT("lamps"), C.Planet->GetGodLampCount());
 		return true;
 	});
 	Add(TEXT("cities"), G, TEXT(""), TEXT(""), TEXT("世界时钟里的所有城市"), [](FCtx& C)

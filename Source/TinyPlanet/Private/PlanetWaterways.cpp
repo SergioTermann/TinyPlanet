@@ -555,22 +555,31 @@ bool APlanetWorld::FindBoatRoute(const FVector& FromDir, const FVector* ToDir, T
 		const float Z = 1.f - 2.f * (i + 0.5f) / N, Rr = FMath::Sqrt(1.f - Z * Z);
 		ND[i] = FVector(FMath::Cos(Golden * i) * Rr, FMath::Sin(Golden * i) * Rr, Z);
 	}
-	// Deep enough for the hull, a metre around
+	// Deep enough for the hull, with room for the whole boat around (its probes reach 2.5 m ahead of the middle).
+	// Where that leaves no way through (a narrow channel end, the dock), a metre around is enough.
 	const float Need = APlanetBoat::MinDepth + 10.f;
+	auto Clear = [&](const FVector& D, float ClearR)
+	{
+		if (-HeightAt(D) < Need) return false;
+		const FVector T1 = FVector::CrossProduct(D, FMath::Abs(D.Z) < 0.9f ? FVector::UpVector : FVector::ForwardVector).GetSafeNormal();
+		const FVector T2 = FVector::CrossProduct(D, T1);
+		const int32 K = ClearR > 150.f ? 12 : 6;
+		for (const float Rr : { ClearR * 0.5f, ClearR })
+		{
+			for (int32 k = 0; k < K; ++k)
+			{
+				const float A = 2.f * PI * k / K;
+				if (-HeightAt((D + (T1 * FMath::Cos(A) + T2 * FMath::Sin(A)) * (Rr / Radius)).GetSafeNormal()) < Need) return false;
+			}
+		}
+		return true;
+	};
 	TArray<uint8> Ok;
 	Ok.SetNumZeroed(N);
 	ParallelFor(N, [&](int32 i)
 	{
-		const FVector D = ND[i];
-		if (-HeightAt(D) < Need) return;
-		const FVector T1 = FVector::CrossProduct(D, FMath::Abs(D.Z) < 0.9f ? FVector::UpVector : FVector::ForwardVector).GetSafeNormal();
-		const FVector T2 = FVector::CrossProduct(D, T1);
-		for (int32 k = 0; k < 6; ++k)
-		{
-			const float A = 2.f * PI * k / 6.f;
-			if (-HeightAt((D + (T1 * FMath::Cos(A) + T2 * FMath::Sin(A)) * (100.f / Radius)).GetSafeNormal()) < Need) return;
-		}
-		Ok[i] = 1;
+		if (Clear(ND[i], 250.f)) Ok[i] = 2;        // roomy
+		else if (Clear(ND[i], 100.f)) Ok[i] = 1;   // tight
 	});
 	const float Cell = Spacing * 1.6f;
 	auto GC = [Cell, this](const FVector& D) { const FVector P = D * Radius / Cell; return FIntVector(FMath::FloorToInt(P.X), FMath::FloorToInt(P.Y), FMath::FloorToInt(P.Z)); };
@@ -591,15 +600,24 @@ bool APlanetWorld::FindBoatRoute(const FVector& FromDir, const FVector* ToDir, T
 	const int32 Start = Nearest(FromDir.GetSafeNormal());
 	if (Start == INDEX_NONE) return false;
 	const int32 Goal = ToDir ? Nearest(ToDir->GetSafeNormal()) : INDEX_NONE;
+	// Cheapest path: tight water (room only for the hull) costs a lot more than open water, so the route keeps
+	// off the shores and round the corners the way you'd steer it
 	TArray<int32> From;
 	From.Init(INDEX_NONE, N);
+	TArray<float> Cost;
+	Cost.Init(BIG_NUMBER, N);
 	From[Start] = Start;
-	TArray<int32> Queue = { Start };
+	Cost[Start] = 0.f;
+	struct FOpen { float C; int32 Node; bool operator<(const FOpen& O) const { return C < O.C; } };
+	TArray<FOpen> Heap = { { 0.f, Start } };
 	int32 Far = Start;
 	float FarD = 0.f;
-	for (int32 q = 0; q < Queue.Num(); ++q)
+	while (Heap.Num())
 	{
-		const int32 u = Queue[q];
+		FOpen O;
+		Heap.HeapPop(O, EAllowShrinking::No);
+		const int32 u = O.Node;
+		if (O.C > Cost[u]) continue;
 		if (u == Goal) break;
 		const float Du = Arc(ND[u], ND[Start], Radius);
 		if (Du > FarD) { FarD = Du; Far = u; }
@@ -607,7 +625,12 @@ bool APlanetWorld::FindBoatRoute(const FVector& FromDir, const FVector* ToDir, T
 		for (int32 dz = -1; dz <= 1; ++dz) for (int32 dy = -1; dy <= 1; ++dy) for (int32 dx = -1; dx <= 1; ++dx)
 			if (const TArray<int32>* L = Grid.Find(K + FIntVector(dx, dy, dz)))
 				for (const int32 v : *L)
-					if (From[v] == INDEX_NONE && FVector::Dist(ND[u], ND[v]) * Radius <= Spacing * 1.55f) { From[v] = u; Queue.Add(v); }
+				{
+					const float Step = FVector::Dist(ND[u], ND[v]) * Radius;
+					if (v == u || Step > Spacing * 1.55f) continue;
+					const float C = O.C + Step * (Ok[v] == 2 ? 1.f : 8.f);
+					if (C < Cost[v]) { Cost[v] = C; From[v] = u; Heap.HeapPush({ C, v }); }
+				}
 	}
 	int32 End = Far;
 	if (Goal != INDEX_NONE)
@@ -623,4 +646,67 @@ bool APlanetWorld::FindBoatRoute(const FVector& FromDir, const FVector* ToDir, T
 	if (OutDirs.Last() != Path.Last()) OutDirs.Add(Path.Last());
 	if (!ToDir) bOutReached = true;
 	return true;
+}
+
+void APlanetWorld::BoatWaterBodies(float ClearR, TArray<int32>& OutSizes, TArray<FVector>& OutInside) const
+{
+	using namespace PlanetWaterwayDetail;
+	OutSizes.Reset();
+	OutInside.Reset();
+	const int32 N = 60000;
+	const float Spacing = FMath::Sqrt(4.f * PI * Radius * Radius / N);
+	TArray<FVector> ND;
+	ND.SetNumUninitialized(N);
+	const float Golden = PI * (3.f - FMath::Sqrt(5.f));
+	for (int32 i = 0; i < N; ++i)
+	{
+		const float Z = 1.f - 2.f * (i + 0.5f) / N, Rr = FMath::Sqrt(1.f - Z * Z);
+		ND[i] = FVector(FMath::Cos(Golden * i) * Rr, FMath::Sin(Golden * i) * Rr, Z);
+	}
+	const float Need = APlanetBoat::MinDepth;
+	TArray<uint8> Ok;
+	Ok.SetNumZeroed(N);
+	ParallelFor(N, [&](int32 i)
+	{
+		const FVector D = ND[i];
+		if (-HeightAt(D) < Need) return;
+		const FVector T1 = FVector::CrossProduct(D, FMath::Abs(D.Z) < 0.9f ? FVector::UpVector : FVector::ForwardVector).GetSafeNormal();
+		const FVector T2 = FVector::CrossProduct(D, T1);
+		for (const float Rr : { ClearR * 0.5f, ClearR })
+		{
+			for (int32 k = 0; k < 12; ++k)
+			{
+				const float A = 2.f * PI * k / 12.f;
+				if (-HeightAt((D + (T1 * FMath::Cos(A) + T2 * FMath::Sin(A)) * (Rr / Radius)).GetSafeNormal()) < Need) return;
+			}
+		}
+		Ok[i] = 1;
+	});
+	const float Cell = Spacing * 1.6f;
+	auto GC = [Cell, this](const FVector& D) { const FVector P = D * Radius / Cell; return FIntVector(FMath::FloorToInt(P.X), FMath::FloorToInt(P.Y), FMath::FloorToInt(P.Z)); };
+	TMap<FIntVector, TArray<int32>> Grid;
+	for (int32 i = 0; i < N; ++i) if (Ok[i]) Grid.FindOrAdd(GC(ND[i])).Add(i);
+	TArray<int32> Body;
+	Body.Init(INDEX_NONE, N);
+	TArray<TPair<int32, FVector>> Found;
+	TArray<int32> Stack;
+	for (int32 i = 0; i < N; ++i)
+	{
+		if (!Ok[i] || Body[i] != INDEX_NONE) continue;
+		const int32 Id = Found.Add({ 0, ND[i] });
+		Body[i] = Id;
+		Stack.Add(i);
+		while (Stack.Num())
+		{
+			const int32 u = Stack.Pop(EAllowShrinking::No);
+			++Found[Id].Key;
+			const FIntVector K = GC(ND[u]);
+			for (int32 dz = -1; dz <= 1; ++dz) for (int32 dy = -1; dy <= 1; ++dy) for (int32 dx = -1; dx <= 1; ++dx)
+				if (const TArray<int32>* L = Grid.Find(K + FIntVector(dx, dy, dz)))
+					for (const int32 v : *L)
+						if (Body[v] == INDEX_NONE && FVector::Dist(ND[u], ND[v]) * Radius <= Spacing * 1.55f) { Body[v] = Id; Stack.Add(v); }
+		}
+	}
+	Found.Sort([](const TPair<int32, FVector>& A, const TPair<int32, FVector>& B) { return A.Key > B.Key; });
+	for (const TPair<int32, FVector>& F : Found) { OutSizes.Add(F.Key); OutInside.Add(F.Value); }
 }
