@@ -107,8 +107,12 @@ void APlanetCharacter::TickInteraction(float DeltaSeconds)
 	APlayerController* PC = Cast<APlayerController>(Controller);
 	if (!PC) return;
 
+	if (TickLogin()) return;   // nobody logged in yet: the login screen has the game (PlanetLogin.cpp)
 	TickGod();
-	if (IsGodOpen()) return;   // the talk box has the keys (Esc / 收起 / 返回 closes it)
+	if (IsGodOpen()) return;   // the wish box has the keys (Esc / 收起 / 返回 closes it)
+	// The wish box opens from anywhere: walking, driving, flying, swimming, the map, the clock panel, photo mode,
+	// a drawing board (closed first). While typing on a board the Y is a letter (the text box has the keys).
+	if (PC->WasInputKeyJustPressed(EKeys::Y) && !IsTypingOnBoard()) { OpenGod(); return; }
 
 	if (PC->WasInputKeyJustPressed(EKeys::Tab) && !bMapOpen) ToggleClockPanel();
 
@@ -127,7 +131,7 @@ void APlanetCharacter::TickInteraction(float DeltaSeconds)
 	else
 	{
 		if (PC->WasInputKeyJustPressed(EKeys::X)) ToggleInspect();
-		if (PC->WasInputKeyJustPressed(EKeys::Y)) { ToggleGod(); return; }
+		if (PC->WasInputKeyJustPressed(EKeys::U)) { SwitchUser(); return; }
 		if (PC->WasInputKeyJustPressed(EKeys::P))
 		{
 			const UPlanetMovementComponent* StyleMove = GetPlanetMovement();

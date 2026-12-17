@@ -1,4 +1,6 @@
 #include "PlanetWorld.h"
+#include "PlanetUser.h"
+#include "PlanetHUD.h"
 #include "PlanetClock.h"
 #include "Misc/ConfigCacheIni.h"
 
@@ -1246,7 +1248,7 @@ void APlanetWorld::SetupStyle()
 	{
 		bStyleLoaded = true;
 		FString Saved;
-		if (GConfig && GConfig->GetString(TEXT("TinyPlanet.Look"), TEXT("Style"), Saved, GGameUserSettingsIni))
+		if (GConfig && GConfig->GetString(*PlanetUser::Section(TEXT("TinyPlanet.Look")), TEXT("Style"), Saved, GGameUserSettingsIni))
 		{
 			bToonStyle = !Saved.Equals(TEXT("Real"), ESearchCase::IgnoreCase);
 		}
@@ -1358,7 +1360,7 @@ void APlanetWorld::SetToonStyle(bool bOn, bool bSave)
 	ApplyStyle();
 	if (bSave && GConfig)
 	{
-		GConfig->SetString(TEXT("TinyPlanet.Look"), TEXT("Style"), bOn ? TEXT("Toon") : TEXT("Real"), GGameUserSettingsIni);
+		GConfig->SetString(*PlanetUser::Section(TEXT("TinyPlanet.Look")), TEXT("Style"), bOn ? TEXT("Toon") : TEXT("Real"), GGameUserSettingsIni);
 		GConfig->Flush(false, GGameUserSettingsIni);
 	}
 }
@@ -1407,6 +1409,12 @@ void APlanetWorld::UpdateStarBrightness()
 void APlanetWorld::Generate()
 {
 	if (bSatellite) { GenerateSatellite(); return; }   // PlanetSatellite.cpp
+	// Whose planet: the name someone logged in with picks it (before that, the last one in). The level builds
+	// it while loading (OnConstruction), before BeginPlay.
+	if (GetWorld() && GetWorld()->IsGameWorld() && !bSurveying) Seed = PlanetUser::GetSeed();
+	WaitForGroundReaders();
+	SeedStats = FSeedStats();
+	SeedStats.Seed = Seed;
 	EnsureGeneratedComponents();
 	bHasHome = false;
 	bHasDock = false;
@@ -1452,8 +1460,11 @@ void APlanetWorld::Generate()
 			++Land;
 			Over[0] += S > 0.36f; Over[1] += S > 0.70f; Over[2] += S > 1.19f;   // 20°, 35°, 50°
 		}
-		UE_LOG(LogTemp, Log, TEXT("TinyPlanet: land %.0f%% of the surface; steeper than 20° %.1f%%, 35° %.1f%%, 50° %.1f%% of it"),
-			100.f * Land / NS, 100.f * Over[0] / FMath::Max(Land, 1), 100.f * Over[1] / FMath::Max(Land, 1), 100.f * Over[2] / FMath::Max(Land, 1));
+		SeedStats.Land = float(Land) / NS;
+		SeedStats.Steep20 = float(Over[0]) / FMath::Max(Land, 1);
+		SeedStats.Steep35 = float(Over[1]) / FMath::Max(Land, 1);
+		UE_LOG(LogTemp, Log, TEXT("TinyPlanet: planet %d: land %.0f%% of the surface; steeper than 20° %.1f%%, 35° %.1f%%, 50° %.1f%% of it"),
+			Seed, 100.f * Land / NS, 100.f * Over[0] / FMath::Max(Land, 1), 100.f * Over[1] / FMath::Max(Land, 1), 100.f * Over[2] / FMath::Max(Land, 1));
 	}
 	{
 		// Separate bits of water on a fine latitude/longitude grid (~1.3 m at the equator): puddles show up here
@@ -1471,6 +1482,7 @@ void APlanetWorld::Generate()
 			const float HomeM = bHasHome ? FMath::Acos(FMath::Clamp(float(FVector::DotProduct(Where[c], HomeDir)), -1.f, 1.f)) * Radius / 100.f : -1.f;
 			Small += FString::Printf(TEXT(" [%d cells, %.0f m from home, lat %.2f lon %.2f]"), Sizes[c], HomeM, FMath::RadiansToDegrees(FMath::Asin(Where[c].Z)), FMath::RadiansToDegrees(FMath::Atan2(Where[c].Y, Where[c].X)));
 		}
+		SeedStats.WaterBits = Sizes.Num() - 1;
 		UE_LOG(LogTemp, Log, TEXT("TinyPlanet: fine check: %d separate bits of water besides the main one:%s"), Sizes.Num() - 1, *Small);
 	}
 	// Phase of the sun's orbit at which it passes closest to overhead at home, so TimeOfDay 0.5 is local noon.
@@ -1491,7 +1503,28 @@ void APlanetWorld::Generate()
 
 	bHasGenerated = true;
 	bGeneratedThisSession = GetWorld() && GetWorld()->IsGameWorld();
-	if (bGeneratedThisSession) GodLoadAndReplay();
+	SeedStats.bHome = bHasHome;
+	SeedStats.bDock = bHasDock;
+	if (bGeneratedThisSession && !bSurveying) GodLoadAndReplay();
+}
+
+void APlanetWorld::WaitForGroundReaders() const
+{
+	const UWorld* W = GetWorld();
+	if (!W || !W->IsGameWorld()) return;
+	for (FConstPlayerControllerIterator It = W->GetPlayerControllerIterator(); It; ++It)
+	{
+		const APlayerController* PC = It->Get();
+		if (APlanetHUD* H = PC ? Cast<APlanetHUD>(PC->GetHUD()) : nullptr) H->WaitMiniMap();
+	}
+}
+
+APlanetWorld::FSeedStats APlanetWorld::SurveySeed(int32 InSeed)
+{
+	TGuardValue<bool> Surveying(bSurveying, true);
+	Seed = InSeed;
+	Generate();
+	return SeedStats;
 }
 
 void APlanetWorld::LoadClockCity()
@@ -1500,7 +1533,7 @@ void APlanetWorld::LoadClockCity()
 	bClockLoaded = true;
 	// Beijing time unless another city (or "Local" = this device's own clock) was picked in the clock panel
 	FString Key = TEXT("Beijing");
-	if (GConfig) GConfig->GetString(TEXT("TinyPlanet.Clock"), TEXT("City"), Key, GGameUserSettingsIni);
+	if (GConfig) GConfig->GetString(*PlanetUser::Section(TEXT("TinyPlanet.Clock")), TEXT("City"), Key, GGameUserSettingsIni);
 	ClockCity = PlanetClock::FindCity(Key);
 }
 
@@ -1510,7 +1543,7 @@ void APlanetWorld::SetClockCity(int32 CityIndex)
 	PreviewOffsetSec = 0.0;
 	if (GConfig)
 	{
-		GConfig->SetString(TEXT("TinyPlanet.Clock"), TEXT("City"), ClockCity == INDEX_NONE ? TEXT("Local") : PlanetClock::Cities()[ClockCity].Key, GGameUserSettingsIni);
+		GConfig->SetString(*PlanetUser::Section(TEXT("TinyPlanet.Clock")), TEXT("City"), ClockCity == INDEX_NONE ? TEXT("Local") : PlanetClock::Cities()[ClockCity].Key, GGameUserSettingsIni);
 		GConfig->Flush(false, GGameUserSettingsIni);
 	}
 	UpdateClock(0.f);

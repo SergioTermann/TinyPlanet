@@ -172,6 +172,21 @@ public:
 	void GodSave() const;
 	const TArray<FGodEdit>& GetGodEdits() const { return GodEdits; }
 	int32 GetGodLampCount() const { return GodLights.Num(); }
+	/** The planet this run built (whoever logged in picks it: PlanetUser). */
+	int32 GetSeed() const { return Seed; }
+	/** How the last build came out (for picking the seeds names map to: PlanetUser.cpp). */
+	struct FSeedStats
+	{
+		int32 Seed = 0;
+		bool bHome = false, bDockPlanned = false, bDock = false;
+		int32 WaterBits = 0;   // separate bits of water besides the sea (the boat can't reach them)
+		float Land = 0.f, Steep20 = 0.f, Steep35 = 0.f;
+	};
+	const FSeedStats& GetSeedStats() const { return SeedStats; }
+	/** Dev: builds the planet again for another seed (the rest of the level stays as it was) and reports. */
+	FSeedStats SurveySeed(int32 InSeed);
+	/** Waits for anything reading the ground on another thread (the minimap painter) before it changes. */
+	void WaitForGroundReaders() const;
 	/** Half the width of a waterway's navigable bed and of the whole cut, banks included (cm). */
 	static constexpr float WaterwayBedHalf = 320.f;
 	static constexpr float WaterwayCutHalf = 1400.f;   // wide, gentle banks (you can walk out of the water anywhere)
@@ -512,6 +527,8 @@ private:
 
 	FVector LastGrassCenter = FVector(BIG_NUMBER);
 	bool bGeneratedThisSession = false;
+	FSeedStats SeedStats;
+	bool bSurveying = false;
 	bool bHasGenerated = false;
 	bool bFastForward = false;
 	/** Sun-orbit angle that puts the sun straight over the home at noon (when not following a real clock). */

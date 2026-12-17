@@ -1,4 +1,4 @@
-// The talk box (Y / the 对话 button): what you say goes to PlanetGod::Interpret, and the edits that come back
+// The wish box (Y / the 许愿 button, from anywhere): what you say goes to PlanetGod::Interpret, and the edits that come back
 // are pinned to the places you meant (where you look, where you stand, a named place...) and carried out
 // by the planet (PlanetGodWorld.cpp).
 
@@ -11,6 +11,7 @@
 #include "PlanetPlayerController.h"
 #include "PlanetWaypoint.h"
 #include "PlanetWorld.h"
+#include "PlanetUser.h"
 #include "Components/CapsuleComponent.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
@@ -127,7 +128,7 @@ void APlanetCharacter::OpenGod()
 						{
 							const APlanetCharacter* Me = WeakMe.Get();
 							const FString Who = PlanetGod::HasApiKey() ? FString::Printf(TEXT("Claude（%s）在听"), *PlanetGod::GetModel()) : FString(TEXT("离线：只认简单的说法"));
-							return FText::FromString(FString::Printf(TEXT("和世界对话 · %s%s"), *Who, Me && Me->bGodBusy ? TEXT(" · 世界在想……") : TEXT("")));
+							return FText::FromString(FString::Printf(TEXT("许愿 · %s · %s%s"), *PlanetUser::GetName(), *Who, Me && Me->bGodBusy ? TEXT(" · 世界在想……") : TEXT("")));
 						})
 						.Font(FCoreStyle::GetDefaultFontStyle(TEXT("Bold"), 13))
 						.ColorAndOpacity(FLinearColor(1.f, 0.86f, 0.55f))
@@ -419,6 +420,9 @@ void APlanetCharacter::GodRun(const FString& Said, const PlanetGod::FAnswer& A)
 	UPlanetMovementComponent* Move = GetPlanetMovement();
 	APlanetWorld* P = Move ? Move->GetHomePlanet() : nullptr;
 	if (!P) return;
+	// On another planet (or on the way there) "here / ahead" is not on yours: only named places and lat/lon reach home
+	const APlanetWorld* Here = Move->GetPlanet();
+	const bool bAway = IsOnRocket() || (Here && Here != P);
 
 	const int32 Batch = P->GodNewBatch();
 	TArray<FString> Done;
@@ -465,6 +469,12 @@ void APlanetCharacter::GodRun(const FString& Said, const PlanetGod::FAnswer& A)
 		}
 		if (Act.Op != TEXT("place") && Act.Op != TEXT("remove") && Act.Op != TEXT("terrain")) continue;
 
+		if (bAway && Act.Where != TEXT("place") && Act.Where != TEXT("latlon"))
+		{
+			bTried = true;
+			Done.Add(TEXT("这里不是你的星球，地面、花草只听你自己星球上的愿望（回家再许，或者说家里某个地方的名字）"));
+			continue;
+		}
 		APlanetWorld::FGodEdit E;
 		FString Where;
 		if (!GodResolve(Act, E.Dir, Where)) continue;
@@ -496,7 +506,7 @@ void APlanetCharacter::GodRun(const FString& Said, const PlanetGod::FAnswer& A)
 	if (bEdited) P->GodSave();
 
 	// The ground moved under you: stand on it, not in it
-	if (bGround && !DrivenCar)
+	if (bGround && !DrivenCar && !bAway)
 	{
 		const FVector Ctr = P->GetPlanetCenter();
 		const FVector Up = (GetActorLocation() - Ctr).GetSafeNormal();
@@ -533,6 +543,10 @@ FString APlanetCharacter::GodContext() const
 	auto Ground = [P](const FVector& Dir) { const float H = P->GetGroundHeight(P->GetPlanetCenter() + Dir * P->GetRadius()); return H >= 0.f ? FString::Printf(TEXT("陆地，海拔 %.1f 米"), H / 100.f) : FString::Printf(TEXT("水里，水深 %.1f 米"), -H / 100.f); };
 
 	TArray<FString> L;
+	if (IsOnRocket() || (Move->GetPlanet() && Move->GetPlanet() != P))
+	{
+		L.Add(TEXT("玩家现在不在自己的星球上（在火箭里或别的星球上）：where=look/here/offset 改不了任何地方，只有 where=place（家里的地名）或 latlon 能改他自己的星球；时间、画风照常。"));
+	}
 	double La = 0, Lo = 0;
 	LatLon(Up, La, Lo);
 	L.Add(FString::Printf(TEXT("玩家：纬度 %.2f°，经度 %.2f°，%s%s。"), La, Lo, *Ground(Up), DrivenCar ? TEXT("，正在驾驶") : TEXT("")));

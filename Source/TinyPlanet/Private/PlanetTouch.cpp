@@ -122,6 +122,7 @@ void APlanetPlayerController::LayoutTouch()
 	StickRadius = 13.f * U;
 
 	const APlanetCharacter* C = Cast<APlanetCharacter>(GetPawn());
+	if (C && C->IsLoginOpen()) return;   // the login screen has the taps
 	auto Round = [&](FName Id, const FString& Label, const FKey& Key, float X, float Y, float Rad, bool bAccent = false)
 	{
 		FTouchButton B;
@@ -151,9 +152,10 @@ void APlanetPlayerController::LayoutTouch()
 		{
 			Top.Add({ "View", TEXT("视角"), EKeys::V });
 			Top.Add({ "Clock", TEXT("时钟"), EKeys::Tab });
-			Top.Add({ "God", TEXT("对话"), EKeys::Y });
 			Top.Add({ "More", bMoreOpen ? TEXT("收起") : TEXT("更多"), FKey() });
 		}
+		// The wish box opens from anywhere (the map, the clock, a board, photo mode, the rocket...)
+		if (!bGod) Top.Add({ "God", TEXT("许愿"), EKeys::Y });
 		const float PW = 11.f, Gap = 1.4f;
 		const float Total = Top.Num() * PW * U + (Top.Num() - 1) * Gap * U;
 		float X = W * 0.5f - Total * 0.5f + PW * 0.5f * U;
@@ -172,6 +174,7 @@ void APlanetPlayerController::LayoutTouch()
 					{ "Page", TEXT("生活技能"), EKeys::G }, { "Time", TEXT("按住快进"), EKeys::T },
 					{ "MiniIn", TEXT("小地图 +"), EKeys::Equals }, { "MiniOut", TEXT("小地图 −"), EKeys::Hyphen },
 					{ "Sound", PlanetAudio::IsMuted(this) ? TEXT("打开声音") : TEXT("关掉声音"), EKeys::N },
+					{ "User", TEXT("换人"), EKeys::U },
 				};
 				for (int32 i = 0; i < UE_ARRAY_COUNT(Items); ++i)
 				{

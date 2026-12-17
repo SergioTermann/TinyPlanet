@@ -1068,6 +1068,10 @@ void APlanetCharacter::Tick(float DeltaSeconds)
 		// Strapped in: the rocket flies and its camera shows it; only the messages keep counting down
 		if (ToastTime > 0.f) ToastTime -= DeltaSeconds;
 		TickAudio(DeltaSeconds, false);   // (fades the ambience out)
+		// ...and the wish box still opens
+		TickGod();
+		const APlayerController* RocketPC = Cast<APlayerController>(Controller);
+		if (!IsGodOpen() && RocketPC && RocketPC->WasInputKeyJustPressed(EKeys::Y)) OpenGod();
 		return;
 	}
 	TickInteraction(DeltaSeconds);

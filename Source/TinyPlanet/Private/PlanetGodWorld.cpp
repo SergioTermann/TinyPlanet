@@ -7,6 +7,7 @@
 // standing on the ground in the area is moved up or down with it.
 
 #include "PlanetWorld.h"
+#include "PlanetUser.h"
 #include "Algo/Unique.h"
 #include "PlanetGod.h"
 #include "PlanetInteract.h"
@@ -29,7 +30,7 @@
 
 namespace PlanetGodWorldDetail
 {
-	static FString EditsPath() { return FPaths::ProjectSavedDir() / TEXT("World") / TEXT("GodEdits.json"); }
+	static FString EditsPath() { return PlanetUser::Dir() / TEXT("GodEdits.json"); }
 
 	static void Basis(const FVector& D, FVector& T1, FVector& T2)
 	{
@@ -434,6 +435,7 @@ bool APlanetWorld::GodRemove(const FGodEdit& E, FString& OutDone)
 bool APlanetWorld::GodApply(const FGodEdit& E, FString& OutDone)
 {
 	if (bSatellite || !bHasGenerated) { OutDone = TEXT("这颗星球还不听你的"); return false; }
+	WaitForGroundReaders();   // the minimap painter reads the ground on a worker thread
 	if (GodProtected.Num() == 0) GodCollectProtected();
 	bool bOk = false;
 	if (E.Op == TEXT("place")) bOk = GodPlace(E, OutDone);
@@ -480,6 +482,7 @@ int32 APlanetWorld::GodUndo()
 {
 	const int32 Last = GodNewBatch() - 1;
 	if (Last <= 0) return 0;
+	WaitForGroundReaders();
 	const int32 Before = GodEdits.Num();
 	GodEdits.RemoveAll([Last](const FGodEdit& E) { return E.Batch == Last; });
 	const int32 Removed = Before - GodEdits.Num();

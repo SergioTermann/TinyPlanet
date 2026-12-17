@@ -78,4 +78,8 @@ private:
 	float MiniView = 0.f;      // shown view radius (cm), eased towards the zoom level's
 	TArray<FVector4> MiniTrees;
 	void StartMiniMapJob(APlanetWorld* Planet, const FMiniFrame& F);
+public:
+	/** Waits for the minimap painter (it reads the planet's ground on a worker thread) before the ground changes. */
+	void WaitMiniMap() { if (MiniJob.IsValid()) MiniJob.Wait(); }
+private:
 };

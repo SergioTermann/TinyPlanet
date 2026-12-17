@@ -2,6 +2,7 @@
 // (JSON schema) answer, or a small keyword reader when there is no key or no network.
 
 #include "PlanetGod.h"
+#include "PlanetUser.h"
 #include "Dom/JsonObject.h"
 #include "HttpModule.h"
 #include "Interfaces/IHttpRequest.h"
@@ -236,14 +237,14 @@ namespace PlanetGod
 	FString GetApiKey()
 	{
 		FString Key = FPlatformMisc::GetEnvironmentVariable(TEXT("ANTHROPIC_API_KEY"));
-		if (Key.IsEmpty() && GConfig) GConfig->GetString(Section, TEXT("ApiKey"), Key, GGameUserSettingsIni);
+		if (Key.IsEmpty() && GConfig) GConfig->GetString(*PlanetUser::Section(Section), TEXT("ApiKey"), Key, GGameUserSettingsIni);
 		return Key.TrimStartAndEnd();
 	}
 
 	void SetApiKey(const FString& Key)
 	{
 		if (!GConfig) return;
-		GConfig->SetString(Section, TEXT("ApiKey"), *Key.TrimStartAndEnd(), GGameUserSettingsIni);
+		GConfig->SetString(*PlanetUser::Section(Section), TEXT("ApiKey"), *Key.TrimStartAndEnd(), GGameUserSettingsIni);
 		GConfig->Flush(false, GGameUserSettingsIni);
 	}
 

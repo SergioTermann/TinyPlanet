@@ -3,6 +3,7 @@
 // (two-bone IK) and shows a prop built in code.
 
 #include "PlanetDaily.h"
+#include "PlanetUser.h"
 #include "PlanetAudio.h"
 #include "PlanetCharacter.h"
 #include "PlanetWorld.h"
@@ -121,7 +122,7 @@ namespace PlanetDailyDetail
 		return FMath::SmoothStep(A, A + Ramp, T) * (1.f - FMath::SmoothStep(B - Ramp, B, T));
 	}
 
-	static FString NotesFile() { return FPaths::ProjectSavedDir() / TEXT("Boards") / TEXT("StickyNotes.txt"); }
+	static FString NotesFile() { return PlanetUser::Dir() / TEXT("Boards") / TEXT("StickyNotes.txt"); }
 }
 using namespace PlanetDailyDetail;
 
@@ -891,7 +892,7 @@ void APlanetCharacter::TickPuffs(float DeltaSeconds)
 void APlanetCharacter::TakePhoto()
 {
 	PlanetAudio::Play2D(this, TEXT("Camera"), 0.6f);
-	const FString Dir = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("Photos"));
+	const FString Dir = PlanetUser::Dir() / TEXT("Photos");
 	IFileManager::Get().MakeDirectory(*Dir, true);
 	FDateTime Now = FDateTime::Now();
 	if (APlanetWorld* P = GetPlanetMovement() ? GetPlanetMovement()->GetHomePlanet() : nullptr) Now = P->GetClockLocalTime();
@@ -1030,7 +1031,7 @@ void APlanetCharacter::ToggleStickyNote()
 		const int32 Idx = Notes.IndexOfByPredicate([B](const FNoteRec& R) { return R.Board.Get() == B; });
 		if (Idx != INDEX_NONE)
 		{
-			const FString File = FPaths::ProjectSavedDir() / TEXT("Boards") / (Notes[Idx].Key + TEXT(".png"));
+			const FString File = PlanetUser::Dir() / TEXT("Boards") / (Notes[Idx].Key + TEXT(".png"));
 			B->Destroy();
 			IFileManager::Get().Delete(*File, false, true, true);
 			Notes.RemoveAt(Idx);
@@ -1074,7 +1075,7 @@ void APlanetCharacter::ToggleStickyNote()
 	if (Notes.Num() > 40)
 	{
 		if (APlanetBoard* Old = Notes[0].Board.Get()) Old->Destroy();
-		IFileManager::Get().Delete(*(FPaths::ProjectSavedDir() / TEXT("Boards") / (Notes[0].Key + TEXT(".png"))), false, true, true);
+		IFileManager::Get().Delete(*(PlanetUser::Dir() / TEXT("Boards") / (Notes[0].Key + TEXT(".png"))), false, true, true);
 		Notes.RemoveAt(0);
 	}
 	SaveStickyNotes();

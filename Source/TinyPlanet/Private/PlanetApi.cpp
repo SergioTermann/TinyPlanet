@@ -3,6 +3,7 @@
 // and Blueprints all end up in FPlanetApi::Run.
 
 #include "PlanetApi.h"
+#include "PlanetUser.h"
 #include "PlanetAudio.h"
 #include "PlanetSkyDeck.h"
 #include "PlanetRocket.h"
@@ -279,7 +280,7 @@ namespace PlanetApiDetail
 		const FString Key = C.Str(TEXT("key"));
 		if (Op != EMemoryOp::List && (Key.TrimStartAndEnd().IsEmpty() || Key.Len() > 128))
 			return C.Fail(TEXT("需要非空 key，最多 128 字符"));
-		const FString Dir = FPaths::ProjectSavedDir() / TEXT("ObjectMemory");
+		const FString Dir = PlanetUser::Dir() / TEXT("ObjectMemory");
 		const FString Path = Dir / (I->PersistentId + TEXT(".json"));
 		IFileManager& Files = IFileManager::Get();
 		TSharedPtr<FJsonObject> Data = NewJson();
@@ -2652,6 +2653,65 @@ const TArray<FPlanetApi::FCommand>& FPlanetApi::Commands()
 		}
 		C.Out->SetArrayField(TEXT("edits"), Ed);
 		C.Out->SetNumberField(TEXT("lamps"), C.Planet->GetGodLampCount());
+		return true;
+	});
+	Add(TEXT("user"), G, TEXT(""), TEXT(""), TEXT("谁在玩：有没有登录、名字、这个名字的星球（seed）、这台设备上有几个账号、登录界面是否开着"), [](FCtx& C)
+	{
+		C.Out->SetBoolField(TEXT("logged_in"), PlanetUser::IsLoggedIn());
+		C.Out->SetStringField(TEXT("name"), PlanetUser::GetName());
+		C.Out->SetNumberField(TEXT("seed"), PlanetUser::GetSeed());
+		C.Out->SetNumberField(TEXT("planet_seed"), C.Planet->GetSeed());
+		C.Out->SetNumberField(TEXT("accounts"), PlanetUser::NumAccounts());
+		C.Out->SetBoolField(TEXT("login_open"), C.Me->IsLoginOpen());
+		return true;
+	});
+	Add(TEXT("planet_survey"), G, TEXT("from"), TEXT("from count? seeds?"),
+		TEXT("开发用：把星球按一串 seed 依次重建，报告每个的陆地比例、陡坡、码头、孤立水域（关卡里别的东西不跟着动，测完请重新登录或重启）。from=起始 seed，count=个数（默认 10，最多 40）；或 seeds=[...]"), [](FCtx& C)
+	{
+		TArray<int32> Seeds;
+		const TArray<TSharedPtr<FJsonValue>>* Arr = nullptr;
+		if (C.Args.IsValid() && C.Args->TryGetArrayField(TEXT("seeds"), Arr))
+		{
+			for (const TSharedPtr<FJsonValue>& V : *Arr) Seeds.Add(int32(V->AsNumber()));
+		}
+		else
+		{
+			const int32 From = int32(C.Num(TEXT("from"), 1000));
+			const int32 Count = FMath::Clamp(int32(C.Num(TEXT("count"), 10)), 1, 40);
+			for (int32 i = 0; i < Count; ++i) Seeds.Add(From + i);
+		}
+		if (Seeds.Num() > 40) Seeds.SetNum(40);
+		TArray<TSharedPtr<FJsonValue>> Out;
+		for (const int32 S : Seeds)
+		{
+			const APlanetWorld::FSeedStats St = C.Planet->SurveySeed(S);
+			FJson J = NewJson();
+			J->SetNumberField(TEXT("seed"), St.Seed);
+			J->SetBoolField(TEXT("home"), St.bHome);
+			J->SetBoolField(TEXT("dock_planned"), St.bDockPlanned);
+			J->SetBoolField(TEXT("dock"), St.bDock);
+			J->SetNumberField(TEXT("water_bits"), St.WaterBits);
+			J->SetNumberField(TEXT("land"), Rnd(St.Land, 1000));
+			J->SetNumberField(TEXT("steep20"), Rnd(St.Steep20, 1000));
+			J->SetNumberField(TEXT("steep35"), Rnd(St.Steep35, 1000));
+			Out.Add(MakeShared<FJsonValueObject>(J));
+		}
+		C.Out->SetArrayField(TEXT("planets"), Out);
+		return true;
+	});
+	Add(TEXT("login"), G, TEXT("name"), TEXT("name password?"),
+		TEXT("登录（等于在登录界面输入）：name=名字（新名字会新建账号和星球），password=密码（可不填）。成功后整个关卡会为这个人重建一遍，等 state 再次 ok"), [](FCtx& C)
+	{
+		FString Msg;
+		const bool bOk = C.Me->SubmitLogin(C.Str(TEXT("name")), C.Str(TEXT("password")), Msg);
+		C.Out->SetStringField(TEXT("message"), Msg);
+		if (!bOk) return C.Fail(Msg);
+		C.Out->SetNumberField(TEXT("seed"), PlanetUser::GetSeed());
+		return true;
+	});
+	Add(TEXT("logout"), G, TEXT(""), TEXT(""), TEXT("退出登录、回到登录界面（等于 U / 更多 → 换人），关卡会重建"), [](FCtx& C)
+	{
+		C.Me->SwitchUser();
 		return true;
 	});
 	Add(TEXT("cities"), G, TEXT(""), TEXT(""), TEXT("世界时钟里的所有城市"), [](FCtx& C)

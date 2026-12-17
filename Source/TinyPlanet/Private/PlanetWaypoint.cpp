@@ -1,6 +1,7 @@
 // Teleport towers: the model, where they stand, lighting them up, and remembering which are lit.
 
 #include "PlanetWaypoint.h"
+#include "PlanetUser.h"
 #include "PlanetSkyDeck.h"
 #include "PlanetWorld.h"
 #include "LowPolyMeshBuilder.h"
@@ -369,7 +370,7 @@ namespace PlanetWaypointDetail
 	{
 		TSet<FString> Out;
 		FString S;
-		if (GConfig && GConfig->GetString(ConfigSection, TEXT("Unlocked"), S, GGameUserSettingsIni))
+		if (GConfig && GConfig->GetString(*PlanetUser::Section(ConfigSection), TEXT("Unlocked"), S, GGameUserSettingsIni))
 		{
 			TArray<FString> Parts;
 			S.ParseIntoArray(Parts, TEXT(","), true);
@@ -385,7 +386,7 @@ void APlanetWaypoint::SaveUnlocked(const TArray<APlanetWaypoint*>& All)
 	TSet<FString> Ids = LoadUnlocked();   // keep towers this run didn't place (another planet seed)
 	for (const APlanetWaypoint* W : All) if (W && W->IsActive()) Ids.Add(W->GetId());
 	if (!GConfig) return;
-	GConfig->SetString(ConfigSection, TEXT("Unlocked"), *FString::Join(Ids.Array(), TEXT(",")), GGameUserSettingsIni);
+	GConfig->SetString(*PlanetUser::Section(ConfigSection), TEXT("Unlocked"), *FString::Join(Ids.Array(), TEXT(",")), GGameUserSettingsIni);
 	GConfig->Flush(false, GGameUserSettingsIni);
 }
 

@@ -2,6 +2,7 @@
 // the TV / lamps / kitchen tap, seats and beds, and boards to write on.
 
 #include "PlanetInteract.h"
+#include "PlanetUser.h"
 #include "PlanetAudio.h"
 #include "Components/AudioComponent.h"
 #include "PlanetWorld.h"
@@ -1583,7 +1584,7 @@ void APlanetBoard::RedrawTyped()
 
 FString APlanetBoard::SavePath() const
 {
-	return FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("Boards"), Spec.SaveKey + (Spec.bTyped ? TEXT(".txt") : TEXT(".png")));
+	return FPaths::Combine(PlanetUser::Dir(), TEXT("Boards"), Spec.SaveKey + (Spec.bTyped ? TEXT(".txt") : TEXT(".png")));
 }
 
 void APlanetBoard::Save()

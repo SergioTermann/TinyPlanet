@@ -82,6 +82,7 @@ void APlanetWorld::PlanWaterways()
 	bSpawnCached = true;
 	FindHomeSite(SpawnDir);
 	FindDockSite();
+	SeedStats.bDockPlanned = bHasDock;
 	const FVector HomeD = HomeDir;
 	const FVector DockD = bHasDock ? DockDir((DockS0 + DockS1) * 0.5f, 0.f) : HomeD;
 	const FVector BoatD = bHasDock ? DockDir(BoatS, BoatLat) : HomeD;

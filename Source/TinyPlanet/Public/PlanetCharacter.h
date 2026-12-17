@@ -35,6 +35,7 @@ public:
 	APlanetCharacter(const FObjectInitializer& ObjectInitializer);
 
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 	virtual void Tick(float DeltaSeconds) override;
 	virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
 	virtual void NotifyControllerChanged() override;
@@ -78,6 +79,14 @@ public:
 	/** Says something to the world: understood (Claude, or the keyword reader) and carried out. */
 	void GodSay(const FString& Say, bool bForceOffline = false);
 	const TArray<FString>& GetGodLines() const { return GodLines; }
+
+	// ---------- Who is playing (PlanetLogin.cpp, accounts in PlanetUser.h) ----------
+	/** The login screen is up (nobody logged in yet this run). */
+	bool IsLoginOpen() const { return LoginRoot.IsValid(); }
+	/** Logs in and goes to that person's planet (the level is built again for them). false + why when refused. */
+	bool SubmitLogin(const FString& Name, const FString& Password, FString& OutMessage);
+	/** Logs out and back to the login screen (U, or 更多 → 换人 on a phone). */
+	void SwitchUser();
 
 	/** The rocket (PlanetRocket.cpp): you sit inside, hidden, while it flies; nothing else takes keys meanwhile. */
 	void BoardRocket(AActor* Rocket);
@@ -263,6 +272,20 @@ private:
 	bool GodResolve(const FGodAction& A, FVector& OutDir, FString& OutWhere) const;
 	FString GodContext() const;
 	void GodLine(const FString& Line);
+	// The login screen (PlanetLogin.cpp)
+	TSharedPtr<class SWidget> LoginRoot;
+	TSharedPtr<class SEditableTextBox> LoginName;
+	TSharedPtr<class SEditableTextBox> LoginPass;
+	FString LoginMessage;
+	bool bLoginError = false;
+	bool bLoginSubmit = false;     // pressed in the widget, handled on the next tick
+	bool bNoteShown = false;
+	double ReloadAt = 0.0;         // when to build the level again for whoever just logged in / out
+	void OpenLogin();
+	void CloseLogin();
+	/** true while the login screen (or the reload after it) has the game. */
+	bool TickLogin();
+	void ReloadForUser();
 	/** The text box being typed in (typed boards), for the API. */
 	bool IsTypingOnBoard() const { return TextEditorBox.IsValid(); }
 	float WriteTime = 0.f;
