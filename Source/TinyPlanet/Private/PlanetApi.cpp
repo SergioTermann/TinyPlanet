@@ -2661,6 +2661,34 @@ const TArray<FPlanetApi::FCommand>& FPlanetApi::Commands()
 		C.Out->SetStringField(TEXT("last"), Lines.Num() ? Lines.Last() : FString());
 		return true;
 	});
+	Add(TEXT("settings"), G, TEXT("provider"), TEXT("open? provider? model? test?"),
+		TEXT("用户设置（等于按 O / 更多 → 用户设置）：open=true/false 打开或关上面板；provider=siliconflow / claude / offline 选许愿用的大模型；"
+			"model=模型名（空字符串 = 默认）；test=true 测试连接（异步，再调一次 settings 看 status）。钥匙只能在游戏里自己粘贴，不经过 API"), [](FCtx& C)
+	{
+		if (C.Has(TEXT("key")) || C.Has(TEXT("api_key"))) return C.Fail(TEXT("钥匙请在游戏的用户设置里自己粘贴，不经过 API"));
+		if (C.Has(TEXT("open")) && C.Bool(TEXT("open"), true) != C.Me->IsSettingsOpen()) C.Me->ToggleSettings();
+		if (C.Has(TEXT("provider")))
+		{
+			const FString P = C.Str(TEXT("provider")).ToLower();
+			if (P == TEXT("siliconflow") || P == TEXT("硅基流动")) PlanetGod::SetProvider(EGodProvider::SiliconFlow);
+			else if (P == TEXT("claude")) PlanetGod::SetProvider(EGodProvider::Claude);
+			else if (P == TEXT("offline") || P == TEXT("none") || P == TEXT("不用")) PlanetGod::SetProvider(EGodProvider::Offline);
+			else return C.Fail(TEXT("provider 只能是 siliconflow / claude / offline"));
+		}
+		if (C.Has(TEXT("model"))) PlanetGod::SetModelFor(PlanetGod::GetProvider(), C.Str(TEXT("model")));
+		if (C.Bool(TEXT("test"), false)) C.Me->TestModelConnection();
+		const EGodProvider P = PlanetGod::GetProvider();
+		C.Out->SetBoolField(TEXT("open"), C.Me->IsSettingsOpen());
+		C.Out->SetStringField(TEXT("provider"), P == EGodProvider::Offline ? TEXT("offline") : P == EGodProvider::Claude ? TEXT("claude") : TEXT("siliconflow"));
+		C.Out->SetStringField(TEXT("provider_label"), PlanetGod::ProviderLabel(P));
+		C.Out->SetStringField(TEXT("model"), PlanetGod::GetModelFor(P));
+		C.Out->SetStringField(TEXT("default_model"), P == EGodProvider::Offline ? FString() : PlanetGod::DefaultModel(P));
+		C.Out->SetBoolField(TEXT("has_key"), !PlanetGod::GetKeyFor(P).IsEmpty());
+		C.Out->SetStringField(TEXT("key"), PlanetGod::KeyHint(P));
+		C.Out->SetBoolField(TEXT("testing"), C.Me->IsSettingsTesting());
+		C.Out->SetStringField(TEXT("status"), C.Me->GetSettingsStatus());
+		return true;
+	});
 	Add(TEXT("god_state"), G, TEXT(""), TEXT("lines?"), TEXT("和世界对话的状态：最近的对话、是否在等大模型、有没有钥匙（只说有没有）、用的哪家和哪个模型、存下来的改动"), [](FCtx& C)
 	{
 		C.Out->SetBoolField(TEXT("open"), C.Me->IsGodOpen());

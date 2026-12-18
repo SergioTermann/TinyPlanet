@@ -110,9 +110,13 @@ void APlanetCharacter::TickInteraction(float DeltaSeconds)
 	if (TickLogin()) return;   // nobody logged in yet: the login screen has the game (PlanetLogin.cpp)
 	TickGod();
 	if (IsGodOpen()) return;   // the wish box has the keys (Esc / 收起 / 返回 closes it)
+	TickSettings();
+	if (IsSettingsOpen()) return;   // so do the user settings (Esc / 关闭 / 返回)
 	// The wish box opens from anywhere: walking, driving, flying, swimming, the map, the clock panel, photo mode,
 	// a drawing board (closed first). While typing on a board the Y is a letter (the text box has the keys).
 	if (PC->WasInputKeyJustPressed(EKeys::Y) && !IsTypingOnBoard()) { OpenGod(); return; }
+	// The user settings, likewise from anywhere (O; 更多 → 用户设置 on a phone)
+	if (PC->WasInputKeyJustPressed(EKeys::O) && !IsTypingOnBoard()) { OpenSettings(); return; }
 
 	if (PC->WasInputKeyJustPressed(EKeys::Tab) && !bMapOpen) ToggleClockPanel();
 

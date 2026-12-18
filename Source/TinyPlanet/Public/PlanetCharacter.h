@@ -80,6 +80,16 @@ public:
 	void GodSay(const FString& Say, bool bForceOffline = false);
 	const TArray<FString>& GetGodLines() const { return GodLines; }
 
+	// ---------- User settings (PlanetSettingsPanel.cpp): the wish box's model and key, sound, look, switch user ----------
+	/** Opens / closes the user settings (O, or 更多 → 用户设置 on a phone). */
+	void ToggleSettings();
+	bool IsSettingsOpen() const { return SettingsRoot.IsValid(); }
+	/** The last line the settings panel showed (a saved key, a connection test...). */
+	const FString& GetSettingsStatus() const { return SettingsStatus; }
+	bool IsSettingsTesting() const { return bSettingsTesting; }
+	/** The 测试连接 button: one tiny request with this player's provider, key and model. */
+	void TestModelConnection();
+
 	// ---------- Who is playing (PlanetLogin.cpp, accounts in PlanetUser.h) ----------
 	/** The login screen is up (nobody logged in yet this run). */
 	bool IsLoginOpen() const { return LoginRoot.IsValid(); }
@@ -272,6 +282,17 @@ private:
 	bool GodResolve(const FGodAction& A, FVector& OutDir, FString& OutWhere) const;
 	FString GodContext() const;
 	void GodLine(const FString& Line);
+	// The user settings (PlanetSettingsPanel.cpp)
+	TSharedPtr<class SWidget> SettingsRoot;
+	TSharedPtr<class SEditableTextBox> SettingsKey;
+	TSharedPtr<class SEditableTextBox> SettingsModel;
+	FString SettingsStatus;
+	bool bSettingsClose = false;
+	bool bSettingsTesting = false;
+	bool bSettingsSwitchUser = false;               // 换人 was pressed: done on the next tick, after closing
+	void OpenSettings();
+	void CloseSettings();
+	void TickSettings();
 	// The login screen (PlanetLogin.cpp)
 	TSharedPtr<class SWidget> LoginRoot;
 	TSharedPtr<class SEditableTextBox> LoginName;

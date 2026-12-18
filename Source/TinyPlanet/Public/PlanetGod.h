@@ -19,6 +19,9 @@ struct FGodAction
 	double RadiusM = 0.0, Size = 1.0, HeightM = 0.0, Hour = -1.0;
 };
 
+/** Who understands the wishes: chosen in the user settings, kept per player. */
+enum class EGodProvider : uint8 { SiliconFlow, Claude, Offline };
+
 namespace PlanetGod
 {
 	/** What came back: the world's answer and the edits, or an error (bOk false, Reply says why). */
@@ -38,17 +41,34 @@ namespace PlanetGod
 	/** The keyword reader (no network): common requests in Chinese. False = it didn't understand. */
 	bool ParseOffline(const FString& Say, FAnswer& Out);
 
-	/** The API key: the one saved in the game settings ([TinyPlanet.God] ApiKey, per player), else ANTHROPIC_API_KEY,
-	 *  else SILICONFLOW_API_KEY. An sk-ant- key talks to Claude; any other talks to SiliconFlow (硅基流动) through the
-	 *  OpenAI-style chat/completions API (or whatever SiliconFlowUrl points at). */
+	// ---- The user settings (Saved/Users/<id>/AiSettings.json: this player's own, on this device only) ----
+	EGodProvider GetProvider();
+	void SetProvider(EGodProvider P);
+	/** 硅基流动 / Claude / 不用大模型 */
+	FString ProviderLabel(EGodProvider P);
+	/** The saved key, else SILICONFLOW_API_KEY / ANTHROPIC_API_KEY from the environment. */
+	FString GetKeyFor(EGodProvider P);
+	/** Saves (empty = removes) this player's key for P. */
+	void SetKeyFor(EGodProvider P, const FString& Key);
+	/** "已存：sk-…abcd", "用的是环境变量里的钥匙" or "还没有钥匙" — never the key itself. */
+	FString KeyHint(EGodProvider P);
+	FString DefaultModel(EGodProvider P);
+	FString GetModelFor(EGodProvider P);
+	/** Saves this player's model for P (empty or the default = the default). */
+	void SetModelFor(EGodProvider P, const FString& Model);
+	/** One tiny request with the chosen provider, key and model; Done(ok, what happened) on the game thread. */
+	void TestConnection(TFunction<void(bool bOk, const FString& Message)> Done);
+
+	/** The key for the chosen provider. SetApiKey: a pasted key (sk-ant- = Claude, other sk- = SiliconFlow),
+	 *  saved for that provider and made the chosen one; empty = removes the chosen provider's key. */
 	FString GetApiKey();
 	void SetApiKey(const FString& Key);
 	bool HasApiKey();
 	/** Does this look like an API key someone pasted (sk-..., no spaces)? */
 	bool LooksLikeKey(const FString& Text);
-	/** "Claude" or "硅基流动": who the current key talks to. */
+	/** ProviderLabel(GetProvider()). */
 	FString GetProviderName();
-	/** The model for the current key: [TinyPlanet.God] Model (Claude) or SiliconFlowModel. */
+	/** The chosen provider's model. */
 	FString GetModel();
 
 	/** "#rrggbb" or a colour word -> linear colour; false if neither. */

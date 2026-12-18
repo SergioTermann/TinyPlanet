@@ -876,6 +876,7 @@ void APlanetCharacter::QuitGame()
 {
 	// Esc first backs out of whatever you are doing
 	if (IsGodOpen()) { CloseGod(); return; }
+	if (IsSettingsOpen()) { CloseSettings(); return; }
 	if (bMapOpen) { ToggleMap(); return; }
 	if (bClockPanel) { ToggleClockPanel(); return; }
 	if (Board.IsValid()) { StopWriting(); return; }

@@ -73,6 +73,7 @@ void APlanetCharacter::OpenGod()
 	APlayerController* PC = Cast<APlayerController>(Controller);
 	UGameViewportClient* VC = GetWorld() ? GetWorld()->GetGameViewport() : nullptr;
 	if (!PC || !VC || IsGodOpen()) return;
+	if (IsSettingsOpen()) CloseSettings();
 	if (Board.IsValid()) StopWriting();
 	if (bClockPanel) ToggleClockPanel();
 	if (bMapOpen) ToggleMap();
@@ -81,7 +82,10 @@ void APlanetCharacter::OpenGod()
 	{
 		GodLine(PlanetGod::HasApiKey()
 			? TEXT("世界：我在听。想让这里变成什么样？")
-			: TEXT("世界：我在听。（还没有大模型的钥匙，现在只认得简单的说法；把 API key 粘进来发送——硅基流动的 sk- 或 Claude 的 sk-ant- 都行——我就能听懂更多）"));
+			: PlanetGod::GetProvider() == EGodProvider::Offline
+				? TEXT("世界：我在听。（用户设置里选了不用大模型，现在只认得简单的说法）")
+				: FString::Printf(TEXT("世界：我在听。（还没有%s的钥匙，现在只认得简单的说法；在用户设置（%s）里填好钥匙，我就能听懂更多）"),
+					*PlanetGod::GetProviderName(), APlanetPlayerController::IsTouchUI() ? TEXT("更多 → 用户设置") : TEXT("按 O")));
 	}
 
 	TWeakObjectPtr<APlanetCharacter> WeakMe = this;

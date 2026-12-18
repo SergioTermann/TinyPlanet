@@ -10,6 +10,7 @@
 #include "Interfaces/IHttpResponse.h"
 #include "Internationalization/Regex.h"
 #include "Misc/ConfigCacheIni.h"
+#include "Misc/FileHelper.h"
 #include "HAL/PlatformMisc.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
@@ -261,16 +262,149 @@ namespace PlanetGod
 {
 	using namespace PlanetGodDetail;
 
-	FString GetApiKey()
+	// ---- This player's own model settings: Saved/Users/<id>/AiSettings.json (a file of their own, so it
+	// lasts on a phone too, and no other name can see it) ----
+	struct FAiSettings
 	{
-		// The key pasted into the wish box wins: it is this player's own choice
-		FString Key;
-		if (GConfig) GConfig->GetString(*PlanetUser::Section(Section), TEXT("ApiKey"), Key, GGameUserSettingsIni);
-		Key.TrimStartAndEndInline();
-		if (Key.IsEmpty()) Key = FPlatformMisc::GetEnvironmentVariable(TEXT("ANTHROPIC_API_KEY")).TrimStartAndEnd();
-		if (Key.IsEmpty()) Key = FPlatformMisc::GetEnvironmentVariable(TEXT("SILICONFLOW_API_KEY")).TrimStartAndEnd();
-		return Key;
+		FString Dir;            // whose (the user folder they were read from)
+		FString Provider;       // siliconflow / claude / offline, empty = pick by the keys
+		FString SfKey, ClKey, SfModel, ClModel;
+	};
+
+	static FAiSettings& Ai()
+	{
+		static FAiSettings S;
+		const FString Dir = PlanetUser::Dir();
+		if (S.Dir == Dir) return S;
+		S = FAiSettings();
+		S.Dir = Dir;
+		FString Text;
+		const FString File = Dir / TEXT("AiSettings.json");
+		if (FFileHelper::LoadFileToString(Text, *File))
+		{
+			if (const TSharedPtr<FJsonObject> O = FromJson(Text))
+			{
+				O->TryGetStringField(TEXT("provider"), S.Provider);
+				O->TryGetStringField(TEXT("siliconflow_key"), S.SfKey);
+				O->TryGetStringField(TEXT("claude_key"), S.ClKey);
+				O->TryGetStringField(TEXT("siliconflow_model"), S.SfModel);
+				O->TryGetStringField(TEXT("claude_model"), S.ClModel);
+			}
+		}
+		else if (GConfig)
+		{
+			// A key pasted before there were user settings lived in the settings file: move it here
+			FString Old;
+			GConfig->GetString(*PlanetUser::Section(Section), TEXT("ApiKey"), Old, GGameUserSettingsIni);
+			Old.TrimStartAndEndInline();
+			if (!Old.IsEmpty())
+			{
+				(IsClaudeKey(Old) ? S.ClKey : S.SfKey) = Old;
+				S.Provider = IsClaudeKey(Old) ? TEXT("claude") : TEXT("siliconflow");
+				TSharedRef<FJsonObject> O = MakeShared<FJsonObject>();
+				O->SetStringField(TEXT("provider"), S.Provider);
+				O->SetStringField(IsClaudeKey(Old) ? TEXT("claude_key") : TEXT("siliconflow_key"), Old);
+				if (FFileHelper::SaveStringToFile(ToJson(O), *File, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
+				{
+					GConfig->RemoveKey(*PlanetUser::Section(Section), TEXT("ApiKey"), GGameUserSettingsIni);
+					GConfig->Flush(false, GGameUserSettingsIni);
+				}
+			}
+		}
+		return S;
 	}
+
+	static void SaveAi()
+	{
+		const FAiSettings& S = Ai();
+		TSharedRef<FJsonObject> O = MakeShared<FJsonObject>();
+		O->SetStringField(TEXT("provider"), S.Provider);
+		O->SetStringField(TEXT("siliconflow_key"), S.SfKey);
+		O->SetStringField(TEXT("claude_key"), S.ClKey);
+		O->SetStringField(TEXT("siliconflow_model"), S.SfModel);
+		O->SetStringField(TEXT("claude_model"), S.ClModel);
+		if (!FFileHelper::SaveStringToFile(ToJson(O), *(S.Dir / TEXT("AiSettings.json")), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
+		{
+			UE_LOG(LogTemp, Warning, TEXT("[God] could not save the model settings in %s"), *S.Dir);
+		}
+	}
+
+	static FString EnvKey(EGodProvider P)
+	{
+		return FPlatformMisc::GetEnvironmentVariable(P == EGodProvider::Claude ? TEXT("ANTHROPIC_API_KEY") : TEXT("SILICONFLOW_API_KEY")).TrimStartAndEnd();
+	}
+
+	EGodProvider GetProvider()
+	{
+		const FAiSettings& S = Ai();
+		if (S.Provider == TEXT("offline")) return EGodProvider::Offline;
+		if (S.Provider == TEXT("claude")) return EGodProvider::Claude;
+		if (S.Provider == TEXT("siliconflow")) return EGodProvider::SiliconFlow;
+		// Not chosen yet: whichever has a key
+		if (!S.SfKey.IsEmpty()) return EGodProvider::SiliconFlow;
+		if (!S.ClKey.IsEmpty()) return EGodProvider::Claude;
+		if (!EnvKey(EGodProvider::Claude).IsEmpty() && EnvKey(EGodProvider::SiliconFlow).IsEmpty()) return EGodProvider::Claude;
+		return EGodProvider::SiliconFlow;
+	}
+
+	void SetProvider(EGodProvider P)
+	{
+		Ai().Provider = P == EGodProvider::Offline ? TEXT("offline") : P == EGodProvider::Claude ? TEXT("claude") : TEXT("siliconflow");
+		SaveAi();
+	}
+
+	FString ProviderLabel(EGodProvider P)
+	{
+		return P == EGodProvider::Offline ? TEXT("不用大模型") : P == EGodProvider::Claude ? TEXT("Claude") : TEXT("硅基流动");
+	}
+
+	FString GetKeyFor(EGodProvider P)
+	{
+		if (P == EGodProvider::Offline) return FString();
+		const FAiSettings& S = Ai();
+		const FString& Saved = P == EGodProvider::Claude ? S.ClKey : S.SfKey;
+		return Saved.IsEmpty() ? EnvKey(P) : Saved;
+	}
+
+	void SetKeyFor(EGodProvider P, const FString& Key)
+	{
+		if (P == EGodProvider::Offline) return;
+		(P == EGodProvider::Claude ? Ai().ClKey : Ai().SfKey) = Key.TrimStartAndEnd();
+		SaveAi();
+	}
+
+	FString KeyHint(EGodProvider P)
+	{
+		if (P == EGodProvider::Offline) return FString();
+		const FAiSettings& S = Ai();
+		const FString& Saved = P == EGodProvider::Claude ? S.ClKey : S.SfKey;
+		if (!Saved.IsEmpty()) return FString::Printf(TEXT("已存：%s…%s"), *Saved.Left(3), *Saved.Right(4));
+		if (!EnvKey(P).IsEmpty()) return TEXT("用的是环境变量里的钥匙");
+		return TEXT("还没有钥匙");
+	}
+
+	FString DefaultModel(EGodProvider P)
+	{
+		return P == EGodProvider::Claude ? Setting(TEXT("Model"), ClaudeModel) : Setting(TEXT("SiliconFlowModel"), SiliconFlowModel);
+	}
+
+	FString GetModelFor(EGodProvider P)
+	{
+		if (P == EGodProvider::Offline) return FString();
+		const FString& M = P == EGodProvider::Claude ? Ai().ClModel : Ai().SfModel;
+		return M.IsEmpty() ? DefaultModel(P) : M;
+	}
+
+	void SetModelFor(EGodProvider P, const FString& Model)
+	{
+		if (P == EGodProvider::Offline) return;
+		FString M = Model.TrimStartAndEnd();
+		if (M == DefaultModel(P)) M.Reset();
+		(P == EGodProvider::Claude ? Ai().ClModel : Ai().SfModel) = M;
+		SaveAi();
+	}
+
+	FString GetApiKey() { return GetKeyFor(GetProvider()); }
 
 	bool LooksLikeKey(const FString& Text)
 	{
@@ -280,29 +414,132 @@ namespace PlanetGod
 		return true;
 	}
 
-	FString GetProviderName()
-	{
-		const FString Key = GetApiKey();
-		return Key.IsEmpty() || IsClaudeKey(Key) ? FString(TEXT("Claude")) : FString(TEXT("硅基流动"));
-	}
+	FString GetProviderName() { return ProviderLabel(GetProvider()); }
 
 	void SetApiKey(const FString& Key)
 	{
-		if (!GConfig) return;
-		GConfig->SetString(*PlanetUser::Section(Section), TEXT("ApiKey"), *Key.TrimStartAndEnd(), GGameUserSettingsIni);
-		GConfig->Flush(false, GGameUserSettingsIni);
+		const FString K = Key.TrimStartAndEnd();
+		if (K.IsEmpty())
+		{
+			SetKeyFor(GetProvider(), FString());
+			return;
+		}
+		// The key says whose it is: sk-ant- = Claude, any other = SiliconFlow
+		const EGodProvider P = IsClaudeKey(K) ? EGodProvider::Claude : EGodProvider::SiliconFlow;
+		(P == EGodProvider::Claude ? Ai().ClKey : Ai().SfKey) = K;
+		Ai().Provider = P == EGodProvider::Claude ? TEXT("claude") : TEXT("siliconflow");
+		SaveAi();
 	}
 
 	bool HasApiKey() { return !GetApiKey().IsEmpty(); }
 
-	FString GetModel()
+	FString GetModel() { return GetModelFor(GetProvider()); }
+
+	static FString UrlFor(EGodProvider P)
 	{
-		return IsClaudeKey(GetApiKey()) || GetApiKey().IsEmpty() ? Setting(TEXT("Model"), ClaudeModel) : Setting(TEXT("SiliconFlowModel"), SiliconFlowModel);
+		return P == EGodProvider::Claude ? Setting(TEXT("ApiUrl"), ClaudeUrl) : Setting(TEXT("SiliconFlowUrl"), SiliconFlowUrl);
 	}
 
-	static FString GetUrl()
+	static FString GetUrl() { return UrlFor(GetProvider()); }
+
+	/** What a refused request means, in a sentence (Who = 硅基流动 / Claude). */
+	static FString ErrorText(const FString& Who, int32 Code, const TSharedPtr<FJsonObject>& Root)
 	{
-		return IsClaudeKey(GetApiKey()) ? Setting(TEXT("ApiUrl"), ClaudeUrl) : Setting(TEXT("SiliconFlowUrl"), SiliconFlowUrl);
+		// {"error": {"message": ...}} (Anthropic / OpenAI style) or {"code": 20015, "message": ...} (SiliconFlow)
+		FString Msg;
+		const TSharedPtr<FJsonObject>* Err = nullptr;
+		if (Root.IsValid() && Root->TryGetObjectField(TEXT("error"), Err)) (*Err)->TryGetStringField(TEXT("message"), Msg);
+		if (Msg.IsEmpty() && Root.IsValid()) Root->TryGetStringField(TEXT("message"), Msg);
+		const FString Tail = Msg.IsEmpty() ? FString() : TEXT("：") + Msg.Left(140);
+		if (Code == 401) return FString::Printf(TEXT("钥匙不对（%s拒绝了这把 API key）。"), *Who);
+		if (Code == 402 || Code == 403) return FString::Printf(TEXT("%s不让用（HTTP %d%s）——看看账户余额，或者这个模型要不要实名 / 开通。"), *Who, Code, *Tail);
+		if (Code == 404) return FString::Printf(TEXT("%s找不到这个地址或模型（HTTP 404%s）。"), *Who, *Tail);
+		if (Code == 429) return FString::Printf(TEXT("说得太快了（%s限流），等几秒再说。"), *Who);
+		return FString::Printf(TEXT("%s回了 HTTP %d%s"), *Who, Code, *Tail);
+	}
+
+	static void SendTest(EGodProvider P, bool bExtras, TFunction<void(bool, const FString&)> Done)
+	{
+		const FString Key = GetKeyFor(P);
+		const FString Model = GetModelFor(P);
+		const FString Who = ProviderLabel(P);
+		TSharedRef<FJsonObject> Body = MakeShared<FJsonObject>();
+		Body->SetStringField(TEXT("model"), Model);
+		Body->SetNumberField(TEXT("max_tokens"), 32);
+		TArray<TSharedPtr<FJsonValue>> Msgs;
+		{
+			TSharedRef<FJsonObject> M = MakeShared<FJsonObject>();
+			M->SetStringField(TEXT("role"), TEXT("user"));
+			M->SetStringField(TEXT("content"), TEXT("只回复两个字：你好"));
+			Msgs.Add(MakeShared<FJsonValueObject>(M));
+		}
+		Body->SetArrayField(TEXT("messages"), Msgs);
+		if (P == EGodProvider::SiliconFlow && bExtras) Body->SetBoolField(TEXT("enable_thinking"), false);
+
+		TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Req = FHttpModule::Get().CreateRequest();
+		Req->SetURL(UrlFor(P));
+		Req->SetVerb(TEXT("POST"));
+		Req->SetHeader(TEXT("content-type"), TEXT("application/json"));
+		if (P == EGodProvider::Claude)
+		{
+			Req->SetHeader(TEXT("x-api-key"), Key);
+			Req->SetHeader(TEXT("anthropic-version"), TEXT("2026-10-21"));
+		}
+		else Req->SetHeader(TEXT("authorization"), TEXT("Bearer ") + Key);
+		Req->SetContentAsString(ToJson(Body));
+		Req->SetTimeout(30.f);
+		Req->OnProcessRequestComplete().BindLambda([P, bExtras, Done, Who, Model](FHttpRequestPtr, FHttpResponsePtr Resp, bool bConnected)
+		{
+			if (!bConnected || !Resp.IsValid())
+			{
+				Done(false, FString::Printf(TEXT("连不上%s（检查一下网络）。"), *Who));
+				return;
+			}
+			const int32 Code = Resp->GetResponseCode();
+			const TSharedPtr<FJsonObject> Root = FromJson(Resp->GetContentAsString());
+			if (Code == 400 && bExtras && P == EGodProvider::SiliconFlow)
+			{
+				SendTest(P, false, Done);   // this model refuses enable_thinking: once more without
+				return;
+			}
+			if (Code != 200 || !Root.IsValid())
+			{
+				UE_LOG(LogTemp, Warning, TEXT("[God] test HTTP %d: %s"), Code, *Resp->GetContentAsString().Left(400));
+				Done(false, ErrorText(Who, Code, Root));
+				return;
+			}
+			// The answer text: choices[0].message.content (chat) or content[].text (Claude)
+			FString Text;
+			const TArray<TSharedPtr<FJsonValue>>* Arr = nullptr;
+			if (Root->TryGetArrayField(TEXT("choices"), Arr) && Arr->Num() > 0)
+			{
+				const TSharedPtr<FJsonObject>* C = nullptr;
+				const TSharedPtr<FJsonObject>* M = nullptr;
+				if ((*Arr)[0].IsValid() && (*Arr)[0]->TryGetObject(C) && (*C)->TryGetObjectField(TEXT("message"), M)) (*M)->TryGetStringField(TEXT("content"), Text);
+			}
+			else if (Root->TryGetArrayField(TEXT("content"), Arr))
+			{
+				for (const TSharedPtr<FJsonValue>& B : *Arr)
+				{
+					const TSharedPtr<FJsonObject>* O = nullptr;
+					if (B.IsValid() && B->TryGetObject(O)) (*O)->TryGetStringField(TEXT("text"), Text);
+				}
+			}
+			const int32 Think = Text.Find(TEXT("</think>"));
+			if (Think != INDEX_NONE) Text.RightChopInline(Think + 8);
+			Text = Text.TrimStartAndEnd().Left(30);
+			UE_LOG(LogTemp, Log, TEXT("[God] test ok: %s %s"), *Who, *Model);
+			Done(true, FString::Printf(TEXT("连上了：%s 的 %s 回答「%s」。"), *Who, *Model, Text.IsEmpty() ? TEXT("……") : *Text));
+		});
+		Req->ProcessRequest();
+	}
+
+	void TestConnection(TFunction<void(bool bOk, const FString& Message)> Done)
+	{
+		const EGodProvider P = GetProvider();
+		if (P == EGodProvider::Offline) { Done(false, TEXT("现在选的是「不用大模型」：许愿只认简单的说法。")); return; }
+		if (GetKeyFor(P).IsEmpty()) { Done(false, FString::Printf(TEXT("还没有%s的钥匙：先粘贴进来保存。"), *ProviderLabel(P))); return; }
+		SendTest(P, true, Done);
 	}
 
 	bool ParseColor(const FString& In, FLinearColor& Out)
@@ -510,15 +747,7 @@ namespace PlanetGod
 			}
 			if (Code != 200 || !Root.IsValid())
 			{
-				// {"error": {"message": ...}} (OpenAI style) or {"code": 20015, "message": ...} (SiliconFlow)
-				FString Msg;
-				const TSharedPtr<FJsonObject>* Err = nullptr;
-				if (Root.IsValid() && Root->TryGetObjectField(TEXT("error"), Err)) (*Err)->TryGetStringField(TEXT("message"), Msg);
-				if (Msg.IsEmpty() && Root.IsValid()) Root->TryGetStringField(TEXT("message"), Msg);
-				A.Reply = Code == 401 ? TEXT("钥匙不对（硅基流动拒绝了这把 API key）。说「清除钥匙」可以删掉它。")
-					: Code == 402 || Code == 403 ? FString::Printf(TEXT("硅基流动不让用（HTTP %d%s%s）——看看账户余额，或者这个模型要不要实名。"), Code, Msg.IsEmpty() ? TEXT("") : TEXT("："), *Msg.Left(120))
-					: Code == 429 ? FString(TEXT("说得太快了（硅基流动限流），等几秒再说。"))
-					: FString::Printf(TEXT("我没能想清楚（硅基流动回了 HTTP %d%s%s）。"), Code, Msg.IsEmpty() ? TEXT("") : TEXT("："), *Msg.Left(160));
+				A.Reply = ErrorText(TEXT("硅基流动"), Code, Root) + TEXT("（用户设置里可以换钥匙、换模型，按「测试连接」看看）");
 				UE_LOG(LogTemp, Warning, TEXT("[God] HTTP %d: %s"), Code, *Resp->GetContentAsString().Left(600));
 				Done(A);
 				return;
@@ -566,7 +795,7 @@ namespace PlanetGod
 			return;
 		}
 
-		if (!IsClaudeKey(Key))
+		if (GetProvider() != EGodProvider::Claude)
 		{
 			InterpretChat(Key, Say, Context, History, true, Done);
 			return;

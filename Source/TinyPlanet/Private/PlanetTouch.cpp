@@ -100,6 +100,7 @@ bool APlanetPlayerController::GetStick(FVector2D& OutOrigin, FVector2D& OutKnob,
 void APlanetPlayerController::LayoutTouch()
 {
 	TouchButtons.Reset();
+	TopBar = MoreCard = FBox2D(ForceInit);
 	int32 VW = 0, VH = 0;
 	GetViewportSize(VW, VH);
 	if (VW <= 0 || VH <= 0) return;
@@ -142,12 +143,13 @@ void APlanetPlayerController::LayoutTouch()
 	const bool bBoard = C && C->GetBoard();
 	const bool bPhoto = C && C->IsPhotoMode();
 	const bool bGod = C && C->IsGodOpen();
-	const bool bBusy = bMap || bPanel || bBoard || bPhoto || bGod;
+	const bool bSettings = C && C->IsSettingsOpen();
+	const bool bBusy = bMap || bPanel || bBoard || bPhoto || bGod || bSettings;
 	{
 		struct FTop { FName Id; const TCHAR* Label; FKey Key; };
 		TArray<FTop> Top;
 		Top.Add({ "Esc", TEXT("返回"), EKeys::Escape });
-		if (!bPanel && !bBoard && !bPhoto && !bGod) Top.Add({ "Map", bMap ? TEXT("关地图") : TEXT("地图"), EKeys::M });
+		if (!bPanel && !bBoard && !bPhoto && !bGod && !bSettings) Top.Add({ "Map", bMap ? TEXT("关地图") : TEXT("地图"), EKeys::M });
 		if (!bBusy)
 		{
 			Top.Add({ "View", TEXT("视角"), EKeys::V });
@@ -156,37 +158,63 @@ void APlanetPlayerController::LayoutTouch()
 		}
 		// The wish box opens from anywhere (the map, the clock, a board, photo mode, the rocket...)
 		if (!bGod) Top.Add({ "God", TEXT("许愿"), EKeys::Y });
-		const float PW = 11.f, Gap = 1.4f;
+		// One solid bar of segments
+		const float PW = 10.f, Gap = 0.4f;
 		const float Total = Top.Num() * PW * U + (Top.Num() - 1) * Gap * U;
 		float X = W * 0.5f - Total * 0.5f + PW * 0.5f * U;
+		TopBar = FBox2D(FVector2D(X - PW * 0.5f * U - 0.8f * U, 5.5f * U - 3.8f * U), FVector2D(X - PW * 0.5f * U + Total + 0.8f * U, 5.5f * U + 3.8f * U));
 		for (const FTop& T : Top)
 		{
-			Pill(T.Id, T.Label, T.Key, X, 5.5f * U, PW * 0.5f, T.Id == "More" && bMoreOpen);
-			if (T.Id == "More" && bMoreOpen)
-			{
-				// The drop-down under "more": two columns
-				struct FMore { FName Id; const TCHAR* Label; FKey Key; };
-				const FMore Items[] = {
-					{ "Home", TEXT("回家"), EKeys::H }, { "Boat", TEXT("去码头"), EKeys::B },
-					{ "Plane", TEXT("去飞机"), EKeys::J }, { "Sky", TEXT("去空中平台"), EKeys::K },
-					{ "Rocket", TEXT("去火箭站"), EKeys::L }, { "Style", TEXT("画风"), EKeys::P },
-					{ "Inspect", TEXT("观察"), EKeys::X }, { "Open", TEXT("打开/合上"), EKeys::Z },
-					{ "Page", TEXT("生活技能"), EKeys::G }, { "Time", TEXT("按住快进"), EKeys::T },
-					{ "MiniIn", TEXT("小地图 +"), EKeys::Equals }, { "MiniOut", TEXT("小地图 −"), EKeys::Hyphen },
-					{ "Sound", PlanetAudio::IsMuted(this) ? TEXT("打开声音") : TEXT("关掉声音"), EKeys::N },
-					{ "User", TEXT("换人"), EKeys::U },
-				};
-				for (int32 i = 0; i < UE_ARRAY_COUNT(Items); ++i)
-				{
-					const float CX = X + ((i % 2) == 0 ? -1.f : 1.f) * 8.6f * U;
-					const float CY = (14.f + (i / 2) * 8.6f) * U;
-					Pill(Items[i].Id, Items[i].Label, Items[i].Key, CX, CY, 8.f);
-				}
-			}
+			Pill(T.Id, T.Label, T.Key, X, 5.5f * U, PW * 0.5f, (T.Id == "More" && bMoreOpen) || T.Id == "God");
+			TouchButtons.Last().bTop = true;
 			X += (PW + Gap) * U;
 		}
 	}
 	if (bBusy) bMoreOpen = false;
+
+	// ---- The "more" card: one solid card under the top row, the entries in four named groups ----
+	MoreCard = FBox2D(ForceInit);
+	if (bMoreOpen)
+	{
+		struct FItem { FName Id; const TCHAR* Label; FKey Key; };
+		struct FGroup { const TCHAR* Name; TArray<FItem> Items; };
+		const bool bMuted = PlanetAudio::IsMuted(this);
+		const FGroup Groups[] = {
+			{ TEXT("去哪儿"), { { "Home", TEXT("回家"), EKeys::H }, { "Boat", TEXT("码头"), EKeys::B }, { "Plane", TEXT("飞机"), EKeys::J },
+				{ "Sky", TEXT("空中平台"), EKeys::K }, { "Rocket", TEXT("火箭站"), EKeys::L } } },
+			{ TEXT("看"), { { "Style", TEXT("画风"), EKeys::P }, { "Inspect", TEXT("观察"), EKeys::X },
+				{ "MiniIn", TEXT("小地图 +"), EKeys::Equals }, { "MiniOut", TEXT("小地图 −"), EKeys::Hyphen } } },
+			{ TEXT("做"), { { "Page", TEXT("生活技能"), EKeys::G }, { "Open", TEXT("打开/合上"), EKeys::Z }, { "Time", TEXT("按住快进"), EKeys::T } } },
+			{ TEXT("我"), { { "Sound", bMuted ? TEXT("开声音") : TEXT("关声音"), EKeys::N }, { "Settings", TEXT("用户设置"), EKeys::O },
+				{ "User", TEXT("换人"), EKeys::U } } },
+		};
+		const float TileHW = 7.2f, TileHH = 3.3f, TileGap = 1.4f, LabelW = 8.5f, RowH = 8.4f, Pad = 2.4f;
+		const float CardW = (2.f * Pad + LabelW + 5.f * 2.f * TileHW + 4.f * TileGap) * U;
+		const float CardH = (2.f * Pad + 2.f * TileHH + (UE_ARRAY_COUNT(Groups) - 1) * RowH) * U;
+		const float Left = W * 0.5f - CardW * 0.5f, TopY = 11.f * U;
+		MoreCard = FBox2D(FVector2D(Left, TopY), FVector2D(Left + CardW, TopY + CardH));
+		for (int32 g = 0; g < UE_ARRAY_COUNT(Groups); ++g)
+		{
+			const float CY = TopY + (Pad + TileHH + g * RowH) * U;
+			FTouchButton Head;
+			Head.Id = FName(*FString::Printf(TEXT("MoreHead%d"), g));
+			Head.Label = Groups[g].Name;
+			Head.Center = FVector2D(Left + Pad * U, CY);
+			Head.bHeading = true;
+			TouchButtons.Add(Head);
+			for (int32 i = 0; i < Groups[g].Items.Num(); ++i)
+			{
+				const FItem& It = Groups[g].Items[i];
+				FTouchButton B;
+				B.Id = It.Id; B.Label = It.Label; B.Key = It.Key;
+				B.Center = FVector2D(Left + (Pad + LabelW + TileHW + i * (2.f * TileHW + TileGap)) * U, CY);
+				B.Half = FVector2D(TileHW * U, TileHH * U);
+				B.bMenu = true;
+				B.bAccent = It.Id == "Settings";
+				TouchButtons.Add(B);
+			}
+		}
+	}
 
 	// ---- Right hand cluster ----
 	const float RX = R - 2.f * U;
@@ -374,6 +402,8 @@ bool APlanetPlayerController::InputTouch(const FInputDeviceId DeviceId, uint32 H
 			if (F.Key != EKeys::SpaceBar) PlanetAudio::Play2D(this, TEXT("Click"), 0.25f);
 			return true;
 		}
+		// A tap on the "more" card between its tiles does nothing (it doesn't fall through to the game)
+		if (bMoreOpen && MoreCard.bIsValid && MoreCard.IsInsideOrOn(Loc)) return true;
 		// 2. a slot of the skill bar: keys 1-8, the page tabs = G; the minimap = M (opens the big map)
 		int32 Slot = INDEX_NONE;
 		const APlanetHUD* HUD = Cast<APlanetHUD>(GetHUD());
@@ -782,11 +812,69 @@ void APlanetHUD::DrawTouch(const APlanetCharacter* C)
 		P.Flush();
 	}
 
+	// ---- The top bar: one solid rounded bar behind its segments ----
+	const FBox2D& Bar = PC->GetTopBar();
+	if (Bar.bIsValid)
+	{
+		const FVector2D Ctr = Bar.GetCenter(), Ext = Bar.GetExtent();
+		RoundRect(Ctr, Ext.X, Ext.Y, Ext.Y, E);
+		P.Shadow(E, FVector2D(0.f, 0.4f * U), 1.6f * U, 0.3f);
+		P.Fill(E, Ctr, Ext.Y, Col(24, 29, 40, 0.90f), Col(14, 17, 25, 0.92f));
+		P.Stroke(E, 1.f * S, Col(255, 255, 255, 0.14f));
+		P.Flush();
+	}
+
+	// ---- The "more" card behind its tiles: solid, so it reads on any scene ----
+	const FBox2D& Card = PC->GetMoreCard();
+	if (Card.bIsValid)
+	{
+		const FVector2D Ctr = Card.GetCenter(), Ext = Card.GetExtent();
+		RoundRect(Ctr, Ext.X, Ext.Y, 2.4f * U, E);
+		P.Shadow(E, FVector2D(0.f, 0.6f * U), 2.4f * U, 0.4f);
+		P.Fill(E, Ctr, Ext.Y, Col(24, 29, 40, 0.94f), Col(14, 17, 25, 0.95f));
+		P.Stroke(E, 1.2f * S, Col(255, 255, 255, 0.14f));
+		P.Flush();
+	}
+
 	// ---- Buttons, names and the actions next to them ----
 	const TArray<APlanetPlayerController::FTouchButton>& Buttons = PC->GetTouchButtons();
 	for (int32 i = 0; i < Buttons.Num(); ++i)
 	{
 		const APlanetPlayerController::FTouchButton& B = Buttons[i];
+		if (B.bHeading)
+		{
+			const FVector2D Sz = Measure(B.Label, 12.f, true);
+			Text(B.Label, B.Center.X, B.Center.Y - Sz.Y * 0.5f, 12.f, Col(255, 206, 128, 0.95f), true);
+			continue;
+		}
+		if (B.bTop)
+		{
+			// a segment: no ring of its own; pressed / open = a light pill, 许愿 in gold
+			const bool bSegDown = PC->IsTouchButtonDown(i);
+			const bool bOpen = B.bAccent && B.Id != "God";
+			if (bSegDown || bOpen)
+			{
+				RoundRect(B.Center, B.Half.X - 0.3f * U, B.Half.Y - 0.5f * U, B.Half.Y - 0.5f * U, E);
+				const FLinearColor F = bSegDown ? Col(255, 255, 255, 0.30f) : Col(255, 255, 255, 0.16f);
+				P.Fill(E, B.Center, B.Half.Y, F, F);
+				P.Flush();
+			}
+			const FVector2D Sz = Measure(B.Label, 13.5f, true);
+			Text(B.Label, B.Center.X, B.Center.Y - Sz.Y * 0.5f, 13.5f, B.Id == "God" ? Col(255, 206, 128, 1.f) : Ink, true, true);
+			continue;
+		}
+		if (B.bMenu)
+		{
+			const bool bTileDown = PC->IsTouchButtonDown(i);
+			RoundRect(B.Center, B.Half.X, B.Half.Y, 1.2f * U, E);
+			const FLinearColor F = bTileDown ? Col(255, 255, 255, 0.34f) : B.bAccent ? Col(255, 209, 107, 0.96f) : Col(255, 255, 255, 0.09f);
+			P.Fill(E, B.Center, B.Half.Y, F, F);
+			if (!B.bAccent) P.Stroke(E, 1.f * S, Col(255, 255, 255, bTileDown ? 0.8f : 0.22f));
+			P.Flush();
+			const FVector2D Sz = Measure(B.Label, 13.5f, true);
+			Text(B.Label, B.Center.X, B.Center.Y - Sz.Y * 0.5f, 13.5f, B.bAccent && !bTileDown ? Dark : Ink, true, true);
+			continue;
+		}
 		if (B.bLabel)
 		{
 			// a dark strip behind the row (the name and its actions), so it reads on a bright floor

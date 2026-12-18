@@ -40,6 +40,7 @@ void APlanetCharacter::OpenLogin()
 	UGameViewportClient* VC = GetWorld() ? GetWorld()->GetGameViewport() : nullptr;
 	if (!PC || !VC || IsLoginOpen()) return;
 	if (IsGodOpen()) CloseGod();
+	if (IsSettingsOpen()) CloseSettings();
 
 	TWeakObjectPtr<APlanetCharacter> WeakMe = this;
 	const bool bTouch = APlanetPlayerController::IsTouchUI();
@@ -210,6 +211,7 @@ void APlanetCharacter::SwitchUser()
 {
 	if (Board.IsValid()) StopWriting();   // (saves what was written)
 	if (IsGodOpen()) CloseGod();
+	if (IsSettingsOpen()) CloseSettings();
 	PlanetUser::Logout();
 	ReloadForUser();
 }
