@@ -1,7 +1,7 @@
 // Who is playing on this device. The name picks the planet (the same name gives the same planet on every
 // device), and everything personal — memo boards, sticky notes, photos, what objects remember, the world's
 // edits, the Claude key, unlocked places, the look and the clock city — is kept apart per name, under
-// Saved/Users/<id>/ and in settings sections of that user's own. Accounts live on the device only
+// Saved/Users/<id>/ (settings in Settings.json, see GetSetting). Accounts live on the device only
 // (Saved/Users/Accounts.json); a password is optional and only its salted hash is kept.
 #pragma once
 
@@ -20,8 +20,20 @@ namespace PlanetUser
 
 	/** This user's own folder (full path; a throw-away guest folder before anyone logs in). */
 	FString Dir();
-	/** This user's own settings section, e.g. "TinyPlanet.Look" -> "TinyPlanet.Look.u_<id>". */
+	/** This user's own settings section, e.g. "TinyPlanet.Look" -> "TinyPlanet.Look.u_<id>" (the old settings file;
+	 *  only read now, to carry what was set there over into the settings below). */
 	FString Section(const TCHAR* Base);
+
+	/**
+	 * A setting of this player's own, in Saved/Users/<id>/Settings.json — a file of the game's own, so it lasts on a
+	 * phone too (the engine's settings file is never written there). The first time a key is missing it is taken
+	 * from the old settings file (this user's section of Base) and kept. false = not set.
+	 */
+	bool GetSetting(const TCHAR* Base, const TCHAR* Key, FString& Out);
+	void SetSetting(const TCHAR* Base, const TCHAR* Key, const FString& Value);
+	/** The same for the whole device (Saved/Users/Device.json): the sound. */
+	bool GetDeviceSetting(const TCHAR* Base, const TCHAR* Key, FString& Out);
+	void SetDeviceSetting(const TCHAR* Base, const TCHAR* Key, const FString& Value);
 
 	FString LastName();
 	bool Exists(const FString& Name);

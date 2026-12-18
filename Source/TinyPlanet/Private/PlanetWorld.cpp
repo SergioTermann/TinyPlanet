@@ -1248,7 +1248,7 @@ void APlanetWorld::SetupStyle()
 	{
 		bStyleLoaded = true;
 		FString Saved;
-		if (GConfig && GConfig->GetString(*PlanetUser::Section(TEXT("TinyPlanet.Look")), TEXT("Style"), Saved, GGameUserSettingsIni))
+		if (PlanetUser::GetSetting(TEXT("TinyPlanet.Look"), TEXT("Style"), Saved))
 		{
 			bToonStyle = !Saved.Equals(TEXT("Real"), ESearchCase::IgnoreCase);
 		}
@@ -1358,11 +1358,7 @@ void APlanetWorld::SetToonStyle(bool bOn, bool bSave)
 	bStyleLoaded = true;
 	bToonStyle = bOn;
 	ApplyStyle();
-	if (bSave && GConfig)
-	{
-		GConfig->SetString(*PlanetUser::Section(TEXT("TinyPlanet.Look")), TEXT("Style"), bOn ? TEXT("Toon") : TEXT("Real"), GGameUserSettingsIni);
-		GConfig->Flush(false, GGameUserSettingsIni);
-	}
+	if (bSave) PlanetUser::SetSetting(TEXT("TinyPlanet.Look"), TEXT("Style"), bOn ? TEXT("Toon") : TEXT("Real"));
 }
 
 bool APlanetWorld::GetToonParam(FName Name, float& OutValue) const
@@ -1533,7 +1529,7 @@ void APlanetWorld::LoadClockCity()
 	bClockLoaded = true;
 	// Beijing time unless another city (or "Local" = this device's own clock) was picked in the clock panel
 	FString Key = TEXT("Beijing");
-	if (GConfig) GConfig->GetString(*PlanetUser::Section(TEXT("TinyPlanet.Clock")), TEXT("City"), Key, GGameUserSettingsIni);
+	PlanetUser::GetSetting(TEXT("TinyPlanet.Clock"), TEXT("City"), Key);
 	ClockCity = PlanetClock::FindCity(Key);
 }
 
@@ -1541,11 +1537,7 @@ void APlanetWorld::SetClockCity(int32 CityIndex)
 {
 	ClockCity = PlanetClock::Cities().IsValidIndex(CityIndex) ? CityIndex : INDEX_NONE;
 	PreviewOffsetSec = 0.0;
-	if (GConfig)
-	{
-		GConfig->SetString(*PlanetUser::Section(TEXT("TinyPlanet.Clock")), TEXT("City"), ClockCity == INDEX_NONE ? TEXT("Local") : PlanetClock::Cities()[ClockCity].Key, GGameUserSettingsIni);
-		GConfig->Flush(false, GGameUserSettingsIni);
-	}
+	PlanetUser::SetSetting(TEXT("TinyPlanet.Clock"), TEXT("City"), ClockCity == INDEX_NONE ? TEXT("Local") : PlanetClock::Cities()[ClockCity].Key);
 	UpdateClock(0.f);
 }
 

@@ -1285,7 +1285,8 @@ void APlanetHUD::DrawMap(APlanetWorld* Planet, const APlanetCharacter* C)
 	if (Wps.IsValidIndex(C->MapSel) && Wps[C->MapSel])
 	{
 		const APlanetWaypoint* W = Wps[C->MapSel];
-		const float PW = 320.f * S, PH = 182.f * S, PX = Canvas->ClipX - PW - 22.f * S, PY = 86.f * S;
+		// on touch screens it starts under the big round buttons of the top right (许愿 / 返回)
+		const float PW = 320.f * S, PH = 182.f * S, PX = Canvas->ClipX - PW - 22.f * S, PY = bTouch ? FMath::Max(86.f * S, Canvas->ClipY * 0.18f) : 86.f * S;
 		Rect(PX, PY, PW, PH, Al(FLinearColor(0.015f, 0.025f, 0.05f, 0.84f)));
 		Frame(PX, PY, PW, PH, Al(FLinearColor(0.3f, 0.6f, 0.9f, 0.55f)), 1.5f);
 		Text(W->GetPlaceName(), PX + 18.f * S, PY + 14.f * S, 17.f, Al(FLinearColor::White), true);

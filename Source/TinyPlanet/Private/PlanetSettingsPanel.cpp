@@ -1,4 +1,4 @@
-// The user settings (O, or 更多 → 用户设置 on a phone): every player has their own. Which model understands the wishes
+// The user settings (O, or 菜单 → 用户设置 on a phone): every player has their own. Which model understands the wishes
 // (硅基流动 / Claude / none), the key and the model name, a connection test, and the sound, the look and switching
 // user. The model settings live in Saved/Users/<id>/AiSettings.json (PlanetGod.cpp), on this device only.
 
@@ -25,11 +25,11 @@
 namespace PlanetSettingsDetail
 {
 	// Same look as the touch "more" card: a dark card, see-through tiles with white text, the chosen one in gold
-	static const FLinearColor Ink(0.02f, 0.025f, 0.035f);
-	static const FLinearColor White(0.95f, 0.96f, 0.98f);
-	static const FLinearColor Plain(1.f, 1.f, 1.f, 0.10f);
-	static const FLinearColor Accent(1.f, 0.64f, 0.15f, 1.f);
-	static const FLinearColor CardBg(0.009f, 0.012f, 0.021f, 0.95f);
+	static const FLinearColor SetInk(0.02f, 0.025f, 0.035f);
+	static const FLinearColor SetWhite(0.95f, 0.96f, 0.98f);
+	static const FLinearColor SetPlain(1.f, 1.f, 1.f, 0.10f);
+	static const FLinearColor SetAccent(1.f, 0.64f, 0.15f, 1.f);
+	static const FLinearColor SetCardBg(0.009f, 0.012f, 0.021f, 0.95f);
 
 	/** A flat button; bOn (when given) lights it up as the chosen one. */
 	static TSharedRef<SWidget> Btn(const FString& Label, TFunction<void()> OnClick, TFunction<bool()> bOn = nullptr, bool bAccent = false)
@@ -42,13 +42,13 @@ namespace PlanetSettingsDetail
 			[
 				SNew(SBorder)
 				.BorderImage(FCoreStyle::Get().GetBrush(TEXT("WhiteBrush")))
-				.BorderBackgroundColor_Lambda([bOn, bAccent]() { return (bOn ? bOn() : bAccent) ? Accent : Plain; })
+				.BorderBackgroundColor_Lambda([bOn, bAccent]() { return (bOn ? bOn() : bAccent) ? SetAccent : SetPlain; })
 				.Padding(FMargin(16.f, 7.f))
 				[
 					SNew(STextBlock)
 					.Text(FText::FromString(Label))
 					.Font(FCoreStyle::GetDefaultFontStyle(TEXT("Bold"), 13))
-					.ColorAndOpacity_Lambda([bOn, bAccent]() { return FSlateColor((bOn ? bOn() : bAccent) ? Ink : White); })
+					.ColorAndOpacity_Lambda([bOn, bAccent]() { return FSlateColor((bOn ? bOn() : bAccent) ? SetInk : SetWhite); })
 				]
 			];
 	}
@@ -64,13 +64,13 @@ namespace PlanetSettingsDetail
 			[
 				SNew(SBorder)
 				.BorderImage(FCoreStyle::Get().GetBrush(TEXT("WhiteBrush")))
-				.BorderBackgroundColor(Plain)
+				.BorderBackgroundColor(SetPlain)
 				.Padding(FMargin(16.f, 7.f))
 				[
 					SNew(STextBlock)
 					.Text_Lambda([Label]() { return FText::FromString(Label()); })
 					.Font(FCoreStyle::GetDefaultFontStyle(TEXT("Bold"), 13))
-					.ColorAndOpacity(White)
+					.ColorAndOpacity(SetWhite)
 				]
 			];
 	}
@@ -182,7 +182,7 @@ void APlanetCharacter::OpenSettings()
 		[
 			SNew(SBorder)
 			.BorderImage(FCoreStyle::Get().GetBrush(TEXT("WhiteBrush")))
-			.BorderBackgroundColor(CardBg)
+			.BorderBackgroundColor(SetCardBg)
 			.Padding(FMargin(18.f))
 			.OnMouseButtonDown_Lambda([](const FGeometry&, const FPointerEvent&) { return FReply::Handled(); })
 			[

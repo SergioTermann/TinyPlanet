@@ -201,6 +201,99 @@ namespace
 	}
 }
 
+namespace
+{
+	/** One settings file: { "<section>": { "<key>": "<value>" } }, read once and written on every change. */
+	struct FSettingsFile
+	{
+		FString Path;
+		TSharedPtr<FJsonObject> Root;
+	};
+
+	FSettingsFile& Cached(TMap<FString, FSettingsFile>& Files, const FString& Path)
+	{
+		FSettingsFile& F = Files.FindOrAdd(Path);
+		if (!F.Root.IsValid())
+		{
+			F.Path = Path;
+			FString Text;
+			if (FFileHelper::LoadFileToString(Text, *Path))
+			{
+				TSharedRef<TJsonReader<TCHAR>> R = TJsonReaderFactory<TCHAR>::Create(Text);
+				FJsonSerializer::Deserialize(R, F.Root);
+			}
+			if (!F.Root.IsValid()) F.Root = MakeShared<FJsonObject>();
+		}
+		return F;
+	}
+
+	TMap<FString, FSettingsFile>& SettingsFiles()
+	{
+		static TMap<FString, FSettingsFile> Files;
+		return Files;
+	}
+
+	bool ReadFrom(FSettingsFile& F, const TCHAR* Base, const TCHAR* Key, FString& Out)
+	{
+		const TSharedPtr<FJsonObject>* Sec = nullptr;
+		return F.Root->TryGetObjectField(Base, Sec) && (*Sec)->TryGetStringField(Key, Out);
+	}
+
+	void WriteTo(FSettingsFile& F, const TCHAR* Base, const TCHAR* Key, const FString& Value)
+	{
+		const TSharedPtr<FJsonObject>* Sec = nullptr;
+		TSharedPtr<FJsonObject> S = F.Root->TryGetObjectField(Base, Sec) ? *Sec : MakeShared<FJsonObject>();
+		S->SetStringField(Key, Value);
+		F.Root->SetObjectField(Base, S);
+		FString Text;
+		TSharedRef<TJsonWriter<>> W = TJsonWriterFactory<>::Create(&Text);
+		FJsonSerializer::Serialize(F.Root.ToSharedRef(), W);
+		if (!FFileHelper::SaveStringToFile(Text, *F.Path, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
+		{
+			UE_LOG(LogTemp, Warning, TEXT("TinyPlanet: could not save the settings to %s"), *F.Path);
+		}
+	}
+}
+
+bool GetSetting(const TCHAR* Base, const TCHAR* Key, FString& Out)
+{
+	FSettingsFile& F = Cached(SettingsFiles(), Dir() / TEXT("Settings.json"));
+	if (ReadFrom(F, Base, Key, Out)) return true;
+	// Not here yet: what was set in the old settings file comes along once
+	FString Old;
+	if (GConfig && GConfig->GetString(*Section(Base), Key, Old, GGameUserSettingsIni) && !Old.IsEmpty())
+	{
+		WriteTo(F, Base, Key, Old);
+		Out = Old;
+		return true;
+	}
+	return false;
+}
+
+void SetSetting(const TCHAR* Base, const TCHAR* Key, const FString& Value)
+{
+	WriteTo(Cached(SettingsFiles(), Dir() / TEXT("Settings.json")), Base, Key, Value);
+}
+
+bool GetDeviceSetting(const TCHAR* Base, const TCHAR* Key, FString& Out)
+{
+	FSettingsFile& F = Cached(SettingsFiles(), Root() / TEXT("Device.json"));
+	if (ReadFrom(F, Base, Key, Out)) return true;
+	FString Old;
+	if (GConfig && GConfig->GetString(Base, Key, Old, GGameUserSettingsIni) && !Old.IsEmpty())
+	{
+		WriteTo(F, Base, Key, Old);
+		Out = Old;
+		return true;
+	}
+	return false;
+}
+
+void SetDeviceSetting(const TCHAR* Base, const TCHAR* Key, const FString& Value)
+{
+	WriteTo(Cached(SettingsFiles(), Root() / TEXT("Device.json")), Base, Key, Value);
+}
+
 bool IsLoggedIn()
 {
 	TryAutoLogin();

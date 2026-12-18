@@ -115,7 +115,7 @@ void APlanetCharacter::TickInteraction(float DeltaSeconds)
 	// The wish box opens from anywhere: walking, driving, flying, swimming, the map, the clock panel, photo mode,
 	// a drawing board (closed first). While typing on a board the Y is a letter (the text box has the keys).
 	if (PC->WasInputKeyJustPressed(EKeys::Y) && !IsTypingOnBoard()) { OpenGod(); return; }
-	// The user settings, likewise from anywhere (O; 更多 → 用户设置 on a phone)
+	// The user settings, likewise from anywhere (O; 菜单 → 用户设置 on a phone)
 	if (PC->WasInputKeyJustPressed(EKeys::O) && !IsTypingOnBoard()) { OpenSettings(); return; }
 
 	if (PC->WasInputKeyJustPressed(EKeys::Tab) && !bMapOpen) ToggleClockPanel();

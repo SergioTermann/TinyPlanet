@@ -1,4 +1,5 @@
 #include "PlanetAudio.h"
+#include "PlanetUser.h"
 
 #include "AudioDevice.h"
 #include "Components/AudioComponent.h"
@@ -85,19 +86,19 @@ namespace
 
 	void LoadSettings()
 	{
-		if (bLoadedSettings || !GConfig) return;
+		if (bLoadedSettings) return;
 		bLoadedSettings = true;
-		GConfig->GetFloat(TEXT("TinyPlanet.Sound"), TEXT("Volume"), MasterVolume, GGameUserSettingsIni);
-		GConfig->GetBool(TEXT("TinyPlanet.Sound"), TEXT("Muted"), bMuted, GGameUserSettingsIni);
+		// Saved/Users/Device.json (the engine's settings file is never written on a phone)
+		FString V;
+		if (PlanetUser::GetDeviceSetting(TEXT("TinyPlanet.Sound"), TEXT("Volume"), V)) MasterVolume = FCString::Atof(*V);
+		if (PlanetUser::GetDeviceSetting(TEXT("TinyPlanet.Sound"), TEXT("Muted"), V)) bMuted = V.ToBool();
 		MasterVolume = FMath::Clamp(MasterVolume, 0.f, 1.f);
 	}
 
 	void SaveSettings()
 	{
-		if (!GConfig) return;
-		GConfig->SetFloat(TEXT("TinyPlanet.Sound"), TEXT("Volume"), MasterVolume, GGameUserSettingsIni);
-		GConfig->SetBool(TEXT("TinyPlanet.Sound"), TEXT("Muted"), bMuted, GGameUserSettingsIni);
-		GConfig->Flush(false, GGameUserSettingsIni);
+		PlanetUser::SetDeviceSetting(TEXT("TinyPlanet.Sound"), TEXT("Volume"), FString::SanitizeFloat(MasterVolume));
+		PlanetUser::SetDeviceSetting(TEXT("TinyPlanet.Sound"), TEXT("Muted"), bMuted ? TEXT("True") : TEXT("False"));
 	}
 }
 

@@ -128,11 +128,11 @@
 | `sound` | `volume? mute? recent?` | 声音：volume=总音量 0–1，mute=true/false 静音，都会存档；不给参数就只看状态。返回最近播放的音效（recent 条，默认 12）和正在响的循环声（风、海浪、引擎……） |
 | `clock` | `city` | 让天空跟随某座城市的真实时间：city=城市英文名或中文名（见 cities），local = 这台电脑的时间。会存档 |
 | `god` | `say? offline? open?` | 许愿（等于在 Y / 许愿框里说话）：say=要说的话，offline=true 不用大模型、只用关键词理解；open=true/false 打开或收起对话框。大模型（Claude 或硅基流动）的回答是异步的，用 `god_state` 看结果。API key 只能在游戏的对话框里输入（say 以 `sk-` 开头会被拒绝） |
-| `settings` | `open? provider? model? test?` | 用户设置（等于按 O / 更多 → 用户设置）：open=true/false 打开或关上面板；provider=`siliconflow` / `claude` / `offline` 选许愿用的大模型；model=模型名（空字符串 = 默认）；test=true 测试连接（异步，再调一次 `settings` 看 `status`）。返回 provider、model、default_model、has_key、key（只有"已存：sk-…末 4 位"这样的提示）、testing、status。钥匙只能在游戏里自己粘贴，带 key 参数会被拒绝 |
+| `settings` | `open? provider? model? test?` | 用户设置（等于按 O / 菜单 → 用户设置）：open=true/false 打开或关上面板；provider=`siliconflow` / `claude` / `offline` 选许愿用的大模型；model=模型名（空字符串 = 默认）；test=true 测试连接（异步，再调一次 `settings` 看 `status`）。返回 provider、model、default_model、has_key、key（只有"已存：sk-…末 4 位"这样的提示）、testing、status。钥匙只能在游戏里自己粘贴，带 key 参数会被拒绝 |
 | `god_state` | `lines?` | 和世界对话的状态：最近几句对话（lines 条，默认 8）、是否在等大模型、有没有钥匙（只说有没有）、provider（`Claude` / `硅基流动` / `offline`）、模型、存下来的每条改动（批次、类型、位置、范围、数量、当时说的话）和路灯数 |
 | `user` | — | 谁在玩：logged_in、名字、这个名字的星球 seed、这一局实际造的星球（planet_seed）、这台设备上的账号数、登录界面开着没有 |
 | `login` | `name password?` | 登录（等于在登录界面输入）：新名字新建账号和星球，password 可不填（给没设密码的账号填 = 设上密码）。成功后关卡为这个人重建，等 `user` 里 logged_in=true 再继续 |
-| `logout` | — | 退出登录、回到登录界面（等于 U / 更多 → 换人），关卡会重建 |
+| `logout` | — | 退出登录、回到登录界面（等于 U / 菜单 → 换人），关卡会重建 |
 | `planet_survey` | `from count? seeds?` | 开发用：按一串 seed 依次重建星球，报告每颗的陆地比例、陡坡比例、码头（规划水道时有没有、最后有没有）、孤立水域数；关卡里别的东西不跟着动，测完请 `logout` / 重启 |
 | `cities` | — | 世界时钟里的所有城市 |
 | `fast_forward` | `on` | 开 / 关时间快进预览（等于按住 T）：一天在十几秒里过完；关掉后回到真实时间 |

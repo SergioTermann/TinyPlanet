@@ -2662,7 +2662,7 @@ const TArray<FPlanetApi::FCommand>& FPlanetApi::Commands()
 		return true;
 	});
 	Add(TEXT("settings"), G, TEXT("provider"), TEXT("open? provider? model? test?"),
-		TEXT("用户设置（等于按 O / 更多 → 用户设置）：open=true/false 打开或关上面板；provider=siliconflow / claude / offline 选许愿用的大模型；"
+		TEXT("用户设置（等于按 O / 菜单 → 用户设置）：open=true/false 打开或关上面板；provider=siliconflow / claude / offline 选许愿用的大模型；"
 			"model=模型名（空字符串 = 默认）；test=true 测试连接（异步，再调一次 settings 看 status）。钥匙只能在游戏里自己粘贴，不经过 API"), [](FCtx& C)
 	{
 		if (C.Has(TEXT("key")) || C.Has(TEXT("api_key"))) return C.Fail(TEXT("钥匙请在游戏的用户设置里自己粘贴，不经过 API"));
@@ -2776,7 +2776,7 @@ const TArray<FPlanetApi::FCommand>& FPlanetApi::Commands()
 		C.Out->SetNumberField(TEXT("seed"), PlanetUser::GetSeed());
 		return true;
 	});
-	Add(TEXT("logout"), G, TEXT(""), TEXT(""), TEXT("退出登录、回到登录界面（等于 U / 更多 → 换人），关卡会重建"), [](FCtx& C)
+	Add(TEXT("logout"), G, TEXT(""), TEXT(""), TEXT("退出登录、回到登录界面（等于 U / 菜单 → 换人），关卡会重建"), [](FCtx& C)
 	{
 		C.Me->SwitchUser();
 		return true;

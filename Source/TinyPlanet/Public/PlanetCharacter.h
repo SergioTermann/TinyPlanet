@@ -81,7 +81,7 @@ public:
 	const TArray<FString>& GetGodLines() const { return GodLines; }
 
 	// ---------- User settings (PlanetSettingsPanel.cpp): the wish box's model and key, sound, look, switch user ----------
-	/** Opens / closes the user settings (O, or 更多 → 用户设置 on a phone). */
+	/** Opens / closes the user settings (O, or 菜单 → 用户设置 on a phone). */
 	void ToggleSettings();
 	bool IsSettingsOpen() const { return SettingsRoot.IsValid(); }
 	/** The last line the settings panel showed (a saved key, a connection test...). */
@@ -95,7 +95,7 @@ public:
 	bool IsLoginOpen() const { return LoginRoot.IsValid(); }
 	/** Logs in and goes to that person's planet (the level is built again for them). false + why when refused. */
 	bool SubmitLogin(const FString& Name, const FString& Password, FString& OutMessage);
-	/** Logs out and back to the login screen (U, or 更多 → 换人 on a phone). */
+	/** Logs out and back to the login screen (U, or 菜单 → 换人 on a phone). */
 	void SwitchUser();
 
 	/** The rocket (PlanetRocket.cpp): you sit inside, hidden, while it flies; nothing else takes keys meanwhile. */

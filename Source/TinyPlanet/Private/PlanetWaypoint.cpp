@@ -370,7 +370,7 @@ namespace PlanetWaypointDetail
 	{
 		TSet<FString> Out;
 		FString S;
-		if (GConfig && GConfig->GetString(*PlanetUser::Section(ConfigSection), TEXT("Unlocked"), S, GGameUserSettingsIni))
+		if (PlanetUser::GetSetting(ConfigSection, TEXT("Unlocked"), S))
 		{
 			TArray<FString> Parts;
 			S.ParseIntoArray(Parts, TEXT(","), true);
@@ -385,9 +385,7 @@ void APlanetWaypoint::SaveUnlocked(const TArray<APlanetWaypoint*>& All)
 	using namespace PlanetWaypointDetail;
 	TSet<FString> Ids = LoadUnlocked();   // keep towers this run didn't place (another planet seed)
 	for (const APlanetWaypoint* W : All) if (W && W->IsActive()) Ids.Add(W->GetId());
-	if (!GConfig) return;
-	GConfig->SetString(*PlanetUser::Section(ConfigSection), TEXT("Unlocked"), *FString::Join(Ids.Array(), TEXT(",")), GGameUserSettingsIni);
-	GConfig->Flush(false, GGameUserSettingsIni);
+	PlanetUser::SetSetting(ConfigSection, TEXT("Unlocked"), FString::Join(Ids.Array(), TEXT(",")));
 }
 
 void APlanetWaypoint::LitSiteDirs(TArray<FVector>& Out)

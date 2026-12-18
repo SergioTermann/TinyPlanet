@@ -100,7 +100,7 @@ bool APlanetPlayerController::GetStick(FVector2D& OutOrigin, FVector2D& OutKnob,
 void APlanetPlayerController::LayoutTouch()
 {
 	TouchButtons.Reset();
-	TopBar = MoreCard = FBox2D(ForceInit);
+	MoreCard = FBox2D(ForceInit);
 	int32 VW = 0, VH = 0;
 	GetViewportSize(VW, VH);
 	if (VW <= 0 || VH <= 0) return;
@@ -137,7 +137,7 @@ void APlanetPlayerController::LayoutTouch()
 		TouchButtons.Add(B);
 	};
 
-	// ---- Top row ----
+	// ---- Top right, left of the minimap: two big round buttons, 许愿 and 菜单 (返回 while something is open) ----
 	const bool bMap = C && C->IsMapOpen();
 	const bool bPanel = C && C->IsClockPanelOpen();
 	const bool bBoard = C && C->GetBoard();
@@ -145,34 +145,27 @@ void APlanetPlayerController::LayoutTouch()
 	const bool bGod = C && C->IsGodOpen();
 	const bool bSettings = C && C->IsSettingsOpen();
 	const bool bBusy = bMap || bPanel || bBoard || bPhoto || bGod || bSettings;
+	if (bBusy) bMoreOpen = false;
 	{
-		struct FTop { FName Id; const TCHAR* Label; FKey Key; };
-		TArray<FTop> Top;
-		Top.Add({ "Esc", TEXT("返回"), EKeys::Escape });
-		if (!bPanel && !bBoard && !bPhoto && !bGod && !bSettings) Top.Add({ "Map", bMap ? TEXT("关地图") : TEXT("地图"), EKeys::M });
-		if (!bBusy)
-		{
-			Top.Add({ "View", TEXT("视角"), EKeys::V });
-			Top.Add({ "Clock", TEXT("时钟"), EKeys::Tab });
-			Top.Add({ "More", bMoreOpen ? TEXT("收起") : TEXT("更多"), FKey() });
-		}
+		// The minimap's left edge, as PlanetMiniMap.cpp lays it out on touch screens (panel 164 S wide, 14 S from the edge)
+		const float HS = FMath::Max(0.8f, H / 900.f);
+		const float MiniLeft = R - (164.f + 14.f) * HS;
+		const float BR = 5.4f, BY = 2.2f * U + BR * U;
+		const float X1 = MiniLeft - 2.2f * U - BR * U;          // next to the minimap: 菜单 / 返回
+		const float X0 = X1 - 2.f * BR * U - 3.2f * U;          // then 许愿
+		const bool bBack = bBusy || (C && C->IsInspecting());
+		if (bBack) Round("Back", TEXT("返回"), EKeys::Escape, X1, BY, BR);
+		else Round("More", bMoreOpen ? TEXT("收起") : TEXT("菜单"), FKey(), X1, BY, BR, bMoreOpen);
+		TouchButtons.Last().bTop = true;
 		// The wish box opens from anywhere (the map, the clock, a board, photo mode, the rocket...)
-		if (!bGod) Top.Add({ "God", TEXT("许愿"), EKeys::Y });
-		// One solid bar of segments
-		const float PW = 10.f, Gap = 0.4f;
-		const float Total = Top.Num() * PW * U + (Top.Num() - 1) * Gap * U;
-		float X = W * 0.5f - Total * 0.5f + PW * 0.5f * U;
-		TopBar = FBox2D(FVector2D(X - PW * 0.5f * U - 0.8f * U, 5.5f * U - 3.8f * U), FVector2D(X - PW * 0.5f * U + Total + 0.8f * U, 5.5f * U + 3.8f * U));
-		for (const FTop& T : Top)
+		if (!bGod)
 		{
-			Pill(T.Id, T.Label, T.Key, X, 5.5f * U, PW * 0.5f, (T.Id == "More" && bMoreOpen) || T.Id == "God");
+			Round("God", TEXT("许愿"), EKeys::Y, X0, BY, BR, true);
 			TouchButtons.Last().bTop = true;
-			X += (PW + Gap) * U;
 		}
 	}
-	if (bBusy) bMoreOpen = false;
 
-	// ---- The "more" card: one solid card under the top row, the entries in four named groups ----
+	// ---- The menu: the screen dims, one card in the middle, big icon tiles in four named groups ----
 	MoreCard = FBox2D(ForceInit);
 	if (bMoreOpen)
 	{
@@ -180,40 +173,45 @@ void APlanetPlayerController::LayoutTouch()
 		struct FGroup { const TCHAR* Name; TArray<FItem> Items; };
 		const bool bMuted = PlanetAudio::IsMuted(this);
 		const FGroup Groups[] = {
+			{ TEXT("常用"), { { "Map", TEXT("地图"), EKeys::M }, { "View", TEXT("视角"), EKeys::V }, { "Clock", TEXT("时钟"), EKeys::Tab },
+				{ "Style", TEXT("画风"), EKeys::P }, { "Inspect", TEXT("观察"), EKeys::X }, { "Time", TEXT("按住快进"), EKeys::T } } },
 			{ TEXT("去哪儿"), { { "Home", TEXT("回家"), EKeys::H }, { "Boat", TEXT("码头"), EKeys::B }, { "Plane", TEXT("飞机"), EKeys::J },
 				{ "Sky", TEXT("空中平台"), EKeys::K }, { "Rocket", TEXT("火箭站"), EKeys::L } } },
-			{ TEXT("看"), { { "Style", TEXT("画风"), EKeys::P }, { "Inspect", TEXT("观察"), EKeys::X },
+			{ TEXT("其他"), { { "Page", TEXT("生活技能"), EKeys::G }, { "Open", TEXT("打开/合上"), EKeys::Z },
 				{ "MiniIn", TEXT("小地图 +"), EKeys::Equals }, { "MiniOut", TEXT("小地图 −"), EKeys::Hyphen } } },
-			{ TEXT("做"), { { "Page", TEXT("生活技能"), EKeys::G }, { "Open", TEXT("打开/合上"), EKeys::Z }, { "Time", TEXT("按住快进"), EKeys::T } } },
 			{ TEXT("我"), { { "Sound", bMuted ? TEXT("开声音") : TEXT("关声音"), EKeys::N }, { "Settings", TEXT("用户设置"), EKeys::O },
 				{ "User", TEXT("换人"), EKeys::U } } },
 		};
-		const float TileHW = 7.2f, TileHH = 3.3f, TileGap = 1.4f, LabelW = 8.5f, RowH = 8.4f, Pad = 2.4f;
-		const float CardW = (2.f * Pad + LabelW + 5.f * 2.f * TileHW + 4.f * TileGap) * U;
-		const float CardH = (2.f * Pad + 2.f * TileHH + (UE_ARRAY_COUNT(Groups) - 1) * RowH) * U;
-		const float Left = W * 0.5f - CardW * 0.5f, TopY = 11.f * U;
+		const int32 Cols = 6;
+		const float TileW = 15.f, TileH = 11.f, Gap = 1.2f, Pad = 3.f, HeadH = 4.2f, RowGap = 1.2f;
+		const float CardW = (2.f * Pad + Cols * TileW + (Cols - 1) * Gap) * U;
+		const float CardH = (2.f * Pad + UE_ARRAY_COUNT(Groups) * (HeadH + TileH) + (UE_ARRAY_COUNT(Groups) - 1) * RowGap) * U;
+		const float Left = W * 0.5f - CardW * 0.5f, TopY = FMath::Max(H * 0.5f - CardH * 0.5f + 3.f * U, 15.f * U);
 		MoreCard = FBox2D(FVector2D(Left, TopY), FVector2D(Left + CardW, TopY + CardH));
+		float Y = TopY + Pad * U;
 		for (int32 g = 0; g < UE_ARRAY_COUNT(Groups); ++g)
 		{
-			const float CY = TopY + (Pad + TileHH + g * RowH) * U;
 			FTouchButton Head;
 			Head.Id = FName(*FString::Printf(TEXT("MoreHead%d"), g));
 			Head.Label = Groups[g].Name;
-			Head.Center = FVector2D(Left + Pad * U, CY);
+			Head.Center = FVector2D(Left + (Pad + 0.4f) * U, Y + HeadH * 0.45f * U);
 			Head.bHeading = true;
 			TouchButtons.Add(Head);
+			Y += HeadH * U;
 			for (int32 i = 0; i < Groups[g].Items.Num(); ++i)
 			{
 				const FItem& It = Groups[g].Items[i];
 				FTouchButton B;
 				B.Id = It.Id; B.Label = It.Label; B.Key = It.Key;
-				B.Center = FVector2D(Left + (Pad + LabelW + TileHW + i * (2.f * TileHW + TileGap)) * U, CY);
-				B.Half = FVector2D(TileHW * U, TileHH * U);
+				B.Center = FVector2D(Left + (Pad + TileW * 0.5f + i * (TileW + Gap)) * U, Y + TileH * 0.5f * U);
+				B.Half = FVector2D(TileW * 0.5f * U, TileH * 0.5f * U);
 				B.bMenu = true;
 				B.bAccent = It.Id == "Settings";
 				TouchButtons.Add(B);
 			}
+			Y += (TileH + RowGap) * U;
 		}
+		return;   // nothing else while the menu is up
 	}
 
 	// ---- Right hand cluster ----
@@ -402,8 +400,12 @@ bool APlanetPlayerController::InputTouch(const FInputDeviceId DeviceId, uint32 H
 			if (F.Key != EKeys::SpaceBar) PlanetAudio::Play2D(this, TEXT("Click"), 0.25f);
 			return true;
 		}
-		// A tap on the "more" card between its tiles does nothing (it doesn't fall through to the game)
-		if (bMoreOpen && MoreCard.bIsValid && MoreCard.IsInsideOrOn(Loc)) return true;
+		// The menu is up: a tap on the card between its tiles does nothing, a tap anywhere else closes it (and goes no further)
+		if (bMoreOpen)
+		{
+			if (!(MoreCard.bIsValid && MoreCard.IsInsideOrOn(Loc))) bMoreOpen = false;
+			return true;
+		}
 		// 2. a slot of the skill bar: keys 1-8, the page tabs = G; the minimap = M (opens the big map)
 		int32 Slot = INDEX_NONE;
 		const APlanetHUD* HUD = Cast<APlanetHUD>(GetHUD());
@@ -768,6 +770,179 @@ namespace TouchArt
 		if (Id == "Next") { Chevron(0.f, false); return true; }
 		if (Id == "Enter") { P.Line({ V(-0.62f, 0.02f), V(-0.15f, 0.48f), V(0.66f, -0.45f) }, W, Col); return true; }
 		if (Id == "Shutter") { P.Arc(C, S * 0.7f, 0.f, 2.f * PI, W, Col); P.Dot(C, S * 0.42f, Col); return true; }
+		// ---- The round buttons of the top right ----
+		if (Id == "More")
+		{
+			if (Label == TEXT("收起")) { P.Line({ V(-0.6f, -0.6f), V(0.6f, 0.6f) }, W, Col); P.Line({ V(-0.6f, 0.6f), V(0.6f, -0.6f) }, W, Col); return true; }
+			for (int32 i = -1; i <= 1; ++i) P.Line({ V(-0.72f, i * 0.48f), V(0.72f, i * 0.48f) }, W, Col);
+			return true;
+		}
+		if (Id == "Back")
+		{
+			P.Line({ V(0.75f, 0.f), V(-0.7f, 0.f) }, W, Col);
+			P.Line({ V(-0.18f, -0.52f), V(-0.7f, 0.f), V(-0.18f, 0.52f) }, W, Col);
+			return true;
+		}
+		if (Id == "God")
+		{
+			// a four-pointed sparkle and a small one
+			auto Star = [&](const FVector2D& O, float R, float Inner)
+			{
+				for (int32 k = 0; k < 4; ++k)
+				{
+					const float A = k * HALF_PI - HALF_PI;
+					const FVector2D Tip = O + FVector2D(FMath::Cos(A), FMath::Sin(A)) * R;
+					const FVector2D L0 = O + FVector2D(FMath::Cos(A - PI * 0.25f), FMath::Sin(A - PI * 0.25f)) * Inner;
+					const FVector2D L1 = O + FVector2D(FMath::Cos(A + PI * 0.25f), FMath::Sin(A + PI * 0.25f)) * Inner;
+					P.Tri(O, L0, Tip, Col, Col, Col);
+					P.Tri(O, Tip, L1, Col, Col, Col);
+				}
+			};
+			Star(V(-0.12f, 0.1f), S * 0.85f, S * 0.2f);
+			Star(V(0.62f, -0.58f), S * 0.36f, S * 0.09f);
+			return true;
+		}
+		// ---- The tiles of the menu ----
+		if (Id == "Map")
+		{
+			P.Line({ V(-0.9f, -0.62f), V(-0.3f, -0.82f), V(0.3f, -0.62f), V(0.9f, -0.82f), V(0.9f, 0.62f), V(0.3f, 0.82f), V(-0.3f, 0.62f), V(-0.9f, 0.82f), V(-0.9f, -0.62f) }, W, Col);
+			P.Line({ V(-0.3f, -0.82f), V(-0.3f, 0.62f) }, W, Col);
+			P.Line({ V(0.3f, -0.62f), V(0.3f, 0.82f) }, W, Col);
+			return true;
+		}
+		if (Id == "View")
+		{
+			// a camera
+			P.Line({ V(-0.88f, -0.42f), V(-0.36f, -0.42f), V(-0.2f, -0.7f), V(0.2f, -0.7f), V(0.36f, -0.42f), V(0.88f, -0.42f), V(0.88f, 0.7f), V(-0.88f, 0.7f), V(-0.88f, -0.42f) }, W, Col);
+			P.Arc(V(0.f, 0.12f), S * 0.34f, 0.f, 2.f * PI, W, Col);
+			return true;
+		}
+		if (Id == "Clock")
+		{
+			P.Arc(C, S * 0.82f, 0.f, 2.f * PI, W, Col);
+			P.Line({ V(0.f, -0.5f), V(0.f, 0.f), V(0.38f, 0.2f) }, W, Col);
+			return true;
+		}
+		if (Id == "Style")
+		{
+			// a paint brush and its stroke
+			P.Line({ V(0.78f, -0.8f), V(0.08f, -0.1f) }, W, Col);
+			P.Line({ V(-0.06f, 0.04f), V(-0.42f, 0.4f) }, W * 2.4f, Col);
+			P.Line({ V(-0.42f, 0.4f), V(-0.72f, 0.74f) }, W * 1.2f, Col);
+			return true;
+		}
+		if (Id == "Inspect")
+		{
+			// an eye
+			const float A = 0.6435f;   // asin(0.6): the lids meet at x = +-0.8
+			P.Arc(V(0.f, 0.6f), S, PI + A, 2.f * PI - A, W, Col);
+			P.Arc(V(0.f, -0.6f), S, A, PI - A, W, Col);
+			P.Dot(C, S * 0.24f, Col);
+			return true;
+		}
+		if (Id == "Time")
+		{
+			P.Line({ V(-0.88f, -0.6f), V(0.f, 0.f), V(-0.88f, 0.6f), V(-0.88f, -0.6f) }, W, Col);
+			P.Line({ V(0.f, -0.6f), V(0.88f, 0.f), V(0.f, 0.6f), V(0.f, -0.6f) }, W, Col);
+			return true;
+		}
+		if (Id == "Home")
+		{
+			P.Line({ V(-0.9f, 0.02f), V(0.f, -0.8f), V(0.9f, 0.02f) }, W, Col);
+			P.Line({ V(-0.6f, -0.22f), V(-0.6f, 0.78f), V(0.6f, 0.78f), V(0.6f, -0.22f) }, W, Col);
+			P.Line({ V(-0.18f, 0.78f), V(-0.18f, 0.32f), V(0.18f, 0.32f), V(0.18f, 0.78f) }, W, Col);
+			return true;
+		}
+		if (Id == "Boat")
+		{
+			P.Line({ V(-0.92f, 0.22f), V(0.92f, 0.22f), V(0.55f, 0.7f), V(-0.55f, 0.7f), V(-0.92f, 0.22f) }, W, Col);
+			P.Line({ V(0.f, 0.22f), V(0.f, -0.86f) }, W, Col);
+			P.Line({ V(0.f, -0.72f), V(0.62f, 0.04f), V(0.f, 0.04f) }, W, Col);
+			return true;
+		}
+		if (Id == "Plane")
+		{
+			P.Line({ V(0.f, -0.9f), V(0.f, 0.78f) }, W, Col);
+			P.Line({ V(-0.92f, 0.16f), V(0.f, -0.24f), V(0.92f, 0.16f) }, W, Col);
+			P.Line({ V(-0.36f, 0.84f), V(0.f, 0.64f), V(0.36f, 0.84f) }, W, Col);
+			return true;
+		}
+		if (Id == "Sky")
+		{
+			// a floating slab with an arrow up to it
+			P.Line({ V(-0.9f, -0.62f), V(0.9f, -0.62f), V(0.58f, -0.28f), V(-0.58f, -0.28f), V(-0.9f, -0.62f) }, W, Col);
+			P.Line({ V(0.f, 0.9f), V(0.f, 0.02f) }, W, Col);
+			P.Line({ V(-0.34f, 0.34f), V(0.f, 0.f), V(0.34f, 0.34f) }, W, Col);
+			return true;
+		}
+		if (Id == "Rocket")
+		{
+			P.Line({ V(0.f, -0.92f), V(0.3f, -0.48f), V(0.3f, 0.44f), V(-0.3f, 0.44f), V(-0.3f, -0.48f), V(0.f, -0.92f) }, W, Col);
+			P.Line({ V(0.3f, 0.06f), V(0.62f, 0.56f), V(0.3f, 0.44f) }, W, Col);
+			P.Line({ V(-0.3f, 0.06f), V(-0.62f, 0.56f), V(-0.3f, 0.44f) }, W, Col);
+			P.Line({ V(-0.12f, 0.64f), V(0.f, 0.9f), V(0.12f, 0.64f) }, W, Col);
+			P.Dot(V(0.f, -0.18f), S * 0.13f, Col);
+			return true;
+		}
+		if (Id == "Page")
+		{
+			// an open book
+			P.Line({ V(0.f, -0.55f), V(-0.88f, -0.76f), V(-0.88f, 0.6f), V(0.f, 0.8f), V(0.88f, 0.6f), V(0.88f, -0.76f), V(0.f, -0.55f), V(0.f, 0.8f) }, W, Col);
+			return true;
+		}
+		if (Id == "Open")
+		{
+			// a door ajar
+			P.Line({ V(-0.62f, 0.86f), V(-0.62f, -0.86f), V(0.62f, -0.86f), V(0.62f, 0.86f) }, W, Col);
+			P.Line({ V(-0.62f, -0.86f), V(0.18f, -0.62f), V(0.18f, 0.98f), V(-0.62f, 0.86f) }, W, Col);
+			P.Dot(V(0.f, 0.1f), S * 0.1f, Col);
+			return true;
+		}
+		if (Id == "MiniIn" || Id == "MiniOut")
+		{
+			P.Arc(V(-0.16f, -0.16f), S * 0.6f, 0.f, 2.f * PI, W, Col);
+			P.Line({ V(0.28f, 0.28f), V(0.82f, 0.82f) }, W * 1.2f, Col);
+			P.Line({ V(-0.44f, -0.16f), V(0.12f, -0.16f) }, W * 0.85f, Col);
+			if (Id == "MiniIn") P.Line({ V(-0.16f, -0.44f), V(-0.16f, 0.12f) }, W * 0.85f, Col);
+			return true;
+		}
+		if (Id == "Sound")
+		{
+			P.Line({ V(-0.88f, -0.3f), V(-0.46f, -0.3f), V(0.04f, -0.76f), V(0.04f, 0.76f), V(-0.46f, 0.3f), V(-0.88f, 0.3f), V(-0.88f, -0.3f) }, W, Col);
+			if (Label == TEXT("开声音"))   // it is off now: a cross
+			{
+				P.Line({ V(0.4f, -0.28f), V(0.9f, 0.28f) }, W, Col);
+				P.Line({ V(0.4f, 0.28f), V(0.9f, -0.28f) }, W, Col);
+			}
+			else
+			{
+				P.Arc(V(0.04f, 0.f), S * 0.42f, -PI * 0.28f, PI * 0.28f, W, Col);
+				P.Arc(V(0.04f, 0.f), S * 0.8f, -PI * 0.28f, PI * 0.28f, W, Col);
+			}
+			return true;
+		}
+		if (Id == "Settings")
+		{
+			// a gear
+			P.Arc(C, S * 0.52f, 0.f, 2.f * PI, W, Col);
+			P.Dot(C, S * 0.16f, Col);
+			for (int32 k = 0; k < 6; ++k)
+			{
+				const FVector2D D(FMath::Cos(k * PI / 3.f), FMath::Sin(k * PI / 3.f));
+				P.Line({ C + D * S * 0.6f, C + D * S * 0.88f }, W * 1.7f, Col);
+			}
+			return true;
+		}
+		if (Id == "User")
+		{
+			// a person and a turn-around arrow
+			P.Arc(V(-0.18f, -0.42f), S * 0.3f, 0.f, 2.f * PI, W, Col);
+			P.Arc(V(-0.18f, 0.86f), S * 0.68f, PI * 1.08f, PI * 1.92f, W, Col);
+			P.Arc(V(0.5f, 0.f), S * 0.34f, -PI * 0.6f, PI * 0.5f, W * 0.85f, Col);
+			const FVector2D T = V(0.5f, 0.f) + FVector2D(FMath::Cos(PI * 0.5f), FMath::Sin(PI * 0.5f)) * S * 0.34f;
+			P.Line({ T + FVector2D(0.22f, -0.2f) * S, T, T + FVector2D(0.24f, 0.18f) * S }, W * 0.85f, Col);
+			return true;
+		}
 		return false;
 	}
 }
@@ -788,7 +963,7 @@ void APlanetHUD::DrawTouch(const APlanetCharacter* C)
 	const FLinearColor ChipLight = Col(255, 255, 255, 0.92f), ChipLightDown = Col(214, 220, 230, 0.95f);
 
 	// ---- The stick ----
-	if (!(C && (C->IsClockPanelOpen() || C->GetBoard() || C->IsPhotoMode())))
+	if (!PC->IsMoreOpen() && !(C && (C->IsClockPanelOpen() || C->GetBoard() || C->IsPhotoMode())))
 	{
 		FVector2D O, K;
 		float Rad = 0.f;
@@ -812,27 +987,18 @@ void APlanetHUD::DrawTouch(const APlanetCharacter* C)
 		P.Flush();
 	}
 
-	// ---- The top bar: one solid rounded bar behind its segments ----
-	const FBox2D& Bar = PC->GetTopBar();
-	if (Bar.bIsValid)
-	{
-		const FVector2D Ctr = Bar.GetCenter(), Ext = Bar.GetExtent();
-		RoundRect(Ctr, Ext.X, Ext.Y, Ext.Y, E);
-		P.Shadow(E, FVector2D(0.f, 0.4f * U), 1.6f * U, 0.3f);
-		P.Fill(E, Ctr, Ext.Y, Col(24, 29, 40, 0.90f), Col(14, 17, 25, 0.92f));
-		P.Stroke(E, 1.f * S, Col(255, 255, 255, 0.14f));
-		P.Flush();
-	}
-
-	// ---- The "more" card behind its tiles: solid, so it reads on any scene ----
+	// ---- The menu: the whole screen dims, one solid card in the middle ----
 	const FBox2D& Card = PC->GetMoreCard();
 	if (Card.bIsValid)
 	{
+		const FVector2D Full(Canvas->ClipX * 0.5f, Canvas->ClipY * 0.5f);
+		RoundRect(Full, Full.X + 4.f, Full.Y + 4.f, 0.f, E);
+		P.Fill(E, Full, Full.Y, Col(0, 0, 0, 0.58f), Col(0, 0, 0, 0.58f));
 		const FVector2D Ctr = Card.GetCenter(), Ext = Card.GetExtent();
-		RoundRect(Ctr, Ext.X, Ext.Y, 2.4f * U, E);
-		P.Shadow(E, FVector2D(0.f, 0.6f * U), 2.4f * U, 0.4f);
-		P.Fill(E, Ctr, Ext.Y, Col(24, 29, 40, 0.94f), Col(14, 17, 25, 0.95f));
-		P.Stroke(E, 1.2f * S, Col(255, 255, 255, 0.14f));
+		RoundRect(Ctr, Ext.X, Ext.Y, 3.f * U, E);
+		P.Shadow(E, FVector2D(0.f, 0.8f * U), 3.f * U, 0.5f);
+		P.Fill(E, Ctr, Ext.Y, Col(30, 36, 50, 0.98f), Col(18, 22, 32, 0.98f));
+		P.Stroke(E, 1.2f * S, Col(255, 255, 255, 0.12f));
 		P.Flush();
 	}
 
@@ -849,30 +1015,35 @@ void APlanetHUD::DrawTouch(const APlanetCharacter* C)
 		}
 		if (B.bTop)
 		{
-			// a segment: no ring of its own; pressed / open = a light pill, 许愿 in gold
-			const bool bSegDown = PC->IsTouchButtonDown(i);
-			const bool bOpen = B.bAccent && B.Id != "God";
-			if (bSegDown || bOpen)
-			{
-				RoundRect(B.Center, B.Half.X - 0.3f * U, B.Half.Y - 0.5f * U, B.Half.Y - 0.5f * U, E);
-				const FLinearColor F = bSegDown ? Col(255, 255, 255, 0.30f) : Col(255, 255, 255, 0.16f);
-				P.Fill(E, B.Center, B.Half.Y, F, F);
-				P.Flush();
-			}
-			const FVector2D Sz = Measure(B.Label, 13.5f, true);
-			Text(B.Label, B.Center.X, B.Center.Y - Sz.Y * 0.5f, 13.5f, B.Id == "God" ? Col(255, 206, 128, 1.f) : Ink, true, true);
+			// a big solid disc with a line icon and its name under it; 许愿 in gold, an open menu gold with a dark ×
+			const bool bTopDown = PC->IsTouchButtonDown(i);
+			const bool bOpen = B.Id == "More" && B.bAccent;
+			const bool bWish = B.Id == "God";
+			const FLinearColor Gold = Col(255, 209, 107, 1.f);
+			RoundRect(B.Center, B.Radius, B.Radius, B.Radius, E);
+			P.Shadow(E, FVector2D(0.f, 0.4f * U), 1.4f * U, 0.35f);
+			const FLinearColor F = bOpen ? Gold : bTopDown ? Col(70, 78, 96, 0.96f) : Col(26, 31, 43, 0.9f);
+			P.Fill(E, B.Center, B.Radius, F, F);
+			P.Stroke(E, 1.6f * S, bOpen ? Col(255, 236, 190, 1.f) : bWish ? Col(255, 209, 107, 0.85f) : Col(255, 255, 255, bTopDown ? 0.9f : 0.32f));
+			Icon(P, B.Id, B.Label, B.Center, B.Radius * 0.42f, bOpen ? Dark : bWish ? Gold : Ink);
+			P.Flush();
+			const float LY = B.Center.Y + B.Radius + 0.5f * U;
+			Text(B.Label, B.Center.X + 1.f * S, LY + 1.f * S, 11.5f, Col(0, 0, 0, 0.7f), true, true);
+			Text(B.Label, B.Center.X, LY, 11.5f, bWish ? Gold : Ink, true, true);
 			continue;
 		}
 		if (B.bMenu)
 		{
+			// a tile: the icon above, the name under it; 用户设置 in gold
 			const bool bTileDown = PC->IsTouchButtonDown(i);
-			RoundRect(B.Center, B.Half.X, B.Half.Y, 1.2f * U, E);
-			const FLinearColor F = bTileDown ? Col(255, 255, 255, 0.34f) : B.bAccent ? Col(255, 209, 107, 0.96f) : Col(255, 255, 255, 0.09f);
+			RoundRect(B.Center, B.Half.X, B.Half.Y, 1.8f * U, E);
+			const FLinearColor F = B.bAccent ? (bTileDown ? Col(255, 232, 170, 1.f) : Col(255, 209, 107, 0.97f)) : bTileDown ? Col(255, 255, 255, 0.30f) : Col(255, 255, 255, 0.07f);
 			P.Fill(E, B.Center, B.Half.Y, F, F);
-			if (!B.bAccent) P.Stroke(E, 1.f * S, Col(255, 255, 255, bTileDown ? 0.8f : 0.22f));
+			if (!B.bAccent) P.Stroke(E, 1.f * S, Col(255, 255, 255, bTileDown ? 0.8f : 0.16f));
+			const FLinearColor Glyph = B.bAccent ? Dark : Ink;
+			Icon(P, B.Id, B.Label, FVector2D(B.Center.X, B.Center.Y - B.Half.Y * 0.26f), B.Half.Y * 0.4f, Glyph);
 			P.Flush();
-			const FVector2D Sz = Measure(B.Label, 13.5f, true);
-			Text(B.Label, B.Center.X, B.Center.Y - Sz.Y * 0.5f, 13.5f, B.bAccent && !bTileDown ? Dark : Ink, true, true);
+			Text(B.Label, B.Center.X, B.Center.Y + B.Half.Y * 0.32f, 14.f, Glyph, true, true);
 			continue;
 		}
 		if (B.bLabel)

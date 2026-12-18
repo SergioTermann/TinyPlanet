@@ -36,9 +36,9 @@ public:
 		bool bChip = false;       // an action of the "nearby" list
 		bool bLabel = false;      // just text (a name in the "nearby" list), not a button
 		bool bPin = false;        // aim the action at Target (may be none: a vehicle)
-		bool bMenu = false;       // a tile of the "more" card
-		bool bTop = false;        // a segment of the top bar
-		bool bHeading = false;    // a group name on the "more" card (just text)
+		bool bMenu = false;       // a tile of the menu card
+		bool bTop = false;        // a big round button of the top right (许愿 / 菜单 / 返回)
+		bool bHeading = false;    // a group name on the menu card (just text)
 		TWeakObjectPtr<APlanetInteractable> Target;
 		bool Hit(const FVector2D& P, float Slop) const
 		{
@@ -50,10 +50,8 @@ public:
 	const TArray<FTouchButton>& GetTouchButtons() const { return TouchButtons; }
 	bool IsTouchButtonDown(int32 Index) const;
 	bool IsMoreOpen() const { return bMoreOpen; }
-	/** The "more" card's rectangle on screen (invalid while it is closed). */
+	/** The menu card's rectangle on screen (invalid while the menu is closed). */
 	const FBox2D& GetMoreCard() const { return MoreCard; }
-	/** The top bar's rectangle on screen. */
-	const FBox2D& GetTopBar() const { return TopBar; }
 	/** The floating stick: where the thumb landed, and where it is now. */
 	bool GetStick(FVector2D& OutOrigin, FVector2D& OutKnob, float& OutRadius) const;
 	/** Left / right screen margins kept clear of the notch / Dynamic Island (px). */
@@ -88,7 +86,6 @@ private:
 	TArray<FTouchButton> TouchButtons;
 	bool bMoreOpen = false;
 	FBox2D MoreCard = FBox2D(ForceInit);
-	FBox2D TopBar = FBox2D(ForceInit);
 	FVector2D StickOrigin = FVector2D::ZeroVector, StickKnob = FVector2D::ZeroVector;
 	float StickRadius = 60.f;
 	bool bStickSent = false;

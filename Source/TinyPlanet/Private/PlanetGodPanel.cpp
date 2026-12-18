@@ -85,7 +85,7 @@ void APlanetCharacter::OpenGod()
 			: PlanetGod::GetProvider() == EGodProvider::Offline
 				? TEXT("世界：我在听。（用户设置里选了不用大模型，现在只认得简单的说法）")
 				: FString::Printf(TEXT("世界：我在听。（还没有%s的钥匙，现在只认得简单的说法；在用户设置（%s）里填好钥匙，我就能听懂更多）"),
-					*PlanetGod::GetProviderName(), APlanetPlayerController::IsTouchUI() ? TEXT("更多 → 用户设置") : TEXT("按 O")));
+					*PlanetGod::GetProviderName(), APlanetPlayerController::IsTouchUI() ? TEXT("右上角 菜单 → 用户设置") : TEXT("按 O")));
 	}
 
 	TWeakObjectPtr<APlanetCharacter> WeakMe = this;
