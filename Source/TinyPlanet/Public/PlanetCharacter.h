@@ -97,6 +97,17 @@ public:
 	bool SubmitLogin(const FString& Name, const FString& Password, FString& OutMessage);
 	/** Logs out and back to the login screen (U, or 菜单 → 换人 on a phone). */
 	void SwitchUser();
+	/** Quits the game for real, phones too (the 退出游戏 button; everything is already saved as it changes). */
+	void ExitGame();
+	/** The way in: after the planet loads, the camera dives from space down to you. 0..1 while it plays, 1 when done. */
+	float GetIntro() const { return IntroT; }
+	bool IsIntroPlaying() const { return IntroT >= 0.f && IntroT < 1.f; }
+	/** A tap or a click cuts the dive short (the camera then just glides in). */
+	void SkipIntro();
+	/** Plays the way in again (the API's intro command). */
+	void ReplayIntro() { if (!IsIntroPlaying()) IntroT = -1.f; }
+	/** Pins the way in at one moment (0..1) to look at it; negative lets it run again. */
+	void HoldIntro(float At) { IntroHoldAt = At; if (At >= 0.f && !IsIntroPlaying()) IntroT = -1.f; }
 
 	/** The rocket (PlanetRocket.cpp): you sit inside, hidden, while it flies; nothing else takes keys meanwhile. */
 	void BoardRocket(AActor* Rocket);
@@ -290,6 +301,8 @@ private:
 	bool bSettingsClose = false;
 	bool bSettingsTesting = false;
 	bool bSettingsSwitchUser = false;               // 换人 was pressed: done on the next tick, after closing
+	bool bSettingsQuit = false;                     // 退出游戏 was confirmed: done on the next tick, after closing
+	double SettingsQuitArmed = 0.0;                 // 退出游戏 was pressed once: a second press until then quits
 	void OpenSettings();
 	void CloseSettings();
 	void TickSettings();
@@ -599,6 +612,12 @@ private:
 	float WalkPhase = 0.f;
 	float Swing = 0.f;
 	float TargetArmLength = 650.f;
+	// The way in (PlanetCharacter.cpp, TickIntro): -1 not started, 0..1 playing, 1 done
+	float IntroT = -1.f;
+	float IntroHoldAt = -1.f;
+	FRotator IntroRel = FRotator::ZeroRotator;   // the view it lands on, relative to gravity
+	void TickIntro(float DeltaSeconds);
+	void EndIntro();
 	float VerticalInput = 0.f;
 	float BaseFOV = 85.f;
 	bool bSprinting = false;

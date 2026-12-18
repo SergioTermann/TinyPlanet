@@ -133,6 +133,8 @@
 | `user` | — | 谁在玩：logged_in、名字、这个名字的星球 seed、这一局实际造的星球（planet_seed）、这台设备上的账号数、登录界面开着没有 |
 | `login` | `name password?` | 登录（等于在登录界面输入）：新名字新建账号和星球，password 可不填（给没设密码的账号填 = 设上密码）。成功后关卡为这个人重建，等 `user` 里 logged_in=true 再继续 |
 | `logout` | — | 退出登录、回到登录界面（等于 U / 菜单 → 换人），关卡会重建 |
+| `intro` | `play? at?` | 进游戏的开场（镜头从太空俯冲到你身后）：play=true 再播一遍；at=0..1 停在那一刻看（负数恢复播放）；返回 playing 和进度 t |
+| `loading_preview` | `show? stage? progress?` | 把加载画面盖在正在运行的游戏上看看（真正加载时游戏线程卡着，API 截不到它）：show=true/false，stage=步骤文字，progress=0..1 |
 | `planet_survey` | `from count? seeds?` | 开发用：按一串 seed 依次重建星球，报告每颗的陆地比例、陡坡比例、码头（规划水道时有没有、最后有没有）、孤立水域数；关卡里别的东西不跟着动，测完请 `logout` / 重启 |
 | `cities` | — | 世界时钟里的所有城市 |
 | `fast_forward` | `on` | 开 / 关时间快进预览（等于按住 T）：一天在十几秒里过完；关掉后回到真实时间 |

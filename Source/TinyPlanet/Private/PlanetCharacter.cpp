@@ -24,6 +24,8 @@
 #include "Materials/MaterialInstanceDynamic.h"
 #include "UObject/ConstructorHelpers.h"
 #include "Kismet/KismetSystemLibrary.h"
+#include "Misc/CommandLine.h"
+#include "PlanetUser.h"
 
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
@@ -896,6 +898,90 @@ void APlanetCharacter::QuitGame()
 	}
 }
 
+void APlanetCharacter::ExitGame()
+{
+	UE_LOG(LogTemp, Log, TEXT("TinyPlanet: quitting (退出游戏)"));
+	// Everything is saved as it changes; a memo being written is saved when it is put away
+	if (Board.IsValid()) StopWriting();
+	if (IsGodOpen()) CloseGod();
+	if (IsSettingsOpen()) CloseSettings();
+	// In Play-In-Editor "quit" would close the whole editor: the editor's own Stop button ends the session
+	if (GetWorld() && GetWorld()->WorldType == EWorldType::PIE) return;
+#if PLATFORM_IOS || PLATFORM_ANDROID
+	FPlatformMisc::RequestExit(false, TEXT("TinyPlanet 退出游戏"));
+#else
+	UKismetSystemLibrary::QuitGame(this, Cast<APlayerController>(Controller), EQuitPreference::Quit, false);
+#endif
+}
+
+// ---- The way in: the camera starts far out in space, looking down at the whole little planet, and spirals in to you ----
+
+namespace PlanetIntroDetail
+{
+	constexpr float Seconds = 3.2f;
+	constexpr float FarRadii = 3.4f;     // how far out it starts, in planet radii
+	constexpr float StartPitch = -58.f;  // looking down onto the globe
+	constexpr float Swirl = 150.f;       // degrees it turns round you on the way down
+}
+
+void APlanetCharacter::TickIntro(float DeltaSeconds)
+{
+	using namespace PlanetIntroDetail;
+	if (IntroT >= 1.f) return;
+	APlayerController* PC = Cast<APlayerController>(Controller);
+	if (IntroT < 0.f)
+	{
+		// once, when this person's planet is there: not under the login screen, not in a survey world
+		if (!PC || !PlanetUser::IsLoggedIn() || IsLoginOpen() || !GetWorld() || !GetWorld()->IsGameWorld()) return;
+		if (FParse::Param(FCommandLine::Get(), TEXT("NoIntro")) || bFirstPerson) { IntroT = 1.f; return; }
+		IntroT = 0.f;
+		IntroRel = APlanetPlayerController::GetGravityRelativeRotation(PC->GetControlRotation(), GetCharacterMovement()->GetGravityDirection());
+		CameraBoom->bDoCollisionTest = false;
+		CameraBoom->bEnableCameraLag = false;
+		// (no step this frame: the first one after a load is often a long one)
+	}
+	else if (IntroT < 1.f)
+	{
+		IntroT = IntroHoldAt >= 0.f ? IntroHoldAt : FMath::Min(1.f, IntroT + FMath::Min(DeltaSeconds, 1.f / 15.f) / Seconds);
+		if (IntroT >= 1.f) { EndIntro(); return; }
+	}
+
+	if (PC && (PC->WasInputKeyJustPressed(EKeys::LeftMouseButton) || PC->WasInputKeyJustPressed(EKeys::SpaceBar) || PC->WasInputKeyJustPressed(EKeys::Escape)))
+	{
+		SkipIntro();
+		return;
+	}
+	const APlanetWorld* PW = GetPlanetMovement() ? GetPlanetMovement()->GetPlanet() : nullptr;
+	const float Far = (PW ? PW->GetRadius() : 15000.f) * FarRadii;
+	const float Near = FMath::Max(TargetArmLength, 250.f);
+	// it lingers out in space, falls, and lands softly (in log space, so every halving of the distance takes about as long)
+	const float Out = FMath::InterpEaseInOut(0.f, 1.f, IntroT, 2.2f);
+	CameraBoom->TargetArmLength = FMath::Exp(FMath::Lerp(FMath::Loge(Far), FMath::Loge(Near), Out));
+	// it keeps looking down until well on the way, then levels out behind you
+	const float Level = FMath::SmoothStep(0.45f, 1.f, IntroT);
+	FRotator Rel = IntroRel;
+	Rel.Pitch = FMath::Lerp(StartPitch, IntroRel.Pitch, Level);
+	Rel.Yaw = IntroRel.Yaw + Swirl * (1.f - Out);
+	Rel.Roll = 0.f;
+	if (PC) PC->SetControlRotation(APlanetPlayerController::GetGravityWorldRotation(Rel, GetCharacterMovement()->GetGravityDirection()));
+}
+
+void APlanetCharacter::SkipIntro()
+{
+	if (!IsIntroPlaying()) return;
+	EndIntro();   // from wherever the camera is, the usual zoom glides it in
+}
+
+void APlanetCharacter::EndIntro()
+{
+	IntroT = 1.f;
+	if (CameraBoom && !bFirstPerson)
+	{
+		CameraBoom->bDoCollisionTest = true;
+		CameraBoom->bEnableCameraLag = true;
+	}
+}
+
 void APlanetCharacter::SetFlying(bool bFly)
 {
 	UCharacterMovementComponent* M = GetCharacterMovement();
@@ -1230,6 +1316,7 @@ void APlanetCharacter::Tick(float DeltaSeconds)
 	const float TargetFOV = IsPhotoMode() ? PhotoFOV : bInspecting ? GetInspectFOV() : BaseFOV + (bSprinting && GroundSpeed > WalkSpeed * 1.1f ? 12.f : 0.f) + (DashTime > 0.f ? 16.f : 0.f);
 	FollowCamera->SetFieldOfView(FMath::FInterpTo(FollowCamera->FieldOfView, TargetFOV, DeltaSeconds, IsPhotoMode() ? 10.f : bInspecting ? 8.f : DashTime > 0.f ? 14.f : 4.f));
 
+	TickIntro(DeltaSeconds);
 	TickFlinch(DeltaSeconds);
 	UpdateFirstPersonCamera(DeltaSeconds);
 	UpdateUnderwaterView();

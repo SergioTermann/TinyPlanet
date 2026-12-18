@@ -104,6 +104,8 @@ void APlanetCharacter::OpenSettings()
 	PlanetAudio::Play2D(this, TEXT("UIOpen"), 0.5f);
 	SettingsStatus.Reset();
 	bSettingsSwitchUser = false;
+	bSettingsQuit = false;
+	SettingsQuitArmed = 0.0;
 
 	TWeakObjectPtr<APlanetCharacter> WeakMe = this;
 	const bool bTouch = APlanetPlayerController::IsTouchUI();
@@ -316,7 +318,7 @@ void APlanetCharacter::OpenSettings()
 							if (APlanetWorld* W = M ? M->GetHomePlanet() : nullptr) W->SetToonStyle(!W->IsToonStyle());
 						})
 					]
-					+ SHorizontalBox::Slot().AutoWidth()
+					+ SHorizontalBox::Slot().AutoWidth().Padding(FMargin(0.f, 0.f, 8.f, 0.f))
 					[
 						Btn(TEXT("换人"), [WeakMe]()
 						{
@@ -324,6 +326,28 @@ void APlanetCharacter::OpenSettings()
 							if (!Me) return;
 							Me->bSettingsClose = true;
 							Me->bSettingsSwitchUser = true;
+						})
+					]
+					// 退出游戏: the first press asks (the button says so for a few seconds), the second one quits
+					+ SHorizontalBox::Slot().AutoWidth()
+					[
+						BtnDyn([WeakMe]()
+						{
+							return FString(WeakMe.IsValid() && FPlatformTime::Seconds() < WeakMe->SettingsQuitArmed ? TEXT("再点一次就退出") : TEXT("退出游戏"));
+						},
+						[WeakMe]()
+						{
+							APlanetCharacter* Me = WeakMe.Get();
+							if (!Me) return;
+							if (FPlatformTime::Seconds() < Me->SettingsQuitArmed)
+							{
+								Me->bSettingsClose = true;
+								Me->bSettingsQuit = true;
+							}
+							else
+							{
+								Me->SettingsQuitArmed = FPlatformTime::Seconds() + 3.0;
+							}
 						})
 					]
 				]
@@ -385,9 +409,10 @@ void APlanetCharacter::CloseSettings()
 void APlanetCharacter::TickSettings()
 {
 	if (!IsSettingsOpen() || !bSettingsClose) return;
-	const bool bSwitch = bSettingsSwitchUser;
-	bSettingsSwitchUser = false;
+	const bool bSwitch = bSettingsSwitchUser, bQuit = bSettingsQuit;
+	bSettingsSwitchUser = bSettingsQuit = false;
 	CloseSettings();
+	if (bQuit) { ExitGame(); return; }
 	if (bSwitch) SwitchUser();   // outside the button's own handler: the login screen rebuilds the level
 }
 

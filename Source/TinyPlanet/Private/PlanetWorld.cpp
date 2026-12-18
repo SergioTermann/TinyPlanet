@@ -1,5 +1,6 @@
 #include "PlanetWorld.h"
 #include "PlanetUser.h"
+#include "PlanetLoading.h"
 #include "PlanetHUD.h"
 #include "PlanetClock.h"
 #include "Misc/ConfigCacheIni.h"
@@ -1424,16 +1425,23 @@ void APlanetWorld::Generate()
 	TuneAtmosphere(this);
 
 	BuildMeshLibrary();
+	PlanetLoading::SetStage(TEXT("挖湖、引水"), 0.12f); 
 	PlanWaterways();
 	FindHomeSite(FindSpawnDirection());
 	FillPuddles();   // after the villa's ground is levelled, which can leave a dip of its own
 	bDeepSea = true;
+	PlanetLoading::SetStage(TEXT("捏出山和地"), 0.3f); 
 	BuildTerrain();
+	PlanetLoading::SetStage(TEXT("灌满海水"), 0.45f); 
 	BuildOcean();
 	BuildGasGiant();
+	PlanetLoading::SetStage(TEXT("种树、种花"), 0.52f); 
 	ScatterProps();
+	PlanetLoading::SetStage(TEXT("盖房子"), 0.68f); 
 	BuildHome();
+	PlanetLoading::SetStage(TEXT("修码头"), 0.72f); 
 	BuildDock();
+	PlanetLoading::SetStage(TEXT("铺满星星和云"), 0.76f); 
 	BuildStars();
 	BuildSkyDome();   // phones only
 	BuildClouds();
@@ -1648,6 +1656,7 @@ void APlanetWorld::BeginPlay()
 		SetActorTickEnabled(false);   // nothing moves on it by itself; the home planet runs the sky
 		return;
 	}
+	PlanetLoading::SetStage(TEXT("停好车、船和飞机"), 0.8f); 
 	SpawnCar();
 	SpawnBoat();
 	SpawnPlane();

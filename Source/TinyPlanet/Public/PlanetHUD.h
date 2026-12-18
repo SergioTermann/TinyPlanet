@@ -51,6 +51,7 @@ private:
 	void DrawMap(APlanetWorld* Planet, const APlanetCharacter* C);
 	void DrawMiniMap(APlanetWorld* Planet, const APlanetCharacter* C);
 	void DrawFade(const APlanetCharacter* C);
+	void DrawIntro(const APlanetCharacter* C);   // the way in: the loading screen's sky lifting off the dive
 	void Diamond(const FVector2D& C, float R, const FLinearColor& Fill, const FLinearColor& Edge);
 
 	struct FHit { FBox2D Box; int32 City; };

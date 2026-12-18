@@ -124,6 +124,7 @@ void APlanetPlayerController::LayoutTouch()
 
 	const APlanetCharacter* C = Cast<APlanetCharacter>(GetPawn());
 	if (C && C->IsLoginOpen()) return;   // the login screen has the taps
+	if (C && C->IsIntroPlaying()) return;   // the way in: a tap anywhere skips it
 	auto Round = [&](FName Id, const FString& Label, const FKey& Key, float X, float Y, float Rad, bool bAccent = false)
 	{
 		FTouchButton B;
@@ -145,7 +146,7 @@ void APlanetPlayerController::LayoutTouch()
 	const bool bGod = C && C->IsGodOpen();
 	const bool bSettings = C && C->IsSettingsOpen();
 	const bool bBusy = bMap || bPanel || bBoard || bPhoto || bGod || bSettings;
-	if (bBusy) bMoreOpen = false;
+	if (bBusy) bMoreOpen = bQuitAsk = false;
 	{
 		// The minimap's left edge, as PlanetMiniMap.cpp lays it out on touch screens (panel 164 S wide, 14 S from the edge)
 		const float HS = FMath::Max(0.8f, H / 900.f);
@@ -165,8 +166,34 @@ void APlanetPlayerController::LayoutTouch()
 		}
 	}
 
-	// ---- The menu: the screen dims, one card in the middle, big icon tiles in four named groups ----
+	// ---- 退出游戏 asks first: the screen dims, a small card with 取消 and 退出 ----
 	MoreCard = FBox2D(ForceInit);
+	if (bQuitAsk)
+	{
+		bMoreOpen = false;
+		const float CardW = 64.f * U, CardH = 36.f * U;
+		const FVector2D Ctr(W * 0.5f, H * 0.5f);
+		MoreCard = FBox2D(Ctr - FVector2D(CardW, CardH) * 0.5f, Ctr + FVector2D(CardW, CardH) * 0.5f);
+		FTouchButton Title;
+		Title.Id = "QuitTitle"; Title.Label = TEXT("退出游戏？"); Title.Center = FVector2D(Ctr.X, Ctr.Y - 11.f * U); Title.bHeading = true;
+		TouchButtons.Add(Title);
+		FTouchButton Note;
+		Note.Id = "QuitNote"; Note.Label = TEXT("星球、备忘录、照片和设置都已经存好了"); Note.Center = FVector2D(Ctr.X, Ctr.Y - 3.5f * U); Note.bHeading = true;
+		TouchButtons.Add(Note);
+		for (int32 i = 0; i < 2; ++i)
+		{
+			FTouchButton B;
+			B.Id = i == 0 ? FName("QuitNo") : FName("QuitYes");
+			B.Label = i == 0 ? TEXT("取消") : TEXT("退出");
+			B.Center = FVector2D(Ctr.X + (i == 0 ? -15.f : 15.f) * U, Ctr.Y + 9.f * U);
+			B.Half = FVector2D(13.f * U, 5.f * U);
+			B.bMenu = true;
+			TouchButtons.Add(B);
+		}
+		return;
+	}
+
+	// ---- The menu: the screen dims, one card in the middle, big icon tiles in four named groups ----
 	if (bMoreOpen)
 	{
 		struct FItem { FName Id; const TCHAR* Label; FKey Key; };
@@ -180,7 +207,7 @@ void APlanetPlayerController::LayoutTouch()
 			{ TEXT("其他"), { { "Page", TEXT("生活技能"), EKeys::G }, { "Open", TEXT("打开/合上"), EKeys::Z },
 				{ "MiniIn", TEXT("小地图 +"), EKeys::Equals }, { "MiniOut", TEXT("小地图 −"), EKeys::Hyphen } } },
 			{ TEXT("我"), { { "Sound", bMuted ? TEXT("开声音") : TEXT("关声音"), EKeys::N }, { "Settings", TEXT("用户设置"), EKeys::O },
-				{ "User", TEXT("换人"), EKeys::U } } },
+				{ "User", TEXT("换人"), EKeys::U }, { "Quit", TEXT("退出游戏"), FKey() } } },
 		};
 		const int32 Cols = 6;
 		const float TileW = 15.f, TileH = 11.f, Gap = 1.2f, Pad = 3.f, HeadH = 4.2f, RowGap = 1.2f;
@@ -377,6 +404,12 @@ bool APlanetPlayerController::InputTouch(const FInputDeviceId DeviceId, uint32 H
 		F.Start = F.Last = Loc;
 		F.T0 = FPlatformTime::Seconds();
 
+		// 0. the way in: a tap skips it
+		if (APlanetCharacter* Me = Cast<APlanetCharacter>(GetPawn()); Me && Me->IsIntroPlaying())
+		{
+			Me->SkipIntro();
+			return true;
+		}
 		// 1. a button (the most recently added wins where they overlap)
 		for (int32 i = TouchButtons.Num() - 1; i >= 0; --i)
 		{
@@ -385,6 +418,21 @@ bool APlanetPlayerController::InputTouch(const FInputDeviceId DeviceId, uint32 H
 			if (B.Id == "More")
 			{
 				bMoreOpen = !bMoreOpen;
+				bQuitAsk = false;
+				return true;
+			}
+			if (B.Id == "Quit" || B.Id == "QuitNo")
+			{
+				bMoreOpen = false;
+				bQuitAsk = B.Id == "Quit";
+				PlanetAudio::Play2D(this, TEXT("Click"), 0.25f);
+				return true;
+			}
+			if (B.Id == "QuitYes")
+			{
+				bQuitAsk = false;
+				PlanetAudio::Play2D(this, TEXT("Click"), 0.25f);
+				if (APlanetCharacter* Me = Cast<APlanetCharacter>(GetPawn())) Me->ExitGame();
 				return true;
 			}
 			// The key goes with the finger: the layout may change while it is held
@@ -401,9 +449,9 @@ bool APlanetPlayerController::InputTouch(const FInputDeviceId DeviceId, uint32 H
 			return true;
 		}
 		// The menu is up: a tap on the card between its tiles does nothing, a tap anywhere else closes it (and goes no further)
-		if (bMoreOpen)
+		if (bMoreOpen || bQuitAsk)
 		{
-			if (!(MoreCard.bIsValid && MoreCard.IsInsideOrOn(Loc))) bMoreOpen = false;
+			if (!(MoreCard.bIsValid && MoreCard.IsInsideOrOn(Loc))) bMoreOpen = bQuitAsk = false;
 			return true;
 		}
 		// 2. a slot of the skill bar: keys 1-8, the page tabs = G; the minimap = M (opens the big map)
@@ -933,6 +981,13 @@ namespace TouchArt
 			}
 			return true;
 		}
+		if (Id == "Quit")
+		{
+			// a power sign
+			P.Arc(C, S * 0.72f, -PI * 0.5f + 0.75f, PI * 1.5f - 0.75f, W, Col);
+			P.Line({ V(0.f, -0.92f), V(0.f, -0.12f) }, W, Col);
+			return true;
+		}
 		if (Id == "User")
 		{
 			// a person and a turn-around arrow
@@ -963,7 +1018,7 @@ void APlanetHUD::DrawTouch(const APlanetCharacter* C)
 	const FLinearColor ChipLight = Col(255, 255, 255, 0.92f), ChipLightDown = Col(214, 220, 230, 0.95f);
 
 	// ---- The stick ----
-	if (!PC->IsMoreOpen() && !(C && (C->IsClockPanelOpen() || C->GetBoard() || C->IsPhotoMode())))
+	if (!PC->IsMoreOpen() && !PC->GetMoreCard().bIsValid && !(C && (C->IsClockPanelOpen() || C->GetBoard() || C->IsPhotoMode())))
 	{
 		FVector2D O, K;
 		float Rad = 0.f;
@@ -1007,6 +1062,14 @@ void APlanetHUD::DrawTouch(const APlanetCharacter* C)
 	for (int32 i = 0; i < Buttons.Num(); ++i)
 	{
 		const APlanetPlayerController::FTouchButton& B = Buttons[i];
+		if (B.bHeading && (B.Id == "QuitTitle" || B.Id == "QuitNote"))
+		{
+			const bool bTitle = B.Id == "QuitTitle";
+			const float Size = bTitle ? 21.f : 13.f;
+			const FVector2D Sz = Measure(B.Label, Size, bTitle);
+			Text(B.Label, B.Center.X, B.Center.Y - Sz.Y * 0.5f, Size, bTitle ? Ink : Col(200, 208, 222, 0.9f), bTitle, true);
+			continue;
+		}
 		if (B.bHeading)
 		{
 			const FVector2D Sz = Measure(B.Label, 12.f, true);
@@ -1037,13 +1100,16 @@ void APlanetHUD::DrawTouch(const APlanetCharacter* C)
 			// a tile: the icon above, the name under it; 用户设置 in gold
 			const bool bTileDown = PC->IsTouchButtonDown(i);
 			RoundRect(B.Center, B.Half.X, B.Half.Y, 1.8f * U, E);
-			const FLinearColor F = B.bAccent ? (bTileDown ? Col(255, 232, 170, 1.f) : Col(255, 209, 107, 0.97f)) : bTileDown ? Col(255, 255, 255, 0.30f) : Col(255, 255, 255, 0.07f);
+			const bool bDanger = B.Id == "QuitYes";
+			const FLinearColor F = bDanger ? (bTileDown ? Col(255, 130, 116, 1.f) : Col(226, 84, 72, 0.97f))
+				: B.bAccent ? (bTileDown ? Col(255, 232, 170, 1.f) : Col(255, 209, 107, 0.97f)) : bTileDown ? Col(255, 255, 255, 0.30f) : Col(255, 255, 255, 0.07f);
 			P.Fill(E, B.Center, B.Half.Y, F, F);
-			if (!B.bAccent) P.Stroke(E, 1.f * S, Col(255, 255, 255, bTileDown ? 0.8f : 0.16f));
+			if (!B.bAccent && !bDanger) P.Stroke(E, 1.f * S, Col(255, 255, 255, bTileDown ? 0.8f : 0.16f));
 			const FLinearColor Glyph = B.bAccent ? Dark : Ink;
-			Icon(P, B.Id, B.Label, FVector2D(B.Center.X, B.Center.Y - B.Half.Y * 0.26f), B.Half.Y * 0.4f, Glyph);
+			const bool bIcon = Icon(P, B.Id, B.Label, FVector2D(B.Center.X, B.Center.Y - B.Half.Y * 0.26f), B.Half.Y * 0.4f, Glyph);
 			P.Flush();
-			Text(B.Label, B.Center.X, B.Center.Y + B.Half.Y * 0.32f, 14.f, Glyph, true, true);
+			if (bIcon) Text(B.Label, B.Center.X, B.Center.Y + B.Half.Y * 0.32f, 14.f, Glyph, true, true);
+			else Text(B.Label, B.Center.X, B.Center.Y - Measure(B.Label, 17.f, true).Y * 0.5f, 17.f, Glyph, true, true);
 			continue;
 		}
 		if (B.bLabel)

@@ -3,6 +3,7 @@
 // (accounts and where things are kept: PlanetUser.h).
 
 #include "PlanetCharacter.h"
+#include "PlanetLoading.h"
 #include "PlanetAudio.h"
 #include "PlanetPlayerController.h"
 #include "PlanetUser.h"
@@ -223,6 +224,7 @@ void APlanetCharacter::ReloadForUser()
 	// the input back first
 	if (APlayerController* PC = Cast<APlayerController>(Controller)) PC->SetInputMode(FInputModeGameOnly());
 	UE_LOG(LogTemp, Log, TEXT("TinyPlanet: building the level again for %s"), PlanetUser::IsLoggedIn() ? TEXT("whoever just logged in") : TEXT("the login screen"));
+	PlanetLoading::ShowForNextLoad();   // the loading screen covers the rebuild
 	UGameplayStatics::OpenLevel(this, FName(*UGameplayStatics::GetCurrentLevelName(this, true)));
 }
 

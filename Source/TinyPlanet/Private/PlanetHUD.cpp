@@ -1,4 +1,6 @@
 #include "PlanetHUD.h"
+#include "PlanetLoading.h"
+#include "PlanetUser.h"
 #include "PlanetPlayerController.h"
 #include "PlanetVehicle.h"
 #include "PlanetCharacter.h"
@@ -101,6 +103,12 @@ void APlanetHUD::DrawHUD()
 	BarHits.Reset();
 	APlanetWorld* Planet = FindPlanet();
 	const APlanetCharacter* C = Cast<APlanetCharacter>(GetOwningPawn());
+	// The way in: nothing but the dive (and the sky of the loading screen lifting off it) until it has nearly landed
+	if (C && C->IsIntroPlaying() && C->GetIntro() < 0.8f)
+	{
+		DrawIntro(C);
+		return;
+	}
 	if (C && C->IsMapOpen() && Planet)
 	{
 		DrawMap(Planet, C);
@@ -1160,6 +1168,33 @@ void APlanetHUD::Diamond(const FVector2D& P, float R, const FLinearColor& Fill, 
 	FCanvasNGonItem Inner(P, FVector2D(R, R), 4, Fill);
 	Inner.BlendMode = SE_BLEND_Translucent;
 	Canvas->DrawItem(Inner);
+}
+
+void APlanetHUD::DrawIntro(const APlanetCharacter* C)
+{
+	const float T = C->GetIntro();
+	const float Sky = 1.f - FMath::SmoothStep(0.f, 0.14f, T);
+	if (Sky > 0.f)
+	{
+		FLinearColor Col = PlanetLoading::SkyBottom();
+		Col.A = Sky;
+		Rect(0.f, 0.f, Canvas->ClipX, Canvas->ClipY, Col);
+	}
+	const float Words = 1.f - FMath::SmoothStep(0.4f, 0.68f, T);
+	if (Words <= 0.f) return;
+	const float CX = Canvas->ClipX * 0.5f, Y = Canvas->ClipY * 0.14f;
+	const FLinearColor Shadow(0.f, 0.f, 0.f, 0.45f * Words);
+	Text(TEXT("TINY PLANET"), CX + 2.f * S, Y + 2.f * S, 34.f, Shadow, true, true);
+	Text(TEXT("TINY PLANET"), CX, Y, 34.f, FLinearColor(1.f, 0.95f, 0.86f, Words), true, true);
+	const FString Name = PlanetUser::GetName();
+	if (!Name.IsEmpty())
+	{
+		const FString Sub = FString::Printf(TEXT("%s 的星球"), *Name);
+		Text(Sub, CX + 1.5f * S, Y + 52.f * S + 1.5f * S, 17.f, Shadow, true, true);
+		Text(Sub, CX, Y + 52.f * S, 17.f, FLinearColor(1.f, 0.85f, 0.55f, Words), true, true);
+	}
+	const TCHAR* Hint = bTouch ? TEXT("点一下屏幕跳过") : TEXT("点鼠标或按空格跳过");
+	Text(Hint, CX, Canvas->ClipY - 46.f * S, 12.f, FLinearColor(1.f, 1.f, 1.f, 0.6f * Words), false, true);
 }
 
 void APlanetHUD::DrawFade(const APlanetCharacter* C)

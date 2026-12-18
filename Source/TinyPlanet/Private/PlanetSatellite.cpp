@@ -3,6 +3,7 @@
 // ground, rocks and glowing decor, but no sun, sky, clock or look of its own. The home planet's sun lights them all,
 // and the home planet moves its atmosphere over to whichever planet the camera is nearest (tinted per theme).
 
+#include "PlanetLoading.h"
 #include "PlanetWorld.h"
 #include "PlanetRocket.h"
 #include "LowPolyMeshBuilder.h"
@@ -396,6 +397,7 @@ FLinearColor APlanetWorld::SatColorAt(const FVector& D, float H, float Slope) co
 
 void APlanetWorld::GenerateSatellite()
 {
+	PlanetLoading::SetStage(TEXT("造邻居星球"), 0.9f); 
 	using namespace PlanetSatDetail;
 	const FSatTheme& Th = ThemeOf(SatKind);
 	EnsureGeneratedComponents();

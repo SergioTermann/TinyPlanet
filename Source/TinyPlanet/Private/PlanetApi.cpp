@@ -25,6 +25,7 @@
 #include "PlanetWaypoint.h"
 #include "PlanetWorld.h"
 #include "PlanetGod.h"
+#include "PlanetLoading.h"
 #include "Components/CapsuleComponent.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
@@ -2774,6 +2775,24 @@ const TArray<FPlanetApi::FCommand>& FPlanetApi::Commands()
 		C.Out->SetStringField(TEXT("message"), Msg);
 		if (!bOk) return C.Fail(Msg);
 		C.Out->SetNumberField(TEXT("seed"), PlanetUser::GetSeed());
+		return true;
+	});
+	Add(TEXT("loading_preview"), G, TEXT("show"), TEXT("show? stage? progress?"),
+		TEXT("把加载画面（进游戏、登录、换人时那张）盖在正在运行的游戏上看看：show=true/false，stage=显示的步骤文字，progress=0..1 进度"), [](FCtx& C)
+	{
+		const bool bShow = C.Bool(TEXT("show"), true);
+		if (C.Has(TEXT("stage")) || C.Has(TEXT("progress"))) PlanetLoading::SetStage(C.Str(TEXT("stage")), float(C.Num(TEXT("progress"), 0.5)));
+		PlanetLoading::Preview(bShow);
+		C.Out->SetBoolField(TEXT("shown"), bShow);
+		return true;
+	});
+	Add(TEXT("intro"), G, TEXT(""), TEXT("play? at?"),
+		TEXT("进游戏的开场动画（镜头从太空俯冲到你身后）：play=true 再播一遍；at=0..1 停在那一刻看（负数恢复播放）；返回 playing 和进度 t（0..1）"), [](FCtx& C)
+	{
+		if (C.Bool(TEXT("play"), false)) C.Me->ReplayIntro();
+		if (C.Has(TEXT("at"))) C.Me->HoldIntro(float(C.Num(TEXT("at"), -1.0)));
+		C.Out->SetBoolField(TEXT("playing"), C.Me->IsIntroPlaying() || C.Me->GetIntro() < 0.f);
+		C.Out->SetNumberField(TEXT("t"), C.Me->GetIntro());
 		return true;
 	});
 	Add(TEXT("logout"), G, TEXT(""), TEXT(""), TEXT("退出登录、回到登录界面（等于 U / 菜单 → 换人），关卡会重建"), [](FCtx& C)

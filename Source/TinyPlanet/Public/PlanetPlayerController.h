@@ -85,6 +85,7 @@ private:
 	TMap<uint32, FFinger> Fingers;
 	TArray<FTouchButton> TouchButtons;
 	bool bMoreOpen = false;
+	bool bQuitAsk = false;    // 菜单 → 退出游戏 asks first: "退出" / "取消"
 	FBox2D MoreCard = FBox2D(ForceInit);
 	FVector2D StickOrigin = FVector2D::ZeroVector, StickKnob = FVector2D::ZeroVector;
 	float StickRadius = 60.f;
