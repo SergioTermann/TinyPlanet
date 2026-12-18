@@ -38,10 +38,17 @@ namespace PlanetGod
 	/** The keyword reader (no network): common requests in Chinese. False = it didn't understand. */
 	bool ParseOffline(const FString& Say, FAnswer& Out);
 
-	/** The API key: ANTHROPIC_API_KEY, else the one saved in the game settings ([TinyPlanet.God] ApiKey). */
+	/** The API key: the one saved in the game settings ([TinyPlanet.God] ApiKey, per player), else ANTHROPIC_API_KEY,
+	 *  else SILICONFLOW_API_KEY. An sk-ant- key talks to Claude; any other talks to SiliconFlow (硅基流动) through the
+	 *  OpenAI-style chat/completions API (or whatever SiliconFlowUrl points at). */
 	FString GetApiKey();
 	void SetApiKey(const FString& Key);
 	bool HasApiKey();
+	/** Does this look like an API key someone pasted (sk-..., no spaces)? */
+	bool LooksLikeKey(const FString& Text);
+	/** "Claude" or "硅基流动": who the current key talks to. */
+	FString GetProviderName();
+	/** The model for the current key: [TinyPlanet.God] Model (Claude) or SiliconFlowModel. */
 	FString GetModel();
 
 	/** "#rrggbb" or a colour word -> linear colour; false if neither. */

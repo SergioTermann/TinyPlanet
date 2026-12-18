@@ -81,7 +81,7 @@ void APlanetCharacter::OpenGod()
 	{
 		GodLine(PlanetGod::HasApiKey()
 			? TEXT("世界：我在听。想让这里变成什么样？")
-			: TEXT("世界：我在听。（还没有 Claude 的钥匙，现在只认得简单的说法；把 sk-ant- 开头的 API key 粘进来发送，我就能听懂更多）"));
+			: TEXT("世界：我在听。（还没有大模型的钥匙，现在只认得简单的说法；把 API key 粘进来发送——硅基流动的 sk- 或 Claude 的 sk-ant- 都行——我就能听懂更多）"));
 	}
 
 	TWeakObjectPtr<APlanetCharacter> WeakMe = this;
@@ -127,7 +127,7 @@ void APlanetCharacter::OpenGod()
 						.Text_Lambda([WeakMe]()
 						{
 							const APlanetCharacter* Me = WeakMe.Get();
-							const FString Who = PlanetGod::HasApiKey() ? FString::Printf(TEXT("Claude（%s）在听"), *PlanetGod::GetModel()) : FString(TEXT("离线：只认简单的说法"));
+							const FString Who = PlanetGod::HasApiKey() ? FString::Printf(TEXT("%s（%s）在听"), *PlanetGod::GetProviderName(), *PlanetGod::GetModel()) : FString(TEXT("离线：只认简单的说法"));
 							return FText::FromString(FString::Printf(TEXT("许愿 · %s · %s%s"), *PlanetUser::GetName(), *Who, Me && Me->bGodBusy ? TEXT(" · 世界在想……") : TEXT("")));
 						})
 						.Font(FCoreStyle::GetDefaultFontStyle(TEXT("Bold"), 13))
@@ -276,16 +276,16 @@ void APlanetCharacter::GodSay(const FString& InSay, bool bForceOffline)
 	const FString Say = InSay.TrimStartAndEnd();
 	if (Say.IsEmpty()) return;
 	// The key: kept in the game settings on this device only, never shown again
-	if (Say.StartsWith(TEXT("sk-ant-")))
+	if (PlanetGod::LooksLikeKey(Say))
 	{
 		PlanetGod::SetApiKey(Say);
-		GodLine(TEXT("世界：钥匙收好了。现在我能听懂你更多的话。"));
+		GodLine(FString::Printf(TEXT("世界：钥匙收好了（%s，%s）。现在我能听懂你更多的话。"), *PlanetGod::GetProviderName(), *PlanetGod::GetModel()));
 		return;
 	}
 	if (Say == TEXT("清除钥匙") || Say == TEXT("删除钥匙") || Say == TEXT("忘掉钥匙"))
 	{
 		PlanetGod::SetApiKey(FString());
-		GodLine(PlanetGod::HasApiKey() ? TEXT("世界：存的钥匙删了（环境变量 ANTHROPIC_API_KEY 里还有一把）。") : TEXT("世界：钥匙删了，我只认得简单的说法了。"));
+		GodLine(PlanetGod::HasApiKey() ? TEXT("世界：存的钥匙删了（环境变量里还有一把）。") : TEXT("世界：钥匙删了，我只认得简单的说法了。"));
 		return;
 	}
 	if (bGodBusy)

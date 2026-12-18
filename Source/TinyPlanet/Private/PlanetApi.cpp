@@ -2647,13 +2647,13 @@ const TArray<FPlanetApi::FCommand>& FPlanetApi::Commands()
 		return true;
 	});
 	Add(TEXT("god"), G, TEXT("say"), TEXT("say? offline? open?"),
-		TEXT("和世界对话（等于在 Y / 对话 框里说话）：say=要说的话，offline=true 不用 Claude、只用关键词理解；open=true/false 打开或收起对话框。Claude 的回答是异步的，用 god_state 看结果"), [](FCtx& C)
+		TEXT("和世界对话（等于在 Y / 对话 框里说话）：say=要说的话，offline=true 不用大模型、只用关键词理解；open=true/false 打开或收起对话框。大模型（Claude 或硅基流动）的回答是异步的，用 god_state 看结果"), [](FCtx& C)
 	{
 		if (C.Has(TEXT("open")) && C.Bool(TEXT("open"), true) != C.Me->IsGodOpen()) C.Me->ToggleGod();
 		const FString Say = C.Str(TEXT("say"));
 		if (!Say.IsEmpty())
 		{
-			if (Say.StartsWith(TEXT("sk-ant-"))) return C.Fail(TEXT("钥匙请在游戏的对话框里自己输入，不经过 API"));
+			if (PlanetGod::LooksLikeKey(Say) || Say.StartsWith(TEXT("sk-"))) return C.Fail(TEXT("钥匙请在游戏的对话框里自己输入，不经过 API"));
 			C.Me->GodSay(Say, C.Bool(TEXT("offline"), false));
 		}
 		C.Out->SetBoolField(TEXT("busy"), C.Me->IsGodBusy());
@@ -2661,11 +2661,12 @@ const TArray<FPlanetApi::FCommand>& FPlanetApi::Commands()
 		C.Out->SetStringField(TEXT("last"), Lines.Num() ? Lines.Last() : FString());
 		return true;
 	});
-	Add(TEXT("god_state"), G, TEXT(""), TEXT("lines?"), TEXT("和世界对话的状态：最近的对话、是否在等 Claude、有没有钥匙（只说有没有）、存下来的改动"), [](FCtx& C)
+	Add(TEXT("god_state"), G, TEXT(""), TEXT("lines?"), TEXT("和世界对话的状态：最近的对话、是否在等大模型、有没有钥匙（只说有没有）、用的哪家和哪个模型、存下来的改动"), [](FCtx& C)
 	{
 		C.Out->SetBoolField(TEXT("open"), C.Me->IsGodOpen());
 		C.Out->SetBoolField(TEXT("busy"), C.Me->IsGodBusy());
 		C.Out->SetBoolField(TEXT("has_key"), PlanetGod::HasApiKey());
+		C.Out->SetStringField(TEXT("provider"), PlanetGod::HasApiKey() ? PlanetGod::GetProviderName() : FString(TEXT("offline")));
 		C.Out->SetStringField(TEXT("model"), PlanetGod::GetModel());
 		const TArray<FString>& Lines = C.Me->GetGodLines();
 		TArray<TSharedPtr<FJsonValue>> Arr;

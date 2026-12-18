@@ -1,5 +1,6 @@
 // Understanding what you say to the world (see PlanetGod.h): Claude through the Messages API with a structured
-// (JSON schema) answer, or a small keyword reader when there is no key or no network.
+// (JSON schema) answer, SiliconFlow (硅基流动) through the OpenAI-style chat/completions API in JSON mode, or a
+// small keyword reader when there is no key or no network.
 
 #include "PlanetGod.h"
 #include "PlanetUser.h"
@@ -87,6 +88,32 @@ namespace PlanetGodDetail
 		TSharedRef<TJsonReader<TCHAR>> R = TJsonReaderFactory<TCHAR>::Create(S);
 		if (!FJsonSerializer::Deserialize(R, O)) return nullptr;
 		return O;
+	}
+
+	static const TCHAR* ClaudeUrl = TEXT("https://api.anthropic.com/v1/messages");
+	static const TCHAR* ClaudeModel = TEXT("claude-opus-5-5");
+	static const TCHAR* SiliconFlowUrl = TEXT("https://api.siliconflow.cn/v1/chat/completions");
+	static const TCHAR* SiliconFlowModel = TEXT("deepseek-ai/DeepSeek-V3.2");
+
+	static bool IsClaudeKey(const FString& Key) { return Key.StartsWith(TEXT("sk-ant-")); }
+
+	/** A setting from [TinyPlanet.God], or Default when it is missing or empty. */
+	static FString Setting(const TCHAR* Name, const TCHAR* Default)
+	{
+		FString V;
+		if (GConfig) GConfig->GetString(Section, Name, V, GGameUserSettingsIni);
+		V.TrimStartAndEndInline();
+		return V.IsEmpty() ? FString(Default) : V;
+	}
+
+	/** The JSON object out of a chat answer: past any <think> part, without ```json fences or words around it. */
+	static FString JsonPart(FString S)
+	{
+		const int32 Think = S.Find(TEXT("</think>"));
+		if (Think != INDEX_NONE) S.RightChopInline(Think + 8);
+		const int32 A = S.Find(TEXT("{"));
+		const int32 B = S.Find(TEXT("}"), ESearchCase::CaseSensitive, ESearchDir::FromEnd);
+		return A != INDEX_NONE && B > A ? S.Mid(A, B - A + 1) : S;
 	}
 
 	static bool ActionsFromJson(const TSharedPtr<FJsonObject>& Root, PlanetGod::FAnswer& Out)
@@ -236,9 +263,27 @@ namespace PlanetGod
 
 	FString GetApiKey()
 	{
-		FString Key = FPlatformMisc::GetEnvironmentVariable(TEXT("ANTHROPIC_API_KEY"));
-		if (Key.IsEmpty() && GConfig) GConfig->GetString(*PlanetUser::Section(Section), TEXT("ApiKey"), Key, GGameUserSettingsIni);
-		return Key.TrimStartAndEnd();
+		// The key pasted into the wish box wins: it is this player's own choice
+		FString Key;
+		if (GConfig) GConfig->GetString(*PlanetUser::Section(Section), TEXT("ApiKey"), Key, GGameUserSettingsIni);
+		Key.TrimStartAndEndInline();
+		if (Key.IsEmpty()) Key = FPlatformMisc::GetEnvironmentVariable(TEXT("ANTHROPIC_API_KEY")).TrimStartAndEnd();
+		if (Key.IsEmpty()) Key = FPlatformMisc::GetEnvironmentVariable(TEXT("SILICONFLOW_API_KEY")).TrimStartAndEnd();
+		return Key;
+	}
+
+	bool LooksLikeKey(const FString& Text)
+	{
+		const FString T = Text.TrimStartAndEnd();
+		if (!T.StartsWith(TEXT("sk-")) || T.Len() < 20) return false;
+		for (const TCHAR C : T) if (FChar::IsWhitespace(C) || C > 127) return false;
+		return true;
+	}
+
+	FString GetProviderName()
+	{
+		const FString Key = GetApiKey();
+		return Key.IsEmpty() || IsClaudeKey(Key) ? FString(TEXT("Claude")) : FString(TEXT("硅基流动"));
 	}
 
 	void SetApiKey(const FString& Key)
@@ -252,16 +297,12 @@ namespace PlanetGod
 
 	FString GetModel()
 	{
-		FString M = TEXT("claude-opus-5-5");
-		if (GConfig) GConfig->GetString(Section, TEXT("Model"), M, GGameUserSettingsIni);
-		return M.IsEmpty() ? FString(TEXT("claude-opus-5-5")) : M;
+		return IsClaudeKey(GetApiKey()) || GetApiKey().IsEmpty() ? Setting(TEXT("Model"), ClaudeModel) : Setting(TEXT("SiliconFlowModel"), SiliconFlowModel);
 	}
 
 	static FString GetUrl()
 	{
-		FString U = TEXT("https://api.anthropic.com/v1/messages");
-		if (GConfig) GConfig->GetString(Section, TEXT("ApiUrl"), U, GGameUserSettingsIni);
-		return U.IsEmpty() ? FString(TEXT("https://api.anthropic.com/v1/messages")) : U;
+		return IsClaudeKey(GetApiKey()) ? Setting(TEXT("ApiUrl"), ClaudeUrl) : Setting(TEXT("SiliconFlowUrl"), SiliconFlowUrl);
 	}
 
 	bool ParseColor(const FString& In, FLinearColor& Out)
@@ -400,6 +441,113 @@ namespace PlanetGod
 		return false;
 	}
 
+	/** SiliconFlow (or any OpenAI-style chat/completions service): JSON mode, the schema spelled out in the system
+	 *  prompt. bExtras = also send response_format and enable_thinking; some models refuse one of them, so a 400
+	 *  answer is tried once more without. */
+	static void InterpretChat(const FString& Key, const FString& Say, const FString& Context, const TArray<TPair<FString, FString>>& History,
+		bool bExtras, TFunction<void(const FAnswer&)> Done)
+	{
+		const FString Model = GetModel();
+		TSharedRef<FJsonObject> Body = MakeShared<FJsonObject>();
+		Body->SetStringField(TEXT("model"), Model);
+		Body->SetNumberField(TEXT("max_tokens"), 4096);
+		Body->SetNumberField(TEXT("temperature"), 0.3);
+		Body->SetBoolField(TEXT("stream"), false);
+		if (bExtras)
+		{
+			TSharedRef<FJsonObject> Fmt = MakeShared<FJsonObject>();
+			Fmt->SetStringField(TEXT("type"), TEXT("json_object"));
+			Body->SetObjectField(TEXT("response_format"), Fmt);
+			Body->SetBoolField(TEXT("enable_thinking"), false);   // short requests: answer quickly
+		}
+		TArray<TSharedPtr<FJsonValue>> Msgs;
+		auto AddMsg = [&Msgs](const TCHAR* Role, const FString& Text)
+		{
+			TSharedRef<FJsonObject> M = MakeShared<FJsonObject>();
+			M->SetStringField(TEXT("role"), Role);
+			M->SetStringField(TEXT("content"), Text);
+			Msgs.Add(MakeShared<FJsonValueObject>(M));
+		};
+		AddMsg(TEXT("system"), FString(SystemPrompt) + TEXT("\n5. 回答必须是一个 JSON 对象（不要代码块、不要别的文字），符合这个 JSON Schema：\n") + SchemaJson);
+		for (const TPair<FString, FString>& H : History)
+		{
+			AddMsg(TEXT("user"), H.Key);
+			AddMsg(TEXT("assistant"), H.Value);
+		}
+		AddMsg(TEXT("user"), FString::Printf(TEXT("[场景]\n%s\n[玩家说]\n%s"), *Context, *Say));
+		Body->SetArrayField(TEXT("messages"), Msgs);
+
+		TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Req = FHttpModule::Get().CreateRequest();
+		Req->SetURL(GetUrl());
+		Req->SetVerb(TEXT("POST"));
+		Req->SetHeader(TEXT("content-type"), TEXT("application/json"));
+		Req->SetHeader(TEXT("authorization"), TEXT("Bearer ") + Key);
+		Req->SetContentAsString(ToJson(Body));
+		Req->SetTimeout(90.f);
+		Req->OnProcessRequestComplete().BindLambda([Done, Key, Say, Context, History, bExtras](FHttpRequestPtr, FHttpResponsePtr Resp, bool bConnected)
+		{
+			FAnswer A;
+			A.Source = TEXT("siliconflow");
+			if (!bConnected || !Resp.IsValid())
+			{
+				if (ParseOffline(Say, A))
+				{
+					A.Reply = TEXT("（连不上硅基流动，用简单的方式理解了你的话）") + A.Reply;
+					Done(A);
+					return;
+				}
+				A.Reply = TEXT("我听不见远方的声音（连不上硅基流动，检查一下网络）。");
+				Done(A);
+				return;
+			}
+			const int32 Code = Resp->GetResponseCode();
+			const TSharedPtr<FJsonObject> Root = FromJson(Resp->GetContentAsString());
+			if (Code == 400 && bExtras)
+			{
+				UE_LOG(LogTemp, Log, TEXT("[God] SiliconFlow 400 with JSON mode, trying without: %s"), *Resp->GetContentAsString().Left(300));
+				InterpretChat(Key, Say, Context, History, false, Done);
+				return;
+			}
+			if (Code != 200 || !Root.IsValid())
+			{
+				// {"error": {"message": ...}} (OpenAI style) or {"code": 20015, "message": ...} (SiliconFlow)
+				FString Msg;
+				const TSharedPtr<FJsonObject>* Err = nullptr;
+				if (Root.IsValid() && Root->TryGetObjectField(TEXT("error"), Err)) (*Err)->TryGetStringField(TEXT("message"), Msg);
+				if (Msg.IsEmpty() && Root.IsValid()) Root->TryGetStringField(TEXT("message"), Msg);
+				A.Reply = Code == 401 ? TEXT("钥匙不对（硅基流动拒绝了这把 API key）。说「清除钥匙」可以删掉它。")
+					: Code == 402 || Code == 403 ? FString::Printf(TEXT("硅基流动不让用（HTTP %d%s%s）——看看账户余额，或者这个模型要不要实名。"), Code, Msg.IsEmpty() ? TEXT("") : TEXT("："), *Msg.Left(120))
+					: Code == 429 ? FString(TEXT("说得太快了（硅基流动限流），等几秒再说。"))
+					: FString::Printf(TEXT("我没能想清楚（硅基流动回了 HTTP %d%s%s）。"), Code, Msg.IsEmpty() ? TEXT("") : TEXT("："), *Msg.Left(160));
+				UE_LOG(LogTemp, Warning, TEXT("[God] HTTP %d: %s"), Code, *Resp->GetContentAsString().Left(600));
+				Done(A);
+				return;
+			}
+			FString Text, Finish;
+			const TArray<TSharedPtr<FJsonValue>>* Choices = nullptr;
+			if (Root->TryGetArrayField(TEXT("choices"), Choices) && Choices->Num() > 0)
+			{
+				const TSharedPtr<FJsonObject>* C = nullptr;
+				const TSharedPtr<FJsonObject>* M = nullptr;
+				if ((*Choices)[0].IsValid() && (*Choices)[0]->TryGetObject(C))
+				{
+					(*C)->TryGetStringField(TEXT("finish_reason"), Finish);
+					if ((*C)->TryGetObjectField(TEXT("message"), M)) (*M)->TryGetStringField(TEXT("content"), Text);
+				}
+			}
+			if (!ActionsFromJson(FromJson(JsonPart(Text)), A))
+			{
+				A.Reply = Finish == TEXT("length") ? TEXT("我想得太久，没想完。换个简单点的说法？") : TEXT("我没想明白，再说一次？");
+				UE_LOG(LogTemp, Warning, TEXT("[God] unreadable answer (%s): %s"), *Finish, *Text.Left(600));
+				Done(A);
+				return;
+			}
+			A.bOk = true;
+			Done(A);
+		});
+		Req->ProcessRequest();
+	}
+
 	void Interpret(const FString& Say, const FString& Context, const TArray<TPair<FString, FString>>& History, bool bForceOffline,
 		TFunction<void(const FAnswer&)> Done)
 	{
@@ -411,10 +559,16 @@ namespace PlanetGod
 			{
 				A.bOk = false;
 				A.Reply = Key.IsEmpty()
-					? TEXT("我没听懂。（还没有 Claude 的钥匙，现在只认得简单的说法：种树、放石头、堆座山、挖个湖、清掉这里的树、变成傍晚、撤销……）")
+					? TEXT("我没听懂。（还没有大模型的钥匙，现在只认得简单的说法：种树、放石头、堆座山、挖个湖、清掉这里的树、变成傍晚、撤销……）")
 					: TEXT("我没听懂，换个说法试试？");
 			}
 			Done(A);
+			return;
+		}
+
+		if (!IsClaudeKey(Key))
+		{
+			InterpretChat(Key, Say, Context, History, true, Done);
 			return;
 		}
 

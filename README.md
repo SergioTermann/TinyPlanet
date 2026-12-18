@@ -568,7 +568,7 @@
 
 - **名字就是星球**：每个名字对应一颗自己的星球（地形、海岸、水道、花草都不一样），同一个名字在电脑和手机上是同一颗星球。
   星球从 206 颗事先造出来检查过的里面按名字挑：别墅、码头都在，水道把所有的水连成一片，船开得出去。
-- **你的东西只属于你**：备忘屏和各块板子上写的字、便签、照片、物品记住的事、许愿改过的地方、Claude 的钥匙、点亮的传送塔、
+- **你的东西只属于你**：备忘屏和各块板子上写的字、便签、照片、物品记住的事、许愿改过的地方、大模型的钥匙、点亮的传送塔、
   画风和世界时钟选的城市，都按账号分开存（文件在 `Saved/Users/<编号>/`，设置在 `GameUserSettings.ini` 里带 `.u_<编号>` 的小节），
   别的名字登录看不到。音量是这台设备共用的。
 - **密码**：不填的话下次打开直接进你的星球；填了的话每次打开都要输。没设密码的账号登录时填一个，就从此要密码。
@@ -589,17 +589,23 @@ API：`user` 看谁登录了，`login name=… password=…`，`logout`。
   切换卡通 / 写实画风；撤销上一次。
 - **在哪里**：说"这里 / 脚下"是你站的地方，"那里 / 前面"是准星对着的地方，"往前 20 米、往左 10 米"是相对你的位置，
   也可以说"家门口""码头"或传送塔的名字。别墅、码头、传送塔、火箭站、空中平台附近的地形不会被改动，水道里不会堆出山挡住船。
-- **怎么理解你的话**：有 Claude 的 API key 时，你的话连同一段场景描述（你的经纬度、准星对着的地面、附近的地名和距离、当前时间和画风、
+- **怎么理解你的话**：有大模型的 API key（Claude 或硅基流动）时，你的话连同一段场景描述（你的经纬度、准星对着的地面、附近的地名和距离、当前时间和画风、
   之前让世界做过的事）发给 Claude（默认 `claude-opus-5-5`，effort 设为 low，用 JSON schema 约束回答格式；开着服务端
-  fallback，被拒绝时换模型回答），它把一句话拆成几条编辑指令，游戏再在对应的位置执行。没有 key 或连不上网时，用一个关键词解析器理解常见说法
+  fallback，被拒绝时换模型回答），或者发给硅基流动（OpenAI 格式的 `chat/completions`，默认 `deepseek-ai/DeepSeek-V3.2`，
+  JSON 模式、关掉思考，schema 写在系统提示里；模型不支持这两个参数、回 400 时自动去掉再问一次），
+  它把一句话拆成几条编辑指令，游戏再在对应的位置执行。没有 key 或连不上网时，用一个关键词解析器理解常见说法
   （"在我前面种一片松树""往左 20 米堆一座小山""往后挖个湖""这里放两盏路灯""变成傍晚""撤销"）。
-- **钥匙**：在对话框里直接粘贴 `sk-ant-` 开头的 key 发送，它只存在这台设备的 `Saved/Config/.../GameUserSettings.ini`（`[TinyPlanet.God.u_<编号>] ApiKey`，每个账号一把），
-  不会显示出来，也不在仓库里；说"清除钥匙"删掉。电脑上也可以用环境变量 `ANTHROPIC_API_KEY`。`[TinyPlanet.God]` 里 `Model=` 可以换模型。
+- **钥匙**：在对话框里直接粘贴 key 发送：`sk-ant-` 开头的走 Claude，其他 `sk-` 开头的走硅基流动。它只存在这台设备的
+  `Saved/Config/.../GameUserSettings.ini`（`[TinyPlanet.God.u_<编号>] ApiKey`，每个账号一把），不会显示出来，也不在仓库里；说"清除钥匙"删掉。
+  对话框标题会显示现在用的是哪家、哪个模型。电脑上也可以用环境变量 `ANTHROPIC_API_KEY` 或 `SILICONFLOW_API_KEY`（对话框里存的钥匙优先）。
+  `[TinyPlanet.God]` 里 `Model=` 换 Claude 的模型，`SiliconFlowModel=` 换硅基流动的模型（例如 `Qwen/Qwen3-32B`），
+  `ApiUrl=` / `SiliconFlowUrl=` 换地址（国际站是 `"https://api.siliconflow.com/v1/chat/completions"`）——地址要加双引号，
+  否则 UE 读 ini 时会把 `//` 后面当注释截掉。
   手机上用键盘自带的麦克风就能直接说话。
 - **会存档**：所有改动按"说的每一句"分批存在 `Saved/Users/<编号>/GodEdits.json`，下次打开游戏时在生成好的星球上重放（树、石头随地面一起升降，
   淹进水里的树会消失）；"撤销"去掉最近一批，从原样的星球重新放一遍。
 
-代码在 `PlanetGod.cpp`（理解：Claude 请求和关键词解析）、`PlanetGodWorld.cpp`（星球上的改动、存档和重放）、`PlanetGodPanel.cpp`（对话框、把指令落到具体位置）。
+代码在 `PlanetGod.cpp`（理解：Claude / 硅基流动请求和关键词解析）、`PlanetGodWorld.cpp`（星球上的改动、存档和重放）、`PlanetGodPanel.cpp`（对话框、把指令落到具体位置）。
 API：`god say=... offline?` 说一句话，`god_state` 看对话和存下来的改动。
 
 ## 声音
@@ -807,7 +813,7 @@ xcrun devicectl device install app --device <iPhone 的 UDID> Binaries/IOS/TinyP
 - `PlanetActions` —— 技能栏动作页：冲刺（定时速度、撞墙即停、灰尘）、拾取（准星或身边最近的小物件）、背包（收进 / 取出 / 互换，`APlanetProp::SetStashed` 把物件藏起来并关掉物理）、放下、丢掉、跳跃、使用。
 - `PlanetDaily` —— 技能栏生活页：技能表、联系人和通话台词、日程、文档内容；手机 / 咖啡杯 / 笔记本电脑 / 扫帚的代码建模，每项的双臂 IK 姿势和头部动作，电脑屏幕的渲染目标（打字的文档），拍照存图和缩略图，便签的贴 / 撕 / 保存，蒸汽和灰尘的小粒子池，今天的统计。
 - `PlanetUser` / `PlanetLogin.cpp` —— 登录：账号（`Saved/Users/Accounts.json`，密码加盐哈希）、名字到星球 seed（从检查过的一批 seed 里按名字挑）、每个人的存档文件夹和设置小节、第一次登录接收旧存档；登录界面（Slate）、换人、为新登录的人重建关卡。
-- `PlanetGod` —— 许愿（和世界对话）：`PlanetGod.cpp` 把一句话变成编辑指令（Claude Messages API + JSON schema，或关键词解析）；`PlanetGodWorld.cpp` 是星球上的改动（叠在 `HeightAt` 上的平滑地形起伏、避开建筑的遮罩、用实例化网格放的树 / 石头 / 方块 / 路灯 / 小屋、清除）以及存档、重放和撤销；`PlanetGodPanel.cpp` 是对话框（Slate）、把"这里 / 前面 / 地名 / 往前 N 米"落到星球上的方向，和发给 Claude 的场景描述。
+- `PlanetGod` —— 许愿（和世界对话）：`PlanetGod.cpp` 把一句话变成编辑指令（Claude Messages API + JSON schema，硅基流动 chat/completions + JSON 模式，或关键词解析）；`PlanetGodWorld.cpp` 是星球上的改动（叠在 `HeightAt` 上的平滑地形起伏、避开建筑的遮罩、用实例化网格放的树 / 石头 / 方块 / 路灯 / 小屋、清除）以及存档、重放和撤销；`PlanetGodPanel.cpp` 是对话框（Slate）、把"这里 / 前面 / 地名 / 往前 N 米"落到星球上的方向，和发给 Claude 的场景描述。
 - `PlanetClock` —— 世界时钟：城市表（经纬度、时区、夏令时规则）、当地时间和太阳高度计算。
 - `PlanetFont.h` —— 运行时字体（引擎默认字体 + 中文回退字体），HUD 和电视 / 板子上的中文都用它。
 - `LowPolyMeshBuilder` —— 运行时用 MeshDescription 拼出静态网格（树、草、花、小石子、云……），不需要任何模型资产；支持逐顶点法线、UV 和多材质分段（树干 / 树叶）。

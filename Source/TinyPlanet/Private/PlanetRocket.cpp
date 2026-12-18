@@ -361,7 +361,7 @@ void APlanetRocketStation::DrawScreen()
 	UKismetRenderingLibrary::BeginDrawCanvasToRenderTarget(this, ScreenRT, C, Size, Ctx);
 	if (!C) return;
 	const float W = Size.X, H = Size.Y;
-	const FLinearColor InkC(0.94f, 0.97f, 1.f), Soft(0.65f, 0.76f, 0.88f), Warm(1.f, 0.62f, 0.3f), Ok(0.45f, 0.95f, 0.6f);
+	const FLinearColor InkC(0.94f, 0.97f, 1.f), SoftC(0.65f, 0.76f, 0.88f), Warm(1.f, 0.62f, 0.3f), Ok(0.45f, 0.95f, 0.6f);
 	RkFill(C, FVector2D(0.f, 0.f), Size, FLinearColor(0.035f, 0.05f, 0.09f, 1.f));
 	RkFill(C, FVector2D(0.f, 0.f), FVector2D(W, 74.f), FLinearColor(0.85f, 0.32f, 0.14f, 1.f));
 	RkText(C, FVector2D(28.f, 14.f), GetStationName(), RkFont(34.f, true), FLinearColor::White);
@@ -371,18 +371,18 @@ void APlanetRocketStation::DrawScreen()
 	{
 		const APlanetRocketStation* O = Rk->GetDestination() == this ? Rk->GetStation() : Rk->GetDestination();
 		const float Km = O ? FVector::Dist(GetActorLocation(), O->GetActorLocation()) / 100000.f : 0.f;
-		RkText(C, FVector2D(28.f, 96.f), FString::Printf(TEXT("航线  %s  %.1f 公里"), Rk->GetDestination() == this ? TEXT("←") : TEXT("→"), Km), RkFont(26.f), Soft);
+		RkText(C, FVector2D(28.f, 96.f), FString::Printf(TEXT("航线  %s  %.1f 公里"), Rk->GetDestination() == this ? TEXT("←") : TEXT("→"), Km), RkFont(26.f), SoftC);
 	}
 	else
 	{
 		FString List;
 		for (const APlanetRocketStation* O : Destinations()) if (O && O->GetPlanet()) List += (List.IsEmpty() ? TEXT("") : TEXT(" · ")) + O->GetPlanet()->GetPlanetName();
-		RkText(C, FVector2D(28.f, 96.f), FString::Printf(TEXT("可去：%s"), *List), RkFont(24.f), Soft);
+		RkText(C, FVector2D(28.f, 96.f), FString::Printf(TEXT("可去：%s"), *List), RkFont(24.f), SoftC);
 	}
 
 	const APlanetRocket* R = Rocket.Get();
 	FString Status = TEXT("火箭未就位");
-	FLinearColor StatusCol = Soft;
+	FLinearColor StatusCol = SoftC;
 	FString Hint;
 	if (R)
 	{
@@ -398,7 +398,7 @@ void APlanetRocketStation::DrawScreen()
 		RkFill(C, FVector2D(28.f, 214.f), FVector2D(W - 56.f, 16.f), FLinearColor(1.f, 1.f, 1.f, 0.14f));
 		RkFill(C, FVector2D(28.f, 214.f), FVector2D((W - 56.f) * P, 16.f), FLinearColor(1.f, 0.6f, 0.25f, 1.f));
 	}
-	RkText(C, FVector2D(28.f, 256.f), TEXT("可回收火箭 · 每程 30 – 40 秒"), RkFont(24.f), Soft);
+	RkText(C, FVector2D(28.f, 256.f), TEXT("可回收火箭 · 每程 30 – 40 秒"), RkFont(24.f), SoftC);
 	if (!Hint.IsEmpty()) RkText(C, FVector2D(W * 0.5f, H - 74.f), Hint, RkFont(32.f, true), InkC, 0.5f);
 	UKismetRenderingLibrary::EndDrawCanvasToRenderTarget(this, Ctx);
 }

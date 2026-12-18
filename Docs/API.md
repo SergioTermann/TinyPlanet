@@ -127,8 +127,8 @@
 | `style` | `name? ink? ink_width? bands? step? ambient? saturation? exposure?` | 画风：name=toon（卡通：色块明暗 + 描边）或 real（写实），不给就切换，会存档。微调卡通画风（不存档）：ink 描边浓淡 0–1、ink_width 描边粗细、bands 色块强度 0–1、step 每级明暗差几档、ambient 阴影有多亮（天光强度）、saturation 色彩浓度、exposure 整体亮度（档） |
 | `sound` | `volume? mute? recent?` | 声音：volume=总音量 0–1，mute=true/false 静音，都会存档；不给参数就只看状态。返回最近播放的音效（recent 条，默认 12）和正在响的循环声（风、海浪、引擎……） |
 | `clock` | `city` | 让天空跟随某座城市的真实时间：city=城市英文名或中文名（见 cities），local = 这台电脑的时间。会存档 |
-| `god` | `say? offline? open?` | 许愿（等于在 Y / 许愿框里说话）：say=要说的话，offline=true 不用 Claude、只用关键词理解；open=true/false 打开或收起对话框。Claude 的回答是异步的，用 `god_state` 看结果。API key 只能在游戏的对话框里输入 |
-| `god_state` | `lines?` | 和世界对话的状态：最近几句对话（lines 条，默认 8）、是否在等 Claude、有没有钥匙（只说有没有）、模型、存下来的每条改动（批次、类型、位置、范围、数量、当时说的话）和路灯数 |
+| `god` | `say? offline? open?` | 许愿（等于在 Y / 许愿框里说话）：say=要说的话，offline=true 不用大模型、只用关键词理解；open=true/false 打开或收起对话框。大模型（Claude 或硅基流动）的回答是异步的，用 `god_state` 看结果。API key 只能在游戏的对话框里输入（say 以 `sk-` 开头会被拒绝） |
+| `god_state` | `lines?` | 和世界对话的状态：最近几句对话（lines 条，默认 8）、是否在等大模型、有没有钥匙（只说有没有）、provider（`Claude` / `硅基流动` / `offline`）、模型、存下来的每条改动（批次、类型、位置、范围、数量、当时说的话）和路灯数 |
 | `user` | — | 谁在玩：logged_in、名字、这个名字的星球 seed、这一局实际造的星球（planet_seed）、这台设备上的账号数、登录界面开着没有 |
 | `login` | `name password?` | 登录（等于在登录界面输入）：新名字新建账号和星球，password 可不填（给没设密码的账号填 = 设上密码）。成功后关卡为这个人重建，等 `user` 里 logged_in=true 再继续 |
 | `logout` | — | 退出登录、回到登录界面（等于 U / 更多 → 换人），关卡会重建 |
