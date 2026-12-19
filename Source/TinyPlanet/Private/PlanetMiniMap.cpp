@@ -536,6 +536,28 @@ void APlanetHUD::DrawMiniMap(APlanetWorld* Planet, const APlanetCharacter* C)
 		else if (bLit) RimPin(P, Col);
 	}
 
+	// ---- The others in the live room: a pink dot with their initial, or a pin on the rim when off the map ----
+	{
+		TArray<APlanetCharacter::FLivePlayer> Others;
+		C->GetLivePlayers(Others);
+		for (const APlanetCharacter::FLivePlayer& O : Others)
+		{
+			if (O.bMe) continue;
+			const FLinearColor Pink(1.f, 0.45f, 0.7f);
+			const FVector2D P = WorldToScreen(O.Feet);
+			if (Inside(P, 6.f * S))
+			{
+				Disc(P, 6.5f * S, FLinearColor(0.f, 0.f, 0.f, 0.7f), 16);
+				Disc(P, 5.f * S, Pink, 16);
+				Text(O.Name.Left(1), P.X, P.Y - 6.f * S, 8.f, FLinearColor::White, true, true);
+			}
+			else
+			{
+				RimPin(P, Pink);
+			}
+		}
+	}
+
 	// ---- Car and boat (when you are not in them) ----
 	auto Vehicle = [&](const AActor* V, const FLinearColor& Col, float Len, float Wid, bool bPointed)
 	{

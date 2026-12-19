@@ -2324,12 +2324,13 @@ const TArray<FPlanetApi::FCommand>& FPlanetApi::Commands()
 		C.Out->SetArrayField(TEXT("slots"), Saved);
 		return true;
 	});
-	Add(TEXT("planets"), G, TEXT("action"), TEXT("action? name? id? open?"),
+	Add(TEXT("planets"), G, TEXT("action"), TEXT("action? name? id? open? tab?"),
 		TEXT("我的星球（等于 I / 菜单 → 星球 的「我的星球」）：action=list（默认）列出这个人的所有星球和现在在哪颗；new name=… 新建一颗；go id=… 去那颗（重建关卡）；"
-			"rename name=… 给现在这颗改名；open=true/false 打开或关上星球面板"), [](FCtx& C)
+			"rename name=… 给现在这颗改名；open=true/false 打开或关上星球面板；tab=0 我的星球 1 拜访别人 2 申请 3 留言簿 4 这里的人"), [](FCtx& C)
 	{
 		if (!PlanetUser::IsLoggedIn()) return C.Fail(TEXT("先登录"));
 		if (C.Has(TEXT("open")) && C.Bool(TEXT("open"), true) != C.Me->IsPlanetsOpen()) C.Me->TogglePlanets();
+		if (C.Has(TEXT("tab"))) C.Me->SetPlanetsTab(int32(C.Num(TEXT("tab"), 0.0)));
 		const FString Action = C.Str(TEXT("action"), TEXT("list"));
 		FString Why;
 		if (Action == TEXT("new"))
@@ -2367,6 +2368,89 @@ const TArray<FPlanetApi::FCommand>& FPlanetApi::Commands()
 		C.Out->SetBoolField(TEXT("visiting"), PlanetUser::IsVisiting());
 		if (PlanetUser::IsVisiting()) C.Out->SetStringField(TEXT("visiting_owner"), PlanetUser::GetVisit().Owner);
 		C.Out->SetBoolField(TEXT("panel_open"), C.Me->IsPlanetsOpen());
+		return true;
+	});
+	Add(TEXT("live"), G, TEXT("action"), TEXT("action? text? name?"),
+		TEXT("联机房间（同一颗星球上此刻的人：主人和他同意过的访客）：action=status（默认）房间、在线的人（位置、在干什么、离你多远、开的车、"
+			"最后一次更新多久前）和最近的聊天；say text=… 说话（/挥手 这样的也行）；chat 打开 / 关上聊天框；emote name=挥手/鼓掌/比心/鞠躬/跳舞；"
+			"goto name=… 传送到 TA 身边；follow name=… 跟着 TA 走；stop 不跟了"), [](FCtx& C)
+	{
+		const FString Action = C.Str(TEXT("action"), TEXT("status"));
+		if (Action == TEXT("say"))
+		{
+			const FString Said = C.Str(TEXT("text"));
+			if (Said.TrimStartAndEnd().IsEmpty()) return C.Fail(TEXT("要 text"));
+			if (C.Me->GetLiveState() == 0) return C.Fail(TEXT("还没联机，或者不在任何房间里"));
+			C.Me->SayLive(Said);
+			C.Out->SetStringField(TEXT("sent"), Said);
+		}
+		else if (Action == TEXT("chat"))
+		{
+			if (C.Me->IsLiveChatOpen()) C.Me->CloseLiveChat();
+			else C.Me->OpenLiveChat();
+		}
+		else if (Action == TEXT("emote"))
+		{
+			const int32 E = APlanetCharacter::FindLiveEmote(C.Str(TEXT("name")));
+			if (E == INDEX_NONE) return C.Fail(TEXT("name 是 挥手/wave、鼓掌/clap、比心/heart、鞠躬/bow、跳舞/dance"));
+			if (!C.Me->StartEmote(E, true)) return C.Fail(TEXT("现在做不了（在车上、水里、空中或坐着）"));
+			C.Out->SetStringField(TEXT("emote"), APlanetCharacter::LiveEmoteWord(E));
+		}
+		else if (Action == TEXT("goto"))
+		{
+			if (!C.Me->GoToLivePlayer(C.Str(TEXT("name")))) return C.Fail(TEXT("没有这个人（看 players）"));
+		}
+		else if (Action == TEXT("follow"))
+		{
+			const FString Name = C.Str(TEXT("name"));
+			if (!C.Me->FindLivePlayer(Name)) return C.Fail(TEXT("没有这个人（看 players）"));
+			if (C.Me->GetLiveFollow() != Name) C.Me->FollowLive(Name);
+		}
+		else if (Action == TEXT("stop"))
+		{
+			C.Me->FollowLive(FString());
+		}
+		else if (Action != TEXT("status"))
+		{
+			return C.Fail(TEXT("action 是 status / say / chat / emote / goto / follow / stop"));
+		}
+		const int32 State = C.Me->GetLiveState();
+		C.Out->SetStringField(TEXT("state"), State == 2 ? TEXT("in_room") : State == 1 ? TEXT("connecting") : TEXT("offline"));
+		C.Out->SetStringField(TEXT("room"), C.Me->GetLiveRoom());
+		C.Out->SetBoolField(TEXT("chat_open"), C.Me->IsLiveChatOpen());
+		if (!C.Me->GetLiveFollow().IsEmpty()) C.Out->SetStringField(TEXT("following"), C.Me->GetLiveFollow());
+		if (C.Me->GetEmote() >= 0) C.Out->SetStringField(TEXT("emote"), APlanetCharacter::LiveEmoteWord(C.Me->GetEmote()));
+		C.Out->SetNumberField(TEXT("others_ms_per_frame"), FMath::RoundToFloat(float(APlanetCharacter::GetLiveCostMs()) * 1000.f) / 1000.f);
+		TArray<APlanetCharacter::FLivePlayer> Players;
+		C.Me->GetLivePlayers(Players);
+		TArray<TSharedPtr<FJsonValue>> Arr;
+		for (const APlanetCharacter::FLivePlayer& P : Players)
+		{
+			if (P.bMe) continue;
+			TSharedPtr<FJsonObject> O = MakeShared<FJsonObject>();
+			O->SetStringField(TEXT("name"), P.Name);
+			O->SetStringField(TEXT("doing"), P.Doing);
+			if (!P.Vehicle.IsEmpty()) O->SetStringField(TEXT("vehicle"), P.Vehicle);
+			O->SetNumberField(TEXT("distance_m"), FMath::RoundToFloat(P.Distance * 10.f) / 10.f);
+			O->SetNumberField(TEXT("age_s"), FMath::RoundToFloat(float(P.Age) * 100.f) / 100.f);
+			if (P.Body)
+			{
+				const FVector L = P.Body->GetActorLocation();
+				O->SetArrayField(TEXT("position"), { MakeShared<FJsonValueNumber>(FMath::RoundToFloat(L.X)), MakeShared<FJsonValueNumber>(FMath::RoundToFloat(L.Y)), MakeShared<FJsonValueNumber>(FMath::RoundToFloat(L.Z)) });
+			}
+			if (!P.Bubble.IsEmpty()) O->SetStringField(TEXT("saying"), P.Bubble);
+			Arr.Add(MakeShared<FJsonValueObject>(O));
+		}
+		C.Out->SetArrayField(TEXT("players"), Arr);
+		TArray<TSharedPtr<FJsonValue>> Chat;
+		const TArray<APlanetCharacter::FLiveChatLine>& Lines = C.Me->GetLiveChat();
+		for (int32 i = FMath::Max(0, Lines.Num() - 12); i < Lines.Num(); ++i)
+		{
+			Chat.Add(MakeShared<FJsonValueString>(Lines[i].bSystem ? FString::Printf(TEXT("· %s"), *Lines[i].Text) : FString::Printf(TEXT("%s：%s"), *Lines[i].Name, *Lines[i].Text)));
+		}
+		C.Out->SetArrayField(TEXT("chat"), Chat);
+		const FVector Me = C.Me->GetActorLocation();
+		C.Out->SetArrayField(TEXT("my_position"), { MakeShared<FJsonValueNumber>(FMath::RoundToFloat(Me.X)), MakeShared<FJsonValueNumber>(FMath::RoundToFloat(Me.Y)), MakeShared<FJsonValueNumber>(FMath::RoundToFloat(Me.Z)) });
 		return true;
 	});
 	Add(TEXT("online"), G, TEXT("action"), TEXT("action? server? password? name? owner? pid? message? id? decision? text?"),

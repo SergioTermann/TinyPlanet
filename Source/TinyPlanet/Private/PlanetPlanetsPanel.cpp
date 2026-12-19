@@ -29,16 +29,16 @@
 namespace PlanetPlanetsDetail
 {
 	// The look of the user settings: a dark card, see-through buttons, the chosen one in gold
-	static const FLinearColor Ink(0.02f, 0.025f, 0.035f);
-	static const FLinearColor White(0.95f, 0.96f, 0.98f);
-	static const FLinearColor Soft(0.72f, 0.77f, 0.86f);
-	static const FLinearColor Plain(1.f, 1.f, 1.f, 0.10f);
-	static const FLinearColor Accent(1.f, 0.64f, 0.15f, 1.f);
-	static const FLinearColor Gold(1.f, 0.86f, 0.55f);
-	static const FLinearColor Good(0.6f, 0.9f, 0.7f);
-	static const FLinearColor Bad(1.f, 0.55f, 0.5f);
+	static const FLinearColor PpInk(0.02f, 0.025f, 0.035f);
+	static const FLinearColor PpWhite(0.95f, 0.96f, 0.98f);
+	static const FLinearColor PpSoft(0.72f, 0.77f, 0.86f);
+	static const FLinearColor PpPlain(1.f, 1.f, 1.f, 0.10f);
+	static const FLinearColor PpAccent(1.f, 0.64f, 0.15f, 1.f);
+	static const FLinearColor PpGold(1.f, 0.86f, 0.55f);
+	static const FLinearColor PpGood(0.6f, 0.9f, 0.7f);
+	static const FLinearColor PpBad(1.f, 0.55f, 0.5f);
 
-	static TSharedRef<SWidget> Btn(const FString& Label, TFunction<void()> OnClick, bool bAccent = false, TFunction<bool()> bOn = nullptr)
+	static TSharedRef<SWidget> PpBtn(const FString& Label, TFunction<void()> OnClick, bool bAccent = false, TFunction<bool()> bOn = nullptr)
 	{
 		return SNew(SButton)
 			.ButtonStyle(&FCoreStyle::Get().GetWidgetStyle<FButtonStyle>(TEXT("NoBorder")))
@@ -48,18 +48,18 @@ namespace PlanetPlanetsDetail
 			[
 				SNew(SBorder)
 				.BorderImage(FCoreStyle::Get().GetBrush(TEXT("WhiteBrush")))
-				.BorderBackgroundColor_Lambda([bOn, bAccent]() { return (bOn ? bOn() : bAccent) ? Accent : Plain; })
+				.BorderBackgroundColor_Lambda([bOn, bAccent]() { return (bOn ? bOn() : bAccent) ? PpAccent : PpPlain; })
 				.Padding(FMargin(14.f, 6.f))
 				[
 					SNew(STextBlock)
 					.Text(FText::FromString(Label))
 					.Font(FCoreStyle::GetDefaultFontStyle(TEXT("Bold"), 13))
-					.ColorAndOpacity_Lambda([bOn, bAccent]() { return FSlateColor((bOn ? bOn() : bAccent) ? Ink : White); })
+					.ColorAndOpacity_Lambda([bOn, bAccent]() { return FSlateColor((bOn ? bOn() : bAccent) ? PpInk : PpWhite); })
 				]
 			];
 	}
 
-	static TSharedRef<SWidget> Words(const FString& Text, float Size = 13.f, FLinearColor Color = White, bool bBold = false)
+	static TSharedRef<SWidget> PpWords(const FString& Text, float Size = 13.f, FLinearColor Color = PpWhite, bool bBold = false)
 	{
 		return SNew(STextBlock)
 			.Text(FText::FromString(Text))
@@ -68,7 +68,7 @@ namespace PlanetPlanetsDetail
 			.ColorAndOpacity(Color);
 	}
 
-	static FString StatusWord(const FString& S)
+	static FString PpStatusWord(const FString& S)
 	{
 		if (S == TEXT("pending")) return TEXT("等主人同意");
 		if (S == TEXT("approved")) return TEXT("主人同意了");
@@ -88,7 +88,7 @@ void APlanetCharacter::TogglePlanets()
 
 void APlanetCharacter::SetPlanetsTab(int32 Tab)
 {
-	PlanetsTab = FMath::Clamp(Tab, 0, 3);
+	PlanetsTab = FMath::Clamp(Tab, 0, 4);
 	PlanetsStatus.Reset();
 	if (PlanetsTab == 2) PlanetOnline::Refresh([WeakMe = TWeakObjectPtr<APlanetCharacter>(this)]() { if (WeakMe.IsValid()) WeakMe->bPlanetsDirty = true; });
 	if (PlanetsTab == 3) LoadPlanetNotes();
@@ -146,19 +146,19 @@ void APlanetCharacter::OpenPlanets()
 								: FString::Printf(TEXT("星球 · %s · 现在在「%s」"), *PlanetUser::GetName(), *P.Name));
 						})
 						.Font(FCoreStyle::GetDefaultFontStyle(TEXT("Bold"), 16))
-						.ColorAndOpacity(Gold)
+						.ColorAndOpacity(PpGold)
 					]
 					+ SHorizontalBox::Slot().AutoWidth()
 					[
-						Btn(TEXT("关闭"), Close)
+						PpBtn(TEXT("关闭"), Close)
 					]
 				]
 				// Tabs
 				+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 12.f))
 				[
 					SNew(SHorizontalBox)
-					+ SHorizontalBox::Slot().AutoWidth().Padding(FMargin(0.f, 0.f, 8.f, 0.f)) [ Btn(TEXT("我的星球"), [Tab]() { Tab(0); }, false, IsTab(0)) ]
-					+ SHorizontalBox::Slot().AutoWidth().Padding(FMargin(0.f, 0.f, 8.f, 0.f)) [ Btn(TEXT("拜访别人"), [Tab]() { Tab(1); }, false, IsTab(1)) ]
+					+ SHorizontalBox::Slot().AutoWidth().Padding(FMargin(0.f, 0.f, 8.f, 0.f)) [ PpBtn(TEXT("我的星球"), [Tab]() { Tab(0); }, false, IsTab(0)) ]
+					+ SHorizontalBox::Slot().AutoWidth().Padding(FMargin(0.f, 0.f, 8.f, 0.f)) [ PpBtn(TEXT("拜访别人"), [Tab]() { Tab(1); }, false, IsTab(1)) ]
 					+ SHorizontalBox::Slot().AutoWidth().Padding(FMargin(0.f, 0.f, 8.f, 0.f))
 					[
 						SNew(SButton)
@@ -169,7 +169,7 @@ void APlanetCharacter::OpenPlanets()
 						[
 							SNew(SBorder)
 							.BorderImage(FCoreStyle::Get().GetBrush(TEXT("WhiteBrush")))
-							.BorderBackgroundColor_Lambda([WeakMe]() { return WeakMe.IsValid() && WeakMe->PlanetsTab == 2 ? Accent : Plain; })
+							.BorderBackgroundColor_Lambda([WeakMe]() { return WeakMe.IsValid() && WeakMe->PlanetsTab == 2 ? PpAccent : PpPlain; })
 							.Padding(FMargin(14.f, 6.f))
 							[
 								SNew(STextBlock)
@@ -179,11 +179,15 @@ void APlanetCharacter::OpenPlanets()
 									return FText::FromString(N > 0 ? FString::Printf(TEXT("申请（%d）"), N) : FString(TEXT("申请")));
 								})
 								.Font(FCoreStyle::GetDefaultFontStyle(TEXT("Bold"), 13))
-								.ColorAndOpacity_Lambda([WeakMe]() { return FSlateColor(WeakMe.IsValid() && WeakMe->PlanetsTab == 2 ? Ink : White); })
+								.ColorAndOpacity_Lambda([WeakMe]() { return FSlateColor(WeakMe.IsValid() && WeakMe->PlanetsTab == 2 ? PpInk : PpWhite); })
 							]
 						]
 					]
-					+ SHorizontalBox::Slot().AutoWidth() [ Btn(TEXT("留言簿"), [Tab]() { Tab(3); }, false, IsTab(3)) ]
+					+ SHorizontalBox::Slot().AutoWidth().Padding(FMargin(0.f, 0.f, 8.f, 0.f)) [ PpBtn(TEXT("留言簿"), [Tab]() { Tab(3); }, false, IsTab(3)) ]
+					+ SHorizontalBox::Slot().AutoWidth()
+					[
+						PpBtn(TEXT("这里的人"), [Tab]() { Tab(4); }, false, IsTab(4))
+					]
 				]
 				// The tab's content (built again whenever something changes)
 				+ SVerticalBox::Slot().AutoHeight()
@@ -211,7 +215,7 @@ void APlanetCharacter::OpenPlanets()
 						if (PlanetOnline::IsBusy() && WeakMe->PlanetsStatus.IsEmpty()) return FText::FromString(TEXT("……"));
 						return FText::FromString(WeakMe->PlanetsStatus);
 					})
-					.ColorAndOpacity(Good)
+					.ColorAndOpacity(PpGood)
 				]
 			]
 		]
@@ -273,6 +277,15 @@ void APlanetCharacter::TickPlanets()
 {
 	if (!IsPlanetsOpen()) return;
 	if (bPlanetsClose) { ClosePlanets(); return; }
+	if (PlanetsTab == 4)
+	{
+		// Who is here: built again when someone comes or goes (distances and what they do update by themselves)
+		TArray<FLivePlayer> Ps;
+		GetLivePlayers(Ps);
+		FString Sig = FString::Printf(TEXT("%d|%s|"), GetLiveState(), *LiveFollow);
+		for (const FLivePlayer& P : Ps) if (!P.bMe) Sig += P.Name + TEXT(",");
+		if (Sig != PlanetsLiveSig) { PlanetsLiveSig = Sig; bPlanetsDirty = true; }
+	}
 	if (bPlanetsDirty) RebuildPlanets();
 }
 
@@ -370,7 +383,7 @@ void APlanetCharacter::RebuildPlanets()
 	auto Row = [](const FString& Text, FLinearColor Color, TArray<TSharedRef<SWidget>> Buttons) -> TSharedRef<SWidget>
 	{
 		TSharedRef<SHorizontalBox> H = SNew(SHorizontalBox)
-			+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 10.f, 0.f)) [ Words(Text, 14.f, Color) ];
+			+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 10.f, 0.f)) [ PpWords(Text, 14.f, Color) ];
 		for (const TSharedRef<SWidget>& B : Buttons) H->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(6.f, 0.f, 0.f, 0.f))[ B ];
 		return SNew(SBorder)
 			.BorderImage(FCoreStyle::Get().GetBrush(TEXT("WhiteBrush")))
@@ -380,7 +393,7 @@ void APlanetCharacter::RebuildPlanets()
 	};
 	auto NeedOnline = [&Add]()
 	{
-		Add(Words(TEXT("要先联机：在「我的星球」最下面填服务器地址和联机密码。"), 14.f, Soft));
+		Add(PpWords(TEXT("要先联机：在「我的星球」最下面填服务器地址和联机密码。"), 14.f, PpSoft));
 	};
 	const bool bOnline = PlanetOnline::IsSignedIn();
 	const bool bVisiting = PlanetUser::IsVisiting();
@@ -388,29 +401,29 @@ void APlanetCharacter::RebuildPlanets()
 	if (bVisiting)
 	{
 		const PlanetUser::FVisit V = PlanetUser::GetVisit();
-		Add(Row(FString::Printf(TEXT("你在 %s 的「%s」做客：只能看看，不能许愿，也不能在板子上写字。"), *V.Owner, *V.Name), Gold,
-			{ Btn(TEXT("回家"), [WeakMe]() { if (WeakMe.IsValid()) WeakMe->LeaveVisit(); }, true) }), 12.f);
+		Add(Row(FString::Printf(TEXT("你在 %s 的「%s」做客：只能看看，不能许愿，也不能在板子上写字。"), *V.Owner, *V.Name), PpGold,
+			{ PpBtn(TEXT("回家"), [WeakMe]() { if (WeakMe.IsValid()) WeakMe->LeaveVisit(); }, true) }), 12.f);
 	}
 
 	if (PlanetsTab == 0)
 	{
 		// ---- My planets ----
-		Add(Words(TEXT("我的星球"), 14.f, Gold, true), 6.f);
+		Add(PpWords(TEXT("我的星球"), 14.f, PpGold, true), 6.f);
 		const PlanetUser::FPlanet Cur = PlanetUser::CurrentPlanet();
 		for (const PlanetUser::FPlanet& P : PlanetUser::GetPlanets())
 		{
 			const bool bHere = !bVisiting && P.Id == Cur.Id;
 			const FString Id = P.Id;
 			TArray<TSharedRef<SWidget>> Btns;
-			if (!bHere) Btns.Add(Btn(TEXT("去这颗"), [WeakMe, Id]() { if (WeakMe.IsValid()) WeakMe->GoToPlanet(Id); }, true));
+			if (!bHere) Btns.Add(PpBtn(TEXT("去这颗"), [WeakMe, Id]() { if (WeakMe.IsValid()) WeakMe->GoToPlanet(Id); }, true));
 			Add(Row(FString::Printf(TEXT("%s%s  · #%d%s"), bHere ? TEXT("● ") : TEXT(""), *P.Name, P.Seed, bHere ? TEXT("  （你在这儿）") : TEXT("")),
-				bHere ? Gold : White, Btns), 4.f);
+				bHere ? PpGold : PpWhite, Btns), 4.f);
 		}
 		Add(SNew(SHorizontalBox)
 			+ SHorizontalBox::Slot().FillWidth(1.f).Padding(FMargin(0.f, 0.f, 8.f, 0.f)) [ Field(&APlanetCharacter::PlanetsNewName, TEXT("星球的名字，比如：海边小岛")) ]
 			+ SHorizontalBox::Slot().AutoWidth().Padding(FMargin(0.f, 0.f, 8.f, 0.f))
 			[
-				Btn(TEXT("新建星球"), [WeakMe, Status]()
+				PpBtn(TEXT("新建星球"), [WeakMe, Status]()
 				{
 					APlanetCharacter* Me = WeakMe.Get();
 					if (!Me) return;
@@ -423,7 +436,7 @@ void APlanetCharacter::RebuildPlanets()
 			]
 			+ SHorizontalBox::Slot().AutoWidth()
 			[
-				Btn(TEXT("给现在这颗改名"), [WeakMe, Status]()
+				PpBtn(TEXT("给现在这颗改名"), [WeakMe, Status]()
 				{
 					APlanetCharacter* Me = WeakMe.Get();
 					if (!Me) return;
@@ -436,18 +449,18 @@ void APlanetCharacter::RebuildPlanets()
 			], 16.f);
 
 		// ---- Online ----
-		Add(Words(TEXT("联机"), 14.f, Gold, true), 4.f);
-		Add(Words(bOnline
+		Add(PpWords(TEXT("联机"), 14.f, PpGold, true), 4.f);
+		Add(PpWords(bOnline
 			? FString::Printf(TEXT("%s。你的星球列表（名字、种子和许愿改过的地方）会传到服务器；别人只看得到星球的名字，要来得先申请，你同意了才行。备忘录、照片和设置不会上传。"), *PlanetOnline::GetStatus())
 			: FString(TEXT("联机后，你的星球会出现在服务器上：别人能申请来拜访，你也能去别人的星球。名字就是你现在的名字，再设一个联机密码（至少 4 位）。服务器在你的电脑上运行（python3 Server/tinyplanet_server.py），手机要填电脑的局域网地址。")),
-			12.5f, Soft), 6.f);
-		if (!bOnline && !PlanetOnline::GetStatus().IsEmpty()) Add(Words(PlanetOnline::GetStatus(), 12.5f, Bad), 6.f);
+			12.5f, PpSoft), 6.f);
+		if (!bOnline && !PlanetOnline::GetStatus().IsEmpty()) Add(PpWords(PlanetOnline::GetStatus(), 12.5f, PpBad), 6.f);
 		Add(SNew(SHorizontalBox)
 			+ SHorizontalBox::Slot().FillWidth(1.f).Padding(FMargin(0.f, 0.f, 8.f, 0.f)) [ Field(&APlanetCharacter::PlanetsServerText, TEXT("服务器地址，比如 http://192.168.1.5:8790")) ]
 			+ SHorizontalBox::Slot().FillWidth(0.6f).Padding(FMargin(0.f, 0.f, 8.f, 0.f)) [ Field(&APlanetCharacter::PlanetsPassword, TEXT("联机密码"), true) ]
 			+ SHorizontalBox::Slot().AutoWidth().Padding(FMargin(0.f, 0.f, 8.f, 0.f))
 			[
-				Btn(bOnline ? TEXT("重新登录") : TEXT("联机"), [WeakMe, Status]()
+				PpBtn(bOnline ? TEXT("重新登录") : TEXT("联机"), [WeakMe, Status]()
 				{
 					APlanetCharacter* Me = WeakMe.Get();
 					if (!Me) return;
@@ -467,14 +480,14 @@ void APlanetCharacter::RebuildPlanets()
 			]
 			+ SHorizontalBox::Slot().AutoWidth()
 			[
-				Btn(TEXT("断开"), [Status]() { PlanetOnline::SignOut(); Status(TEXT("断开了。星球都还在这台设备上。")); })
+				PpBtn(TEXT("断开"), [Status]() { PlanetOnline::SignOut(); Status(TEXT("断开了。星球都还在这台设备上。")); })
 			]);
 	}
 	else if (PlanetsTab == 1)
 	{
 		// ---- Visit someone ----
 		if (!bOnline) { NeedOnline(); return; }
-		Add(Words(TEXT("找一个人，看看他们有哪些星球；想去哪颗就申请，主人同意了才能去。"), 13.f, Soft), 6.f);
+		Add(PpWords(TEXT("找一个人，看看他们有哪些星球；想去哪颗就申请，主人同意了才能去。"), 13.f, PpSoft), 6.f);
 		auto Find = [WeakMe, Status]()
 		{
 			APlanetCharacter* Me = WeakMe.Get();
@@ -490,11 +503,11 @@ void APlanetCharacter::RebuildPlanets()
 		};
 		Add(SNew(SHorizontalBox)
 			+ SHorizontalBox::Slot().FillWidth(1.f).Padding(FMargin(0.f, 0.f, 8.f, 0.f)) [ Field(&APlanetCharacter::PlanetsWho, TEXT("对方的名字")) ]
-			+ SHorizontalBox::Slot().AutoWidth() [ Btn(TEXT("找"), Find, true) ], 6.f);
+			+ SHorizontalBox::Slot().AutoWidth() [ PpBtn(TEXT("找"), Find, true) ], 6.f);
 		Add(Field(&APlanetCharacter::PlanetsMessage, TEXT("想对主人说的话（申请时一起发过去，可以不写）")), 10.f);
 		if (!PlanetsFoundOwner.IsEmpty())
 		{
-			Add(Words(FString::Printf(TEXT("%s 的星球"), *PlanetsFoundOwner), 14.f, Gold, true), 4.f);
+			Add(PpWords(FString::Printf(TEXT("%s 的星球"), *PlanetsFoundOwner), 14.f, PpGold, true), 4.f);
 			const FString Owner = PlanetsFoundOwner;
 			for (const PlanetOnline::FTheirPlanet& P : PlanetsFound)
 			{
@@ -511,14 +524,14 @@ void APlanetCharacter::RebuildPlanets()
 					});
 				};
 				TArray<TSharedRef<SWidget>> Btns;
-				if (P.Status == TEXT("approved")) Btns.Add(Btn(TEXT("去拜访"), [WeakMe, Owner, Pid]() { if (WeakMe.IsValid()) WeakMe->VisitPlanet(Owner, Pid); }, true));
-				else if (P.Status == TEXT("pending")) Btns.Add(Btn(TEXT("撤回"), [Status, Vid, Find]()
+				if (P.Status == TEXT("approved")) Btns.Add(PpBtn(TEXT("去拜访"), [WeakMe, Owner, Pid]() { if (WeakMe.IsValid()) WeakMe->VisitPlanet(Owner, Pid); }, true));
+				else if (P.Status == TEXT("pending")) Btns.Add(PpBtn(TEXT("撤回"), [Status, Vid, Find]()
 				{
 					PlanetOnline::Decide(Vid, TEXT("cancel"), [Status, Find](const PlanetOnline::FResult& R) { Status(R.bOk ? FString(TEXT("撤回了。")) : R.Error); Find(); });
 				}));
-				else if (P.Status != TEXT("mine")) Btns.Add(Btn(P.Status == TEXT("denied") ? TEXT("再申请") : TEXT("申请拜访"), Ask, true));
-				const FString Word = StatusWord(P.Status);
-				Add(Row(Word.IsEmpty() ? P.Name : FString::Printf(TEXT("%s  · %s"), *P.Name, *Word), White, Btns), 4.f);
+				else if (P.Status != TEXT("mine")) Btns.Add(PpBtn(P.Status == TEXT("denied") ? TEXT("再申请") : TEXT("申请拜访"), Ask, true));
+				const FString Word = PpStatusWord(P.Status);
+				Add(Row(Word.IsEmpty() ? P.Name : FString::Printf(TEXT("%s  · %s"), *P.Name, *Word), PpWhite, Btns), 4.f);
 			}
 		}
 		// Every planet someone has said yes to
@@ -526,10 +539,10 @@ void APlanetCharacter::RebuildPlanets()
 		for (const PlanetOnline::FRequest& R : PlanetOnline::Outgoing())
 		{
 			if (R.Status != TEXT("approved")) continue;
-			if (!bHead) { Add(Words(TEXT("可以去的星球"), 14.f, Gold, true), 4.f); bHead = true; }
+			if (!bHead) { Add(PpWords(TEXT("可以去的星球"), 14.f, PpGold, true), 4.f); bHead = true; }
 			const FString Owner = R.Who, Pid = R.Pid;
-			Add(Row(FString::Printf(TEXT("%s 的「%s」"), *R.Who, *R.Planet), White,
-				{ Btn(TEXT("去拜访"), [WeakMe, Owner, Pid]() { if (WeakMe.IsValid()) WeakMe->VisitPlanet(Owner, Pid); }, true) }), 4.f);
+			Add(Row(FString::Printf(TEXT("%s 的「%s」"), *R.Who, *R.Planet), PpWhite,
+				{ PpBtn(TEXT("去拜访"), [WeakMe, Owner, Pid]() { if (WeakMe.IsValid()) WeakMe->VisitPlanet(Owner, Pid); }, true) }), 4.f);
 		}
 	}
 	else if (PlanetsTab == 2)
@@ -540,7 +553,7 @@ void APlanetCharacter::RebuildPlanets()
 		{
 			PlanetOnline::Decide(Vid, Action, [Status, Done](const PlanetOnline::FResult& R) { Status(R.bOk ? Done : R.Error); });
 		};
-		Add(Words(TEXT("想来你星球的人"), 14.f, Gold, true), 4.f);
+		Add(PpWords(TEXT("想来你星球的人"), 14.f, PpGold, true), 4.f);
 		int32 N = 0;
 		for (const PlanetOnline::FRequest& R : PlanetOnline::Incoming())
 		{
@@ -548,31 +561,103 @@ void APlanetCharacter::RebuildPlanets()
 			const FString Who = R.Who, Planet = R.Planet;
 			if (R.Status == TEXT("pending"))
 			{
-				Add(Row(FString::Printf(TEXT("%s 想去你的「%s」%s"), *R.Who, *R.Planet, R.Message.IsEmpty() ? TEXT("") : *FString::Printf(TEXT("：%s"), *R.Message)), White,
-					{ Btn(TEXT("同意"), [Answer, Vid, Who, Planet]() { Answer(Vid, TEXT("approve"), FString::Printf(TEXT("同意了：%s 可以来「%s」了。"), *Who, *Planet)); }, true),
-					  Btn(TEXT("拒绝"), [Answer, Vid]() { Answer(Vid, TEXT("deny"), TEXT("拒绝了。")); }) }), 4.f);
+				Add(Row(FString::Printf(TEXT("%s 想去你的「%s」%s"), *R.Who, *R.Planet, R.Message.IsEmpty() ? TEXT("") : *FString::Printf(TEXT("：%s"), *R.Message)), PpWhite,
+					{ PpBtn(TEXT("同意"), [Answer, Vid, Who, Planet]() { Answer(Vid, TEXT("approve"), FString::Printf(TEXT("同意了：%s 可以来「%s」了。"), *Who, *Planet)); }, true),
+					  PpBtn(TEXT("拒绝"), [Answer, Vid]() { Answer(Vid, TEXT("deny"), TEXT("拒绝了。")); }) }), 4.f);
 			}
 			else if (R.Status == TEXT("approved"))
 			{
-				Add(Row(FString::Printf(TEXT("%s 可以来你的「%s」"), *R.Who, *R.Planet), Soft,
-					{ Btn(TEXT("不让来了"), [Answer, Vid, Who]() { Answer(Vid, TEXT("revoke"), FString::Printf(TEXT("%s 不能再来了。"), *Who)); }) }), 4.f);
+				Add(Row(FString::Printf(TEXT("%s 可以来你的「%s」"), *R.Who, *R.Planet), PpSoft,
+					{ PpBtn(TEXT("不让来了"), [Answer, Vid, Who]() { Answer(Vid, TEXT("revoke"), FString::Printf(TEXT("%s 不能再来了。"), *Who)); }) }), 4.f);
 			}
 			else continue;
 			++N;
 		}
-		if (N == 0) Add(Words(TEXT("还没有人申请。"), 13.f, Soft), 8.f);
-		Add(Words(TEXT("你发出的申请"), 14.f, Gold, true), 4.f);
-		if (PlanetOnline::Outgoing().Num() == 0) Add(Words(TEXT("还没申请过（在「拜访别人」里找人）。"), 13.f, Soft));
+		if (N == 0) Add(PpWords(TEXT("还没有人申请。"), 13.f, PpSoft), 8.f);
+		Add(PpWords(TEXT("你发出的申请"), 14.f, PpGold, true), 4.f);
+		if (PlanetOnline::Outgoing().Num() == 0) Add(PpWords(TEXT("还没申请过（在「拜访别人」里找人）。"), 13.f, PpSoft));
 		for (const PlanetOnline::FRequest& R : PlanetOnline::Outgoing())
 		{
 			const FString Owner = R.Who, Pid = R.Pid;
 			const int32 Vid = R.Id;
 			TArray<TSharedRef<SWidget>> Btns;
-			if (R.Status == TEXT("approved")) Btns.Add(Btn(TEXT("去拜访"), [WeakMe, Owner, Pid]() { if (WeakMe.IsValid()) WeakMe->VisitPlanet(Owner, Pid); }, true));
-			if (R.Status == TEXT("pending")) Btns.Add(Btn(TEXT("撤回"), [Answer, Vid]() { Answer(Vid, TEXT("cancel"), TEXT("撤回了。")); }));
-			Add(Row(FString::Printf(TEXT("%s 的「%s」 · %s"), *R.Who, *R.Planet, *StatusWord(R.Status)), White, Btns), 4.f);
+			if (R.Status == TEXT("approved")) Btns.Add(PpBtn(TEXT("去拜访"), [WeakMe, Owner, Pid]() { if (WeakMe.IsValid()) WeakMe->VisitPlanet(Owner, Pid); }, true));
+			if (R.Status == TEXT("pending")) Btns.Add(PpBtn(TEXT("撤回"), [Answer, Vid]() { Answer(Vid, TEXT("cancel"), TEXT("撤回了。")); }));
+			Add(Row(FString::Printf(TEXT("%s 的「%s」 · %s"), *R.Who, *R.Planet, *PpStatusWord(R.Status)), PpWhite, Btns), 4.f);
 		}
-		Add(Btn(TEXT("刷新"), [Dirty]() { PlanetOnline::Refresh(Dirty); }), 0.f);
+		Add(PpBtn(TEXT("刷新"), [Dirty]() { PlanetOnline::Refresh(Dirty); }), 0.f);
+	}
+	else if (PlanetsTab == 4)
+	{
+		// ---- Who is on this planet right now ----
+		if (!bOnline) { NeedOnline(); return; }
+		const int32 LiveState = GetLiveState();
+		Add(PpWords(LiveState == 2 ? FString::Printf(TEXT("现在在「%s」的人"), *PlanetUser::CurrentPlanet().Name)
+			: FString(TEXT("正在连服务器…")), 14.f, PpGold, true), 6.f);
+		TArray<FLivePlayer> Ps;
+		GetLivePlayers(Ps);
+		int32 N = 0;
+		for (const FLivePlayer& P : Ps)
+		{
+			if (P.bMe) continue;
+			++N;
+			const FString Name = P.Name;
+			const bool bFollowing = LiveFollow == Name;
+			TSharedRef<SHorizontalBox> H = SNew(SHorizontalBox)
+				+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 10.f, 0.f))
+				[
+					SNew(STextBlock)
+					.Font(FCoreStyle::GetDefaultFontStyle(TEXT("Regular"), 14))
+					.ColorAndOpacity(PpWhite)
+					.Text_Lambda([WeakMe, Name]()
+					{
+						const APlanetCharacter* Me = WeakMe.Get();
+						const APlanetCharacter* A = Me ? Me->FindLivePlayer(Name) : nullptr;
+						if (!A) return FText::FromString(Name + TEXT(" · 走了"));
+						TArray<FLivePlayer> All;
+						Me->GetLivePlayers(All);
+						for (const FLivePlayer& Q : All)
+						{
+							if (Q.Name == Name && !Q.bMe) return FText::FromString(FString::Printf(TEXT("%s · %s · %.0f 米"), *Name, *Q.Doing, Q.Distance));
+						}
+						return FText::FromString(Name);
+					})
+				];
+			auto AddBtn = [&H](const TSharedRef<SWidget>& B) { H->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(6.f, 0.f, 0.f, 0.f))[ B ]; };
+			AddBtn(PpBtn(TEXT("去找TA"), [WeakMe, Name]() { if (APlanetCharacter* M = WeakMe.Get()) { if (M->GoToLivePlayer(Name)) M->bPlanetsClose = true; } }, true));
+			AddBtn(PpBtn(bFollowing ? TEXT("不跟了") : TEXT("跟着TA"), [WeakMe, Name]()
+			{
+				if (APlanetCharacter* M = WeakMe.Get())
+				{
+					const bool bWas = M->LiveFollow == Name;
+					M->FollowLive(bWas ? FString() : Name);
+					if (!bWas) M->bPlanetsClose = true;
+					M->bPlanetsDirty = true;
+				}
+			}));
+			AddBtn(PpBtn(TEXT("挥手"), [WeakMe, Name]()
+			{
+				APlanetCharacter* M = WeakMe.Get();
+				APlanetCharacter* A = M ? M->FindLivePlayer(Name) : nullptr;
+				if (!M || !A) return;
+				// turn to them first, so the wave is for them even across the field
+				const FVector Up = M->GetActorUpVector();
+				const FVector F = FVector::VectorPlaneProject(A->GetActorLocation() - M->GetActorLocation(), Up).GetSafeNormal();
+				if (!F.IsNearlyZero()) M->SetActorRotation(FRotationMatrix::MakeFromXZ(F, Up).Rotator());
+				M->bPlanetsClose = true;
+				M->SayLive(TEXT("/挥手"));
+			}));
+			Add(SNew(SBorder)
+				.BorderImage(FCoreStyle::Get().GetBrush(TEXT("WhiteBrush")))
+				.BorderBackgroundColor(FLinearColor(1.f, 1.f, 1.f, 0.04f))
+				.Padding(FMargin(10.f, 6.f))
+				[ H ], 4.f);
+		}
+		if (N == 0)
+		{
+			Add(PpWords(bVisiting ? TEXT("主人和别的访客现在都不在。") : TEXT("现在只有你。朋友在「拜访别人」里申请，你在「申请」里同意后，他们就能来和你一起玩。"), 13.f, PpSoft), 8.f);
+		}
+		Add(PpWords(APlanetPlayerController::IsTouchUI() ? TEXT("聊天和动作：菜单 → 聊天。") : TEXT("聊天和动作：按回车（或 /）打开聊天框；打 /挥手 /跳舞 /跟着 名字 也行。"), 12.f, PpSoft), 0.f);
 	}
 	else
 	{
@@ -580,14 +665,14 @@ void APlanetCharacter::RebuildPlanets()
 		if (!bOnline) { NeedOnline(); return; }
 		const FString Of = bVisiting ? FString::Printf(TEXT("%s 的「%s」"), *PlanetUser::GetVisit().Owner, *PlanetUser::CurrentPlanet().Name)
 			: FString::Printf(TEXT("你的「%s」"), *PlanetUser::CurrentPlanet().Name);
-		Add(Words(FString::Printf(TEXT("%s的留言簿"), *Of), 14.f, Gold, true), 6.f);
+		Add(PpWords(FString::Printf(TEXT("%s的留言簿"), *Of), 14.f, PpGold, true), 6.f);
 		if (bVisiting)
 		{
 			Add(SNew(SHorizontalBox)
 				+ SHorizontalBox::Slot().FillWidth(1.f).Padding(FMargin(0.f, 0.f, 8.f, 0.f)) [ Field(&APlanetCharacter::PlanetsNoteText, TEXT("给主人留一句话（最多 300 字）")) ]
 				+ SHorizontalBox::Slot().AutoWidth()
 				[
-					Btn(TEXT("留言"), [WeakMe, Status]()
+					PpBtn(TEXT("留言"), [WeakMe, Status]()
 					{
 						APlanetCharacter* Me = WeakMe.Get();
 						if (!Me) return;
@@ -606,12 +691,12 @@ void APlanetCharacter::RebuildPlanets()
 					}, true)
 				], 10.f);
 		}
-		if (PlanetsNotes.Num() == 0) Add(Words(TEXT("还没有留言。"), 13.f, Soft), 8.f);
+		if (PlanetsNotes.Num() == 0) Add(PpWords(TEXT("还没有留言。"), 13.f, PpSoft), 8.f);
 		for (const PlanetOnline::FNote& N : PlanetsNotes)
 		{
 			const FString When = FDateTime::FromUnixTimestamp(int64(N.Created)).ToString(TEXT("%Y-%m-%d %H:%M"));
-			Add(Row(FString::Printf(TEXT("%s：%s"), *N.Author, *N.Text), White, { Words(When + TEXT(" UTC"), 11.f, Soft) }), 4.f);
+			Add(Row(FString::Printf(TEXT("%s：%s"), *N.Author, *N.Text), PpWhite, { PpWords(When + TEXT(" UTC"), 11.f, PpSoft) }), 4.f);
 		}
-		Add(Btn(TEXT("刷新"), [WeakMe]() { if (WeakMe.IsValid()) WeakMe->LoadPlanetNotes(); }), 0.f);
+		Add(PpBtn(TEXT("刷新"), [WeakMe]() { if (WeakMe.IsValid()) WeakMe->LoadPlanetNotes(); }), 0.f);
 	}
 }

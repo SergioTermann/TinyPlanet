@@ -173,6 +173,7 @@ void APlanetCharacter::OpenLogin()
 
 void APlanetCharacter::EndPlay(const EEndPlayReason::Type Reason)
 {
+	EndLive();   // the others' bodies, the chat bar, leaving the room (PlanetLive.cpp)
 	// The viewport outlives the level: take our screens off it, or they stay up over the next one
 	if (UGameViewportClient* VC = GetWorld() ? GetWorld()->GetGameViewport() : nullptr)
 	{

@@ -106,6 +106,57 @@ public:
 	/** From a visit back to my own planet. */
 	void LeaveVisit();
 
+	// ---------- Live room (PlanetLive.cpp): the others on this planet right now ----------
+	struct FLivePlayer
+	{
+		FString Name;
+		const APlanetCharacter* Body = nullptr;
+		FVector Head = FVector::ZeroVector;   // where the name tag goes
+		FVector Feet = FVector::ZeroVector;
+		float Distance = 0.f;                 // metres from me
+		FString Doing;                        // 走路 / 驾驶中 / 游泳 ...
+		FString Vehicle;                      // car / boat / ... while they drive one
+		FString Bubble;                       // what they said last, while it shows
+		float BubbleAlpha = 0.f;
+		double Age = 0.0;                     // seconds since their last update arrived
+		bool bMe = false;                     // my own speech bubble (no name tag)
+	};
+	struct FLiveChatLine
+	{
+		FString Name, Text;
+		double Time = 0.0;
+		bool bMine = false;
+		bool bSystem = false;                 // "X 来了" and the like
+	};
+	/** The others in the room as this player sees them (the HUD's name tags, the minimap, the API). */
+	void GetLivePlayers(TArray<FLivePlayer>& Out) const;
+	const TArray<FLiveChatLine>& GetLiveChat() const { return LiveChat; }
+	/** "owner/pid" of the room, once the server has answered. */
+	const FString& GetLiveRoom() const { return LiveRoomName; }
+	/** 0 not online, 1 trying to reach the room, 2 in it. */
+	int32 GetLiveState() const;
+	void SayLive(const FString& Text);
+	/** The chat bar (Enter or /; 菜单 → 聊天 on a phone). */
+	void OpenLiveChat();
+	void CloseLiveChat();
+	bool IsLiveChatOpen() const { return LiveChatRoot.IsValid(); }
+	/** This body is someone else's, driven from the network. */
+	bool IsLiveRemote() const { return bLiveRemote; }
+	APlanetCharacter* FindLivePlayer(const FString& Name) const;
+	/** Emotes everyone in the room sees (the joints are what is sent): 0 挥手 1 鼓掌 2 比心 3 鞠躬 4 跳舞. */
+	static int32 NumLiveEmotes();
+	static const TCHAR* LiveEmoteWord(int32 Idx);
+	static int32 FindLiveEmote(const FString& Word);
+	bool StartEmote(int32 Idx, bool bTell = true);
+	int32 GetEmote() const { return EmoteIdx; }
+	/** Next to them (a short hop), facing them. */
+	bool GoToLivePlayer(const FString& Name);
+	/** Walk (run, swim, hop over to them when far) after them until a movement key is pressed. Empty = stop. */
+	void FollowLive(const FString& Name);
+	const FString& GetLiveFollow() const { return LiveFollow; }
+	/** Game-thread time the others took per frame over the last second (ms). */
+	static double GetLiveCostMs();
+
 	// ---------- Who is playing (PlanetLogin.cpp, accounts in PlanetUser.h) ----------
 	/** The login screen is up (nobody logged in yet this run). */
 	bool IsLoginOpen() const { return LoginRoot.IsValid(); }
@@ -328,12 +379,80 @@ private:
 	FString PlanetsFoundOwner;
 	TArray<PlanetOnline::FTheirPlanet> PlanetsFound;
 	TArray<PlanetOnline::FNote> PlanetsNotes;
+	FString PlanetsLiveSig;                         // who was listed on the 这里的人 tab
 	FString PlanetsNotesFor;                        // owner/pid the guestbook lines are of
 	void OpenPlanets();
 	void ClosePlanets();
 	void TickPlanets();
 	void RebuildPlanets();
 	void LoadPlanetNotes();
+
+	// Live room (PlanetLive.cpp)
+	bool bLiveRemote = false;                       // someone else's body (spawned by the local player's character)
+	FString LiveName;
+	struct FLiveSnap
+	{
+		double T = 0.0;                             // the sender's clock
+		FTransform Actor, Visual, Body, Head;
+		FQuat Joints[10] = { FQuat::Identity, FQuat::Identity, FQuat::Identity, FQuat::Identity, FQuat::Identity,
+			FQuat::Identity, FQuat::Identity, FQuat::Identity, FQuat::Identity, FQuat::Identity };   // see LiveJoints
+		float Glide = 0.f;
+		bool bFlame = false;
+		bool bHidden = false;                       // inside a vehicle that hides its driver
+		FString Vehicle;
+		FTransform VehicleXf;
+	};
+	TArray<FLiveSnap> LiveSnaps;                    // remote: what arrived, oldest first
+	double LiveClock = 0.0;                         // remote: the sender's clock minus mine
+	double LiveLastSnap = 0.0;
+	bool bLiveClockSet = false;
+	bool LiveHidden = false;
+	FString LiveDoing, LiveBubble;
+	double LiveBubbleTime = -100.0;
+	UPROPERTY(Transient) TObjectPtr<APlanetVehicle> LiveGhost;   // remote: my copy of the vehicle they drive, borrowed meanwhile
+	FString LiveGhostNoun;
+	void DropLiveGhost();
+	UPROPERTY(Transient) TMap<FString, TObjectPtr<APlanetCharacter>> LiveAvatars;   // local: the others, by name
+	TArray<FLiveChatLine> LiveChat;
+	int64 LiveChatAfter = -1;                       // the last chat line seen (-1: just arrived)
+	FString LiveOwner, LivePid, LiveRoomName;
+	bool bLiveBusy = false;                         // an update is on its way
+	bool bLiveIn = false;                           // the server answered: in the room
+	double LiveNext = 0.0, LiveLastOk = 0.0;
+	int32 LiveFails = 0;
+	TSharedPtr<class SWidget> LiveChatRoot;
+	TSharedPtr<class SEditableTextBox> LiveChatBox;
+	FString LiveChatText;
+	bool bLiveChatSend = false, bLiveChatClose = false;
+	float LiveChatCooldown = 0.f;
+	void TickLive(float DeltaSeconds);
+	void TickLiveChat();
+	void TickLiveRemote(float DeltaSeconds);
+	void BeginLiveRemote();
+	void EndLive();
+	void PushLiveSnap(const TSharedPtr<FJsonObject>& State);
+	void ApplyLiveAnswer(const TSharedPtr<FJsonObject>& J);
+	void AddLiveLine(const FString& Who, const FString& Said, bool bMine = false);
+	void LivePuff(const FVector& Where);
+	void ClearLive(bool bTellServer);
+	TSharedPtr<FJsonObject> CaptureLiveState() const;
+	TArray<USceneComponent*> LiveJoints() const;
+	FString LiveDoingNow() const;
+	int32 EmoteIdx = -1;
+	float EmoteTime = 0.f;
+	void PoseEmote(float DeltaSeconds, float GroundSpeed, bool bAir);
+	FString LiveFollow;
+	bool bLiveFollowSprint = false;
+	float LiveFollowStuck = 0.f;
+	FVector LiveFollowFrom = FVector::ZeroVector;
+	void TickLiveFollow(float DeltaSeconds);
+	double LiveFollowHop = 0.0;
+	bool bLiveFollowJumped = false;
+	void SendLiveSay(const FString& Said);
+	double LiveEditsAt = -1.0;                      // the owner's last change to this planet, as the server saw it
+	bool bLiveFetching = false;
+	TMap<FString, double> LiveGreeted;              // when each one was last pointed out as being close by
+	FString LiveEmoteLine(const FString& Who, const FString& Said, bool* bAtMe) const;
 
 	// The user settings (PlanetSettingsPanel.cpp)
 	TSharedPtr<class SWidget> SettingsRoot;

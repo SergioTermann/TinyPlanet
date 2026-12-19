@@ -88,7 +88,9 @@ namespace
 	FString Enc(const FString& S) { return FGenericPlatformHttp::UrlEncode(S); }
 
 	/** One request to the server; Done runs on the game thread, and not at all if someone else has logged in meanwhile. */
-	void Send(const FString& Verb, const FString& Path, const TSharedPtr<FJsonObject>& Body, FDone Done, bool bAuth = true)
+	/** bQuiet: the live room's few-a-second updates: not counted as busy, failures not logged (the caller backs off). */
+	void Send(const FString& Verb, const FString& Path, const TSharedPtr<FJsonObject>& Body, FDone Done, bool bAuth = true,
+		float Timeout = 12.f, bool bQuiet = false)
 	{
 		FState& S = St();
 		if (S.Server.IsEmpty())
@@ -104,18 +106,30 @@ namespace
 		Req->SetHeader(TEXT("Content-Type"), TEXT("application/json; charset=utf-8"));
 		if (bAuth && !S.Token.IsEmpty()) Req->SetHeader(TEXT("Authorization"), TEXT("Bearer ") + S.Token);
 		if (Body.IsValid()) Req->SetContentAsString(ToJson(Body));
-		Req->SetTimeout(12.f);
-		++S.Busy;
+		Req->SetTimeout(Timeout);
+		if (!bQuiet) ++S.Busy;
 		const FString ForId = S.ForId;
-		Req->OnProcessRequestComplete().BindLambda([Done, ForId](FHttpRequestPtr, FHttpResponsePtr Resp, bool bConnected)
+		Req->OnProcessRequestComplete().BindLambda([Done, ForId, bQuiet](FHttpRequestPtr Sent, FHttpResponsePtr Resp, bool bConnected)
 		{
 			FState& Now = St();
 			if (Now.ForId != ForId) return;
-			Now.Busy = FMath::Max(0, Now.Busy - 1);
+			if (!bQuiet) Now.Busy = FMath::Max(0, Now.Busy - 1);
 			FResult R;
 			if (!bConnected || !Resp.IsValid())
 			{
-				R.Error = FString::Printf(TEXT("连不上服务器 %s（地址对吗？电脑上的服务器开着吗？手机和电脑在同一个 Wi-Fi 吗？）"), *Now.Server);
+				// Which way it failed tells the player what to check: nothing answered, nothing there, or the phone refused
+				const EHttpFailureReason Why = Sent.IsValid() ? Sent->GetFailureReason() : EHttpFailureReason::Other;
+				const TCHAR* Hint = Why == EHttpFailureReason::TimedOut
+					? TEXT("等了 12 秒没回应：地址对吗？手机和电脑在同一个 Wi-Fi 吗？手机开着代理或 VPN 的话先关掉试试")
+					: Why == EHttpFailureReason::ConnectionError
+					? TEXT("这个地址上没有服务器：电脑上的服务器开着吗？端口对吗？")
+					: TEXT("手机拦下了：到 设置 → 隐私与安全性 → 本地网络 里把小星球打开；开着代理或 VPN 的话也先关掉试试");
+				R.Error = FString::Printf(TEXT("连不上服务器 %s（%s）"), *Now.Server, Hint);
+				if (!bQuiet)
+				{
+					UE_LOG(LogTemp, Warning, TEXT("Online: request failed (%s) to %s"), LexToString(Why), *Now.Server);
+					if (GLog) GLog->Flush();
+				}
 			}
 			else
 			{
@@ -187,6 +201,7 @@ namespace
 }
 
 FString GetServer() { return St().Server; }
+FString GetName() { return St().Name; }
 FString GetStatus() { return St().Status; }
 bool IsBusy() { return St().Busy > 0; }
 bool IsSignedIn() { return PlanetUser::IsLoggedIn() && !St().Token.IsEmpty(); }
@@ -489,5 +504,39 @@ void Tick(float DeltaSeconds, TFunction<void(const FString&)> Notify)
 			Save(St2);   // so lines written while they were away are news next time too
 		}
 	});
+}
+
+// ---- Live room ----
+
+void LiveUpdate(const FString& Owner, const FString& Pid, const TSharedPtr<FJsonObject>& State, int64 ChatAfter, FDone Done)
+{
+	if (!IsSignedIn()) { if (Done) Done(FResult()); return; }
+	TSharedPtr<FJsonObject> B = MakeShared<FJsonObject>();
+	B->SetStringField(TEXT("owner"), Owner);
+	B->SetStringField(TEXT("pid"), Pid);
+	B->SetObjectField(TEXT("state"), State);
+	B->SetNumberField(TEXT("chat_after"), double(ChatAfter));
+	Send(TEXT("POST"), TEXT("/live"), B, MoveTemp(Done), true, 4.f, true);
+}
+
+void LiveSay(const FString& Owner, const FString& Pid, const FString& Text, FDone Done)
+{
+	if (!IsSignedIn()) { FResult R; R.Error = TEXT("先联机"); if (Done) Done(R); return; }
+	TSharedPtr<FJsonObject> B = MakeShared<FJsonObject>();
+	B->SetStringField(TEXT("owner"), Owner);
+	B->SetStringField(TEXT("pid"), Pid);
+	B->SetStringField(TEXT("text"), Text);
+	Send(TEXT("POST"), TEXT("/live/chat"), B, MoveTemp(Done), true, 8.f, true);
+}
+
+void LiveLeave()
+{
+	if (!IsSignedIn()) return;
+	Send(TEXT("POST"), TEXT("/live/leave"), MakeShared<FJsonObject>(), nullptr, true, 4.f, true);
+}
+
+void UploadSoon()
+{
+	St().NextUpload = 0.0;
 }
 }

@@ -192,6 +192,7 @@ void APlanetHUD::DrawHUD()
 	}
 	if (!C) return;
 
+	DrawLive(C);
 	if (C->GetBoard()) DrawWriting(C);
 	else if (!C->IsClockPanelOpen())
 	{
@@ -1367,5 +1368,113 @@ void APlanetHUD::DrawMap(APlanetWorld* Planet, const APlanetCharacter* C)
 		const float BX = Canvas->ClipX * 0.5f - Sz.X * 0.5f - 18.f * S, BY = Canvas->ClipY - 90.f * S;
 		Rect(BX, BY, Sz.X + 36.f * S, Sz.Y + 16.f * S, FLinearColor(0.02f, 0.04f, 0.08f, 0.75f * TA));
 		Text(Msg, Canvas->ClipX * 0.5f, BY + 8.f * S, 13.f, FLinearColor(1.f, 0.95f, 0.85f, TA), false, true);
+	}
+}
+
+// ------------------------------------------------------------------------------------------
+// The live room (PlanetLive.cpp): the others' names and speech, the chat lines
+// ------------------------------------------------------------------------------------------
+
+void APlanetHUD::DrawLive(const APlanetCharacter* C)
+{
+	if (!C || !PlayerOwner || !PlayerOwner->PlayerCameraManager) return;
+	const int32 State = C->GetLiveState();
+	if (State == 0) return;
+	TArray<APlanetCharacter::FLivePlayer> Players;
+	C->GetLivePlayers(Players);
+	const FVector Cam = PlayerOwner->PlayerCameraManager->GetCameraLocation();
+	UWorld* World = GetWorld();
+
+	// ---- Over their heads: the name (dim when something is in the way), what they just said ----
+	for (const APlanetCharacter::FLivePlayer& P : Players)
+	{
+		FVector2D Sp;
+		if (!PlayerOwner->ProjectWorldLocationToScreen(P.Head, Sp, true)) continue;
+		if (Sp.X < -200.f || Sp.Y < -200.f || Sp.X > Canvas->ClipX + 200.f || Sp.Y > Canvas->ClipY + 200.f) continue;
+		const float Dist = FVector::Dist(Cam, P.Head) / 100.f;
+		const float Scale = FMath::GetMappedRangeValueClamped(FVector2f(4.f, 80.f), FVector2f(1.f, 0.6f), Dist);
+		bool bSeen = true;
+		if (World && !P.bMe)
+		{
+			FCollisionQueryParams Q(SCENE_QUERY_STAT(LiveTag), false);
+			Q.AddIgnoredActor(C);
+			if (P.Body) Q.AddIgnoredActor(P.Body);
+			FHitResult Hit;
+			bSeen = !World->LineTraceSingleByChannel(Hit, Cam, P.Head, ECC_Visibility, Q);
+		}
+		const float A = bSeen ? 1.f : 0.4f;
+		float Y = Sp.Y;
+		if (!P.bMe)
+		{
+			const FString Tag = P.Doing.IsEmpty() || P.Doing == TEXT("站着") ? P.Name : FString::Printf(TEXT("%s · %s"), *P.Name, *P.Doing);
+			const float Size = 12.f * Scale;
+			const FVector2D Sz = Measure(Tag, Size, true);
+			Rect(Sp.X - Sz.X * 0.5f - 7.f * S, Y - Sz.Y - 4.f * S, Sz.X + 14.f * S, Sz.Y + 4.f * S, FLinearColor(0.02f, 0.03f, 0.06f, 0.55f * A));
+			Text(Tag, Sp.X, Y - Sz.Y - 2.f * S, Size, FLinearColor(1.f, 0.86f, 0.55f, A), true, true);
+			Y -= Sz.Y + 8.f * S;
+		}
+		if (!P.Bubble.IsEmpty() && P.BubbleAlpha > 0.f)
+		{
+			FString Said = P.Bubble;
+			if (Said.Len() > 28) Said = Said.Left(27) + TEXT("…");
+			const float Size = 13.f * Scale;
+			const FVector2D Sz = Measure(Said, Size);
+			const float BA = P.BubbleAlpha * A;
+			const float BW = Sz.X + 20.f * S, BH = Sz.Y + 10.f * S;
+			const float BX = Sp.X - BW * 0.5f, BY = Y - BH - 6.f * S;
+			Rect(BX, BY, BW, BH, FLinearColor(0.97f, 0.97f, 0.95f, 0.92f * BA));
+			// the little tail under the bubble
+			FCanvasTriangleItem Tail(FVector2D(Sp.X - 6.f * S, BY + BH), FVector2D(Sp.X + 6.f * S, BY + BH), FVector2D(Sp.X, BY + BH + 7.f * S),
+				Canvas->DefaultTexture ? Canvas->DefaultTexture->GetResource() : nullptr);
+			Tail.SetColor(FLinearColor(0.97f, 0.97f, 0.95f, 0.92f * BA));
+			Tail.BlendMode = SE_BLEND_Translucent;
+			Canvas->DrawItem(Tail);
+			FCanvasTextItem Item(FVector2D(Sp.X, BY + 5.f * S), FText::FromString(Said), PlanetFont::Get(Size * S, false), FLinearColor(0.08f, 0.08f, 0.12f, BA));
+			Item.bCentreX = true;
+			Canvas->DrawItem(Item);
+		}
+	}
+
+	// ---- Left side: who is here, then the last chat lines (all of them while the chat bar is open) ----
+	const bool bOpen = C->IsLiveChatOpen();
+	const double Now = FPlatformTime::Seconds();
+	const float X = 22.f * S + SafeL;
+	float Y = Canvas->ClipY * (bTouch ? 0.30f : 0.42f);
+	int32 Others = 0;
+	for (const APlanetCharacter::FLivePlayer& P : Players) Others += P.bMe ? 0 : 1;
+	{
+		const FLinearColor Dot = State == 2 ? FLinearColor(0.35f, 0.95f, 0.5f) : FLinearColor(1.f, 0.8f, 0.25f);
+		Rect(X, Y + 5.f * S, 8.f * S, 8.f * S, Dot);
+		const FString Head = State == 2
+			? (Others > 0 ? FString::Printf(TEXT("联机中 · 这里还有 %d 个人"), Others) : FString(TEXT("联机中 · 只有你在这里")))
+			: FString(TEXT("正在连服务器…"));
+		Text(Head, X + 14.f * S, Y, 10.5f, FLinearColor(0.85f, 0.92f, 0.95f, 0.9f));
+		Y += 18.f * S;
+		if (!C->GetLiveFollow().IsEmpty())
+		{
+			Text(FString::Printf(TEXT("→ 跟着 %s"), *C->GetLiveFollow()), X + 14.f * S, Y, 10.5f, FLinearColor(1.f, 0.78f, 0.45f, 0.95f));
+			Y += 18.f * S;
+		}
+	}
+	const TArray<APlanetCharacter::FLiveChatLine>& Lines = C->GetLiveChat();
+	const int32 Show = bOpen ? 12 : 6;
+	const int32 First = FMath::Max(0, Lines.Num() - Show);
+	for (int32 i = First; i < Lines.Num(); ++i)
+	{
+		const APlanetCharacter::FLiveChatLine& L = Lines[i];
+		const float Age = float(Now - L.Time);
+		const float A = bOpen ? 1.f : FMath::Clamp(14.f - Age, 0.f, 1.f);
+		if (A <= 0.f) continue;
+		FString Line = L.bSystem ? L.Text : FString::Printf(TEXT("%s：%s"), *L.Name, *L.Text);
+		if (Line.Len() > 40) Line = Line.Left(39) + TEXT("…");
+		const FVector2D Sz = Measure(Line, 12.f);
+		Rect(X - 4.f * S, Y - 1.f * S, Sz.X + 12.f * S, Sz.Y + 3.f * S, FLinearColor(0.01f, 0.02f, 0.04f, 0.45f * A));
+		const FLinearColor Col = L.bSystem ? FLinearColor(0.7f, 0.8f, 0.85f, A) : L.bMine ? FLinearColor(1.f, 0.86f, 0.55f, A) : FLinearColor(0.95f, 0.96f, 0.98f, A);
+		Text(Line, X, Y, 12.f, Col, !L.bSystem && !L.bMine ? false : L.bMine);
+		Y += Sz.Y + 4.f * S;
+	}
+	if (!bOpen && Others > 0 && Lines.Num() == 0)
+	{
+		Text(bTouch ? TEXT("菜单 → 聊天 说话") : TEXT("回车 或 / 说话"), X, Y, 10.f, FLinearColor(0.8f, 0.85f, 0.9f, 0.7f));
 	}
 }

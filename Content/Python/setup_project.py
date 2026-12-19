@@ -786,7 +786,13 @@ def build_skydome():
     add = expr(m, unreal.MaterialExpressionAdd, -400, 100)
     MEL.connect_material_expressions(lum, "", add, "A")
     MEL.connect_material_expressions(disk, "", add, "B")
-    MEL.connect_material_property(add, "", MP.MP_EMISSIVE_COLOR)
+    # The sun's disk is ~150,000 (10 lux over its tiny solid angle). Phones keep the scene in half floats (max
+    # ~65,000), so it overflows to infinity and bloom smears that into a blocky black hole round the sun.
+    # 20,000 is still blinding white after exposure.
+    cap = expr(m, unreal.MaterialExpressionMin, -200, 100)
+    cap.set_editor_property("const_b", 20000.0)
+    MEL.connect_material_expressions(add, "", cap, "A")
+    MEL.connect_material_property(cap, "", MP.MP_EMISSIVE_COLOR)
     finish(m)
 
 

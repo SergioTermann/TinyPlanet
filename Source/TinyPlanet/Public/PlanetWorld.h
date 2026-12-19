@@ -57,6 +57,10 @@ public:
 	/** World-space surface point (terrain, not ocean) along a direction from the planet center. */
 	UFUNCTION(BlueprintPure, Category = "Planet")
 	FVector GetSurfacePoint(const FVector& Direction) const;
+	/** Online visit: the owner changed the planet; load their edits again and show them. */
+	void GodReloadLive();
+	/** What was said for the newest wish (empty if none). */
+	FString GodLastSaid() const;
 	/** 0 at night .. 1 by day at the player (drives the fake bounce light on leaves and the explorer). */
 	float GetDayFactor() const { return DayFactor; }
 	float DayFactor = 1.f;

@@ -224,7 +224,7 @@ void APlanetPlayerController::LayoutTouch()
 				{ "Style", TEXT("画风"), EKeys::P }, { "Inspect", TEXT("观察"), EKeys::X }, { "Time", TEXT("按住快进"), EKeys::T } } },
 			{ TEXT("去哪儿"), { { "Home", TEXT("回家"), EKeys::H }, { "Boat", TEXT("码头"), EKeys::B }, { "Plane", TEXT("飞机"), EKeys::J },
 				{ "Sky", TEXT("空中平台"), EKeys::K }, { "Rocket", TEXT("火箭站"), EKeys::L } } },
-			{ TEXT("其他"), { { "Page", TEXT("生活技能"), EKeys::G }, { "Open", TEXT("打开/合上"), EKeys::Z },
+			{ TEXT("其他"), { { "Chat", TEXT("聊天"), EKeys::Slash }, { "Page", TEXT("生活技能"), EKeys::G }, { "Open", TEXT("打开/合上"), EKeys::Z },
 				{ "MiniIn", TEXT("小地图 +"), EKeys::Equals }, { "MiniOut", TEXT("小地图 −"), EKeys::Hyphen } } },
 			{ TEXT("我"), { { "Sound", bMuted ? TEXT("开声音") : TEXT("关声音"), EKeys::N }, { "Planets", TEXT("星球"), EKeys::I }, { "Settings", TEXT("用户设置"), EKeys::O },
 				{ "User", TEXT("换人"), EKeys::U }, { "Layout", TEXT("调整键位"), FKey() }, { "Quit", TEXT("退出游戏"), FKey() } } },
@@ -1024,6 +1024,13 @@ namespace TouchArt
 			// a power sign
 			P.Arc(C, S * 0.72f, -PI * 0.5f + 0.75f, PI * 1.5f - 0.75f, W, Col);
 			P.Line({ V(0.f, -0.92f), V(0.f, -0.12f) }, W, Col);
+			return true;
+		}
+		if (Id == "Chat")
+		{
+			// a speech bubble with three dots
+			P.Line({ V(-0.85f, -0.6f), V(0.85f, -0.6f), V(0.85f, 0.35f), V(-0.2f, 0.35f), V(-0.55f, 0.8f), V(-0.5f, 0.35f), V(-0.85f, 0.35f), V(-0.85f, -0.6f) }, W, Col);
+			for (float Dx : { -0.42f, 0.f, 0.42f }) P.Arc(V(Dx, -0.12f), S * 0.05f, 0.f, 2.f * PI, W, Col);
 			return true;
 		}
 		if (Id == "Planets")

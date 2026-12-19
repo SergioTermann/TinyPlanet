@@ -172,6 +172,12 @@ UPlanetMovementComponent* APlanetCharacter::GetPlanetMovement() const
 void APlanetCharacter::BeginPlay()
 {
 	Super::BeginPlay();
+	if (bLiveRemote)
+	{
+		// someone else in the live room: just the body, posed from the network (PlanetLive.cpp)
+		BeginLiveRemote();
+		return;
+	}
 
 	BuildBody();
 	BuildWaterFx();
@@ -410,6 +416,7 @@ void APlanetCharacter::Move(const FInputActionValue& Value)
 {
 	if (IsOnRocket()) return;
 	const FVector2D In = Value.Get<FVector2D>();
+	if (!LiveFollow.IsEmpty() && In.SizeSquared() > 0.04f) FollowLive(FString());   // taking over: stop following
 	if (DrivenCar)
 	{
 		if (bMapOpen) { DrivenCar->SetDriveInput(0.f, 0.f); return; }   // WASD turns the globe then
@@ -1152,12 +1159,18 @@ float APlanetCharacter::GetAltitudeMeters() const
 
 void APlanetCharacter::Tick(float DeltaSeconds)
 {
+	if (bLiveRemote)
+	{
+		TickLiveRemote(DeltaSeconds);
+		return;
+	}
 	Super::Tick(DeltaSeconds);
 	ApiTick(DeltaSeconds);
 	if (IsOnRocket())
 	{
 		// Strapped in: the rocket flies and its camera shows it; only the messages keep counting down
 		if (ToastTime > 0.f) ToastTime -= DeltaSeconds;
+		TickLive(DeltaSeconds);           // the others still see the rocket go
 		TickAudio(DeltaSeconds, false);   // (fades the ambience out)
 		// ...and the wish box still opens
 		TickGod();
@@ -1269,6 +1282,7 @@ void APlanetCharacter::Tick(float DeltaSeconds)
 	if (Held.IsValid() && !bSwimming) PoseCarry();
 	if (Seat.IsValid()) PoseSeated(DeltaSeconds);
 	PoseDaily(DeltaSeconds);
+	PoseEmote(DeltaSeconds, GroundSpeed, bAir);
 
 	// Jetpack flames
 	const bool bThrust = (bFlying || bJetting || (M->IsFalling() && Vel.Dot(Up) > 200.f)) && !bGliding && !bClimbing;

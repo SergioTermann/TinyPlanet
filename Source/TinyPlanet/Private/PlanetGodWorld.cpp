@@ -7,6 +7,7 @@
 // standing on the ground in the area is moved up or down with it.
 
 #include "PlanetWorld.h"
+#include "PlanetOnline.h"
 #include "PlanetUser.h"
 #include "Algo/Unique.h"
 #include "PlanetGod.h"
@@ -551,8 +552,29 @@ void APlanetWorld::GodSave() const
 	FString S;
 	TSharedRef<TJsonWriter<>> W = TJsonWriterFactory<>::Create(&S);
 	FJsonSerializer::Serialize(JRoot, W);
+	PlanetOnline::UploadSoon();   // online: the others on this planet see it within a few seconds
 	if (GodEdits.Num() == 0) { IFileManager::Get().Delete(*EditsPath(), false, true, true); return; }
 	FFileHelper::SaveStringToFile(S, *EditsPath(), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+}
+
+void APlanetWorld::GodReloadLive()
+{
+	// The owner's newest edits, fetched into this (visited) planet's folder: show them without loading the level again
+	WaitForGroundReaders();
+	const int32 Before = GodEdits.Num();
+	GodLoadAndReplay();
+	if (GodEdits.Num() < Before) GodReplay(true);   // something was taken back: the trees it had cleared grow again
+}
+
+FString APlanetWorld::GodLastSaid() const
+{
+	int32 Best = -1;
+	FString Said;
+	for (const FGodEdit& E : GodEdits)
+	{
+		if (E.Batch >= Best && !E.Said.IsEmpty()) { Best = E.Batch; Said = E.Said; }
+	}
+	return Said;
 }
 
 void APlanetWorld::GodLoadAndReplay()

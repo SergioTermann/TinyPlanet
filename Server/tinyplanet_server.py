@@ -15,6 +15,10 @@ What it keeps:
   - visits: anyone may ask to visit someone's planet; the owner says yes or no (and can take a yes back).
     Only the owner and approved visitors can download a planet, read its guestbook or write in it.
 
+  - live rooms (memory only): everyone on the same planet at the same time - its owner and the visitors they
+    approved - sends where they are and how they stand a few times a second and gets the others back, with a
+    shared chat. Nothing of it is written to disk.
+
 The HTTP API is plain JSON (see Docs/Online.md). It speaks plain HTTP: run it at home or behind HTTPS (a reverse
 proxy) when it faces the internet.
 """
@@ -22,12 +26,14 @@ proxy) when it faces the internet.
 import argparse
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import re
 import secrets
 import socket
 import sqlite3
+import subprocess
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -106,6 +112,7 @@ class Store:
         self.db.execute("PRAGMA foreign_keys = ON")
         self.db.executescript(SCHEMA)
         self.lock = threading.Lock()
+        self.edited = {}   # (owner_id, pid) -> when its edits or places last changed (since this server started)
         self.fails = {}   # name -> (count, locked_until)
 
     # ---- accounts ----
@@ -180,6 +187,8 @@ class Store:
                             (user["id"], pid, name, seed, edits if isinstance(edits, str) else "",
                              places if isinstance(places, str) else "", now, now))
         else:
+            if (isinstance(edits, str) and edits != old["edits"]) or (isinstance(places, str) and places != old["places"]):
+                self.edited[(user["id"], pid)] = now   # visitors in the room fetch it again
             self.db.execute("UPDATE planets SET name = ?, seed = ?, edits = ?, places = ?, updated = ? WHERE owner_id = ? AND pid = ?",
                             (name, seed, edits if isinstance(edits, str) else old["edits"],
                              places if isinstance(places, str) else old["places"], now, user["id"], pid))
@@ -323,12 +332,118 @@ class Store:
         return {"name": user["name"], "planets": planets, "pending": pending, "notes": notes}
 
 
-def make_handler(store):
+LIVE_STALE = 8.0          # seconds without an update before a player leaves the room
+LIVE_MAX_STATE = 6000     # characters of one player's state
+LIVE_CHAT_KEEP = 60       # chat lines a room remembers
+LIVE_CHAT_LEN = 200       # characters in one chat line
+LIVE_ACCESS_TTL = 20.0    # how long a "may be here" answer is trusted (a revoked visitor drops out within this)
+
+
+class Live:
+    """Who is on which planet right now. Memory only, behind its own lock (a few requests a second per player)."""
+
+    def __init__(self, store):
+        self.store = store
+        self.lock = threading.Lock()
+        self.rooms = {}        # (owner_id, pid) -> {"owner": name, "members": {uid: {...}}, "chat": [...]}
+        self.where = {}        # uid -> (owner_id, pid)
+        self.access = {}       # (uid, owner_lower, pid) -> (owner_id, owner_name, expires)
+        self.next_chat = int(time.time() * 1000)   # keeps going up across restarts: players still holding the old ids miss nothing
+
+    def room_for(self, user, owner_name, pid):
+        """The room key for this planet, if this user may be there (its owner or an approved visitor)."""
+        if not isinstance(pid, str) or not pid or len(pid) > 40:
+            raise ApiError(400, "没说是哪颗星球")
+        key = (user["id"], (owner_name or "").strip().lower(), pid)
+        now = time.time()
+        hit = self.access.get(key)
+        if hit and hit[2] > now:
+            return (hit[0], pid), hit[1]
+        with self.store.lock:
+            owner = self.store.find_user(owner_name)
+            ok = owner["id"] == user["id"] or self.store.may_see(user, owner["id"], pid)
+        if not ok:
+            raise ApiError(403, "主人还没同意你来")
+        self.access[key] = (owner["id"], owner["name"], now + LIVE_ACCESS_TTL)
+        return (owner["id"], pid), owner["name"]
+
+    def prune(self, now):
+        for rk in list(self.rooms):
+            room = self.rooms[rk]
+            for uid in [u for u, m in room["members"].items() if now - m["t"] > LIVE_STALE]:
+                del room["members"][uid]
+                if self.where.get(uid) == rk:
+                    del self.where[uid]
+            if not room["members"] and (not room["chat"] or now - room["chat"][-1]["t"] > 3600):
+                del self.rooms[rk]
+
+    def leave_all(self, uid):
+        rk = self.where.pop(uid, None)
+        if rk and rk in self.rooms:
+            self.rooms[rk]["members"].pop(uid, None)
+
+    def update(self, user, owner_name, pid, state, chat_after):
+        rk, owner = self.room_for(user, owner_name, pid)
+        if not isinstance(state, dict):
+            raise ApiError(400, "state 要是一个 JSON 对象")
+        if len(json.dumps(state)) > LIVE_MAX_STATE:
+            raise ApiError(413, "state 太大了")
+        try:
+            chat_after = int(chat_after)
+        except (TypeError, ValueError):
+            chat_after = -1
+        now = time.time()
+        with self.lock:
+            self.prune(now)
+            if self.where.get(user["id"]) != rk:
+                self.leave_all(user["id"])
+            room = self.rooms.setdefault(rk, {"owner": owner, "members": {}, "chat": []})
+            room["members"][user["id"]] = {"name": user["name"], "state": state, "t": now}
+            self.where[user["id"]] = rk
+            players = [{"name": m["name"], "state": m["state"], "age": round(now - m["t"], 2)}
+                       for uid, m in room["members"].items() if uid != user["id"]]
+            if chat_after < 0:   # just arrived: the last few lines of the last ten minutes
+                chat = [c for c in room["chat"] if now - c["t"] < 600][-10:]
+            else:
+                chat = [c for c in room["chat"] if c["id"] > chat_after]
+            last = room["chat"][-1]["id"] if room["chat"] else 0
+        return {"room": f"{owner}/{pid}", "players": players, "chat_last": last,
+                "edits_at": self.store.edited.get(rk, 0),
+                "chat": [{"id": c["id"], "name": c["name"], "text": c["text"]} for c in chat]}
+
+    def say(self, user, owner_name, pid, text):
+        rk, owner = self.room_for(user, owner_name, pid)
+        text = " ".join((text or "").split())
+        if not text:
+            raise ApiError(400, "没写话")
+        if len(text) > LIVE_CHAT_LEN:
+            raise ApiError(400, f"一句话最多 {LIVE_CHAT_LEN} 个字")
+        now = time.time()
+        with self.lock:
+            room = self.rooms.setdefault(rk, {"owner": owner, "members": {}, "chat": []})
+            line = {"id": self.next_chat, "name": user["name"], "text": text, "t": now}
+            self.next_chat += 1
+            room["chat"].append(line)
+            del room["chat"][:-LIVE_CHAT_KEEP]
+        return {"ok": True, "id": line["id"]}
+
+    def leave(self, user):
+        with self.lock:
+            self.leave_all(user["id"])
+        return {"ok": True}
+
+
+def make_handler(store, live):
     class Handler(BaseHTTPRequestHandler):
         server_version = "TinyPlanet/1"
+        protocol_version = "HTTP/1.1"   # keep the connection open: a player in a live room sends a few requests a second
 
         def log_message(self, fmt, *args):   # one short line per request, no tokens or bodies
-            print(f"{self.address_string()} {self.command} {urlparse(self.path).path} -> {args[1] if len(args) > 1 else ''}")
+            path = urlparse(self.path).path
+            code = str(args[1]) if len(args) > 1 else ""
+            if path.startswith("/api/live") and code == "200":
+                return   # a few a second per player in a room
+            print(f"{self.address_string()} {self.command} {path} -> {code}")
 
         def reply(self, status, obj):
             data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
@@ -338,14 +453,26 @@ def make_handler(store):
             self.end_headers()
             self.wfile.write(data)
 
-        def body(self):
-            n = int(self.headers.get("Content-Length") or 0)
+        def read_raw(self):
+            """Reads the whole request body up front: on a kept-open connection a body left unread (an early
+            401) would be taken for the start of the next request."""
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                n = 0
             if n > MAX_BODY:
+                self.close_connection = True
+                self.raw = None
+                return
+            self.raw = self.rfile.read(n) if n > 0 else b""
+
+        def body(self):
+            if self.raw is None:
                 raise ApiError(413, "太大了")
-            if n == 0:
+            if not self.raw:
                 return {}
             try:
-                obj = json.loads(self.rfile.read(n).decode("utf-8"))
+                obj = json.loads(self.raw.decode("utf-8"))
             except (ValueError, UnicodeDecodeError):
                 raise ApiError(400, "不是 JSON")
             if not isinstance(obj, dict):
@@ -361,6 +488,17 @@ def make_handler(store):
             if not parts or parts[0] != "api":
                 raise ApiError(404, "没有这个地址")
             p = parts[1:]
+            if method == "POST" and p and p[0] == "live":
+                with store.lock:
+                    user = store.user_for(self.token())
+                b = self.body()
+                if p == ["live"]:
+                    return live.update(user, b.get("owner"), b.get("pid"), b.get("state"), b.get("chat_after", -1))
+                if p == ["live", "chat"]:
+                    return live.say(user, b.get("owner"), b.get("pid"), b.get("text"))
+                if p == ["live", "leave"]:
+                    return live.leave(user)
+                raise ApiError(404, "没有这个地址")
             with store.lock:
                 if method == "GET" and p == ["health"]:
                     return {"ok": True, "server": "TinyPlanet"}
@@ -403,6 +541,7 @@ def make_handler(store):
             raise ApiError(404, "没有这个地址")
 
         def handle_any(self, method):
+            self.read_raw()
             try:
                 self.reply(200, self.route(method))
             except ApiError as e:
@@ -427,15 +566,26 @@ def make_handler(store):
 
 
 def lan_addresses():
-    out = set()
+    """Addresses a phone on the same Wi-Fi can use. A VPN or proxy (fake-IP ranges like 198.18.x) can own the
+    default route, so every interface is listed and only home-network ranges are kept."""
+    found = set()
     try:
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         s.connect(("192.0.2.1", 9))   # no packet is sent; this only picks the outgoing interface
-        out.add(s.getsockname()[0])
+        found.add(s.getsockname()[0])
         s.close()
     except OSError:
         pass
-    return sorted(a for a in out if not a.startswith("127."))
+    try:
+        text = subprocess.run(["ifconfig"], capture_output=True, text=True, timeout=3).stdout
+        found.update(re.findall(r"inet (\d+\.\d+\.\d+\.\d+)", text))
+    except (OSError, subprocess.SubprocessError):
+        pass
+    home = [a for a in found if ipaddress.ip_address(a).is_private
+            and not ipaddress.ip_address(a).is_loopback
+            and ipaddress.ip_address(a) not in ipaddress.ip_network("198.18.0.0/15")
+            and not a.startswith("169.254.")]
+    return sorted(home)
 
 
 def main():
@@ -446,7 +596,8 @@ def main():
     a = ap.parse_args()
     os.makedirs(a.data, exist_ok=True)
     store = Store(os.path.join(a.data, "tinyplanet.db"))
-    httpd = ThreadingHTTPServer((a.host, a.port), make_handler(store))
+    httpd = ThreadingHTTPServer((a.host, a.port), make_handler(store, Live(store)))
+    httpd.daemon_threads = True
     print(f"TinyPlanet server on {a.host}:{a.port}, data in {a.data}")
     if a.host in ("0.0.0.0", ""):
         for ip in lan_addresses():

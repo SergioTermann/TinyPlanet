@@ -87,7 +87,7 @@ TArray<APlanetVehicle*> APlanetWorld::GetVehicles() const
 	for (APlanetVehicle* V : { static_cast<APlanetVehicle*>(Car.Get()), static_cast<APlanetVehicle*>(Boat.Get()), static_cast<APlanetVehicle*>(Plane.Get()),
 		static_cast<APlanetVehicle*>(Bicycle.Get()), static_cast<APlanetVehicle*>(HotAirBalloon.Get()), static_cast<APlanetVehicle*>(Submarine.Get()) })
 	{
-		if (V) Out.Add(V);
+		if (V && !V->ActorHasTag(TEXT("LiveTaken"))) Out.Add(V);   // someone online is using it right now
 	}
 	return Out;
 }

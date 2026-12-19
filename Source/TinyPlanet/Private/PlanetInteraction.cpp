@@ -112,6 +112,9 @@ void APlanetCharacter::TickInteraction(float DeltaSeconds)
 	// Online: new visit requests, answers and guestbook lines; changed planets go up to the server (PlanetOnline)
 	TWeakObjectPtr<APlanetCharacter> WeakMe = this;
 	PlanetOnline::Tick(DeltaSeconds, [WeakMe](const FString& Msg) { if (WeakMe.IsValid()) WeakMe->Toast(Msg); });
+	// The live room: send where I am, show the others, chat (PlanetLive.cpp)
+	TickLive(DeltaSeconds);
+	if (IsLiveChatOpen()) return;   // the chat bar has the keys (Enter sends, Esc closes)
 	TickPlanets();
 	if (IsPlanetsOpen()) return;   // the 星球 panel has the keys (Esc / 关闭 / 返回)
 	TickGod();
@@ -125,6 +128,14 @@ void APlanetCharacter::TickInteraction(float DeltaSeconds)
 	if (PC->WasInputKeyJustPressed(EKeys::O) && !IsTypingOnBoard()) { OpenSettings(); return; }
 	// 星球: my planets, online, visiting (I; 菜单 → 星球 on a phone)
 	if (PC->WasInputKeyJustPressed(EKeys::I) && !IsTypingOnBoard()) { OpenPlanets(); return; }
+	// Chat with the others on this planet: / from anywhere, Enter while just walking about (Enter has other jobs in
+	// the panels, the map, photo mode and on a board); 菜单 → 聊天 on a phone sends the /
+	if (!IsTypingOnBoard() && (PC->WasInputKeyJustPressed(EKeys::Slash)
+		|| (PC->WasInputKeyJustPressed(EKeys::Enter) && !bMapOpen && !bClockPanel && !Board.IsValid() && !IsPhotoMode() && !IsPanelOpen())))
+	{
+		OpenLiveChat();
+		return;
+	}
 
 	if (PC->WasInputKeyJustPressed(EKeys::Tab) && !bMapOpen) ToggleClockPanel();
 

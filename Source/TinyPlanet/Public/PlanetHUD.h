@@ -44,6 +44,8 @@ private:
 	/** Breaks Str into lines no wider than MaxW (works for Chinese: it can break anywhere). */
 	TArray<FString> Wrap(const FString& Str, float Size, float MaxW) const;
 	void DrawCall(const APlanetCharacter* C);
+	/** The live room: name tags and speech bubbles over the others, the chat lines, who is here (PlanetHUD.cpp). */
+	void DrawLive(const APlanetCharacter* C);
 	void DrawViewfinder(const APlanetCharacter* C);
 	void DrawPhotoThumb(const APlanetCharacter* C);
 	void DrawWatch(const APlanetCharacter* C, APlanetWorld* Planet);
