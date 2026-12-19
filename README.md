@@ -835,6 +835,7 @@ xcrun devicectl device install app --device <iPhone 的 UDID> Binaries/IOS/TinyP
 - `PlanetDaily` —— 技能栏生活页：技能表、联系人和通话台词、日程、文档内容；手机 / 咖啡杯 / 笔记本电脑 / 扫帚的代码建模，每项的双臂 IK 姿势和头部动作，电脑屏幕的渲染目标（打字的文档），拍照存图和缩略图，便签的贴 / 撕 / 保存，蒸汽和灰尘的小粒子池，今天的统计。
 - `PlanetUser` / `PlanetLogin.cpp` —— 登录：账号（`Saved/Users/Accounts.json`，密码加盐哈希）、名字到星球 seed（从检查过的一批 seed 里按名字挑）、每个人的存档文件夹和设置文件（`Settings.json`，设备共用的 `Device.json`，旧设置自动搬过来）、第一次登录接收旧存档；登录界面（Slate）、换人、为新登录的人重建关卡。
 - `PlanetLoading.cpp` —— 加载画面（点点小星球、光环、月亮、正在造什么、进度条），由 movie player 在加载关卡时画；开场的镜头俯冲在 `PlanetCharacter.cpp`（TickIntro），画面上的字在 `PlanetHUD.cpp`（DrawIntro）。
+- `PlanetExit.cpp` —— 退出游戏：手机上先回到桌面、再直接结束进程（引擎自己的退出在 iOS 上要把整个引擎关一遍，会卡住）；回桌面用的是苹果的私有接口，自己装着用没问题，上架 App Store 前要去掉。
 - `PlanetSettingsPanel.cpp` —— 用户设置面板（O / 菜单 → 用户设置）：选许愿用的大模型、粘贴钥匙、改模型、测试连接，声音、画风、换人、退出游戏；设置本身由 `PlanetGod.cpp` 存进每个人的 `AiSettings.json`。
 - `PlanetGod` —— 许愿（和世界对话）：`PlanetGod.cpp` 把一句话变成编辑指令（Claude Messages API + JSON schema，硅基流动 chat/completions + JSON 模式，或关键词解析）；`PlanetGodWorld.cpp` 是星球上的改动（叠在 `HeightAt` 上的平滑地形起伏、避开建筑的遮罩、用实例化网格放的树 / 石头 / 方块 / 路灯 / 小屋、清除）以及存档、重放和撤销；`PlanetGodPanel.cpp` 是对话框（Slate）、把"这里 / 前面 / 地名 / 往前 N 米"落到星球上的方向，和发给 Claude 的场景描述。
 - `PlanetClock` —— 世界时钟：城市表（经纬度、时区、夏令时规则）、当地时间和太阳高度计算。

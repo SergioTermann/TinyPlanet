@@ -24,6 +24,7 @@
 #include "Materials/MaterialInstanceDynamic.h"
 #include "UObject/ConstructorHelpers.h"
 #include "Kismet/KismetSystemLibrary.h"
+#include "PlanetExit.h"
 #include "Misc/CommandLine.h"
 #include "PlanetUser.h"
 
@@ -907,7 +908,8 @@ void APlanetCharacter::ExitGame()
 	if (IsSettingsOpen()) CloseSettings();
 	// In Play-In-Editor "quit" would close the whole editor: the editor's own Stop button ends the session
 	if (GetWorld() && GetWorld()->WorldType == EWorldType::PIE) return;
-#if PLATFORM_IOS || PLATFORM_ANDROID
+	if (PlanetExit::LeaveNow()) return;   // phones: straight back to the home screen (PlanetExit.cpp)
+#if PLATFORM_ANDROID
 	FPlatformMisc::RequestExit(false, TEXT("TinyPlanet 退出游戏"));
 #else
 	UKismetSystemLibrary::QuitGame(this, Cast<APlayerController>(Controller), EQuitPreference::Quit, false);
