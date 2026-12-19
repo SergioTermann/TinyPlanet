@@ -99,6 +99,7 @@ void APlanetCharacter::OpenSettings()
 	UGameViewportClient* VC = GetWorld() ? GetWorld()->GetGameViewport() : nullptr;
 	if (!PC || !VC || IsSettingsOpen() || IsLoginOpen()) return;
 	if (IsGodOpen()) CloseGod();
+	if (IsPlanetsOpen()) ClosePlanets();
 	if (Board.IsValid()) StopWriting();
 	if (bClockPanel) ToggleClockPanel();
 	if (bMapOpen) ToggleMap();

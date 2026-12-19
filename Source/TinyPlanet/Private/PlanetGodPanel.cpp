@@ -118,6 +118,7 @@ void APlanetCharacter::OpenGod()
 	UGameViewportClient* VC = GetWorld() ? GetWorld()->GetGameViewport() : nullptr;
 	if (!PC || !VC || IsGodOpen()) return;
 	if (IsSettingsOpen()) CloseSettings();
+	if (IsPlanetsOpen()) ClosePlanets();
 	if (Board.IsValid()) StopWriting();
 	if (bClockPanel) ToggleClockPanel();
 	if (bMapOpen) ToggleMap();
@@ -334,6 +335,12 @@ void APlanetCharacter::GodSay(const FString& InSay, bool bForceOffline)
 	{
 		PlanetGod::SetApiKey(FString());
 		GodLine(PlanetGod::HasApiKey() ? TEXT("世界：存的钥匙删了（环境变量里还有一把）。") : TEXT("世界：钥匙删了，我只认得简单的说法了。"));
+		return;
+	}
+	if (PlanetUser::IsVisiting())
+	{
+		GodLine(FString::Printf(TEXT("你：%s"), *Say));
+		GodLine(FString::Printf(TEXT("世界：这是 %s 的星球，在这里许的愿不算数。想说什么，可以在「星球」里给主人留言。"), *PlanetUser::GetVisit().Owner));
 		return;
 	}
 	if (bGodBusy)

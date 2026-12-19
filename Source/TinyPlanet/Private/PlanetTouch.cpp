@@ -169,7 +169,7 @@ void APlanetPlayerController::LayoutTouch()
 	const bool bBoard = C && C->GetBoard();
 	const bool bPhoto = C && C->IsPhotoMode();
 	const bool bGod = C && C->IsGodOpen();
-	const bool bSettings = C && C->IsSettingsOpen();
+	const bool bSettings = C && (C->IsSettingsOpen() || C->IsPlanetsOpen());
 	const bool bBusy = bMap || bPanel || bBoard || bPhoto || bGod || bSettings;
 	if (bBusy) bMoreOpen = bQuitAsk = false;
 	{
@@ -226,7 +226,7 @@ void APlanetPlayerController::LayoutTouch()
 				{ "Sky", TEXT("空中平台"), EKeys::K }, { "Rocket", TEXT("火箭站"), EKeys::L } } },
 			{ TEXT("其他"), { { "Page", TEXT("生活技能"), EKeys::G }, { "Open", TEXT("打开/合上"), EKeys::Z },
 				{ "MiniIn", TEXT("小地图 +"), EKeys::Equals }, { "MiniOut", TEXT("小地图 −"), EKeys::Hyphen } } },
-			{ TEXT("我"), { { "Sound", bMuted ? TEXT("开声音") : TEXT("关声音"), EKeys::N }, { "Settings", TEXT("用户设置"), EKeys::O },
+			{ TEXT("我"), { { "Sound", bMuted ? TEXT("开声音") : TEXT("关声音"), EKeys::N }, { "Planets", TEXT("星球"), EKeys::I }, { "Settings", TEXT("用户设置"), EKeys::O },
 				{ "User", TEXT("换人"), EKeys::U }, { "Layout", TEXT("调整键位"), FKey() }, { "Quit", TEXT("退出游戏"), FKey() } } },
 		};
 		const int32 Cols = 6;
@@ -1024,6 +1024,15 @@ namespace TouchArt
 			// a power sign
 			P.Arc(C, S * 0.72f, -PI * 0.5f + 0.75f, PI * 1.5f - 0.75f, W, Col);
 			P.Line({ V(0.f, -0.92f), V(0.f, -0.12f) }, W, Col);
+			return true;
+		}
+		if (Id == "Planets")
+		{
+			// a planet with a ring, and a smaller one beside it
+			P.Arc(V(-0.12f, 0.1f), S * 0.5f, 0.f, 2.f * PI, W, Col);
+			P.Line({ V(-0.95f, 0.38f), V(-0.62f, 0.25f) }, W * 0.8f, Col);
+			P.Line({ V(0.4f, -0.1f), V(0.72f, -0.22f) }, W * 0.8f, Col);
+			P.Arc(V(0.62f, -0.62f), S * 0.2f, 0.f, 2.f * PI, W * 0.8f, Col);
 			return true;
 		}
 		if (Id == "Layout")

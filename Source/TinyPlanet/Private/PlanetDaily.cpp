@@ -122,7 +122,9 @@ namespace PlanetDailyDetail
 		return FMath::SmoothStep(A, A + Ramp, T) * (1.f - FMath::SmoothStep(B - Ramp, B, T));
 	}
 
-	static FString NotesFile() { return PlanetUser::Dir() / TEXT("Boards") / TEXT("StickyNotes.txt"); }
+	// (visiting someone: their notes stay on their device; nothing of the visitor's shows there either)
+	static FString BoardsDir() { return (PlanetUser::IsVisiting() ? PlanetUser::WorldDir() : PlanetUser::Dir()) / TEXT("Boards"); }
+	static FString NotesFile() { return BoardsDir() / TEXT("StickyNotes.txt"); }
 }
 using namespace PlanetDailyDetail;
 
@@ -1031,7 +1033,7 @@ void APlanetCharacter::ToggleStickyNote()
 		const int32 Idx = Notes.IndexOfByPredicate([B](const FNoteRec& R) { return R.Board.Get() == B; });
 		if (Idx != INDEX_NONE)
 		{
-			const FString File = PlanetUser::Dir() / TEXT("Boards") / (Notes[Idx].Key + TEXT(".png"));
+			const FString File = BoardsDir() / (Notes[Idx].Key + TEXT(".png"));
 			B->Destroy();
 			IFileManager::Get().Delete(*File, false, true, true);
 			Notes.RemoveAt(Idx);
@@ -1075,7 +1077,7 @@ void APlanetCharacter::ToggleStickyNote()
 	if (Notes.Num() > 40)
 	{
 		if (APlanetBoard* Old = Notes[0].Board.Get()) Old->Destroy();
-		IFileManager::Get().Delete(*(PlanetUser::Dir() / TEXT("Boards") / (Notes[0].Key + TEXT(".png"))), false, true, true);
+		IFileManager::Get().Delete(*(BoardsDir() / (Notes[0].Key + TEXT(".png"))), false, true, true);
 		Notes.RemoveAt(0);
 	}
 	SaveStickyNotes();

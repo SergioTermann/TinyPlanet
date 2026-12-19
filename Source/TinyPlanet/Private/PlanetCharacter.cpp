@@ -880,6 +880,7 @@ void APlanetCharacter::QuitGame()
 	// Esc first backs out of whatever you are doing
 	if (IsGodOpen()) { CloseGod(); return; }
 	if (IsSettingsOpen()) { CloseSettings(); return; }
+	if (IsPlanetsOpen()) { ClosePlanets(); return; }
 	if (bMapOpen) { ToggleMap(); return; }
 	if (bClockPanel) { ToggleClockPanel(); return; }
 	if (Board.IsValid()) { StopWriting(); return; }
@@ -906,6 +907,7 @@ void APlanetCharacter::ExitGame()
 	if (Board.IsValid()) StopWriting();
 	if (IsGodOpen()) CloseGod();
 	if (IsSettingsOpen()) CloseSettings();
+	if (IsPlanetsOpen()) ClosePlanets();
 	// In Play-In-Editor "quit" would close the whole editor: the editor's own Stop button ends the session
 	if (GetWorld() && GetWorld()->WorldType == EWorldType::PIE) return;
 	if (PlanetExit::LeaveNow()) return;   // phones: straight back to the home screen (PlanetExit.cpp)

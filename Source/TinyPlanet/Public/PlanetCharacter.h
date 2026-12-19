@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Character.h"
 #include "PlanetGod.h"
+#include "PlanetOnline.h"
 #include "PlanetCharacter.generated.h"
 
 class USpringArmComponent;
@@ -89,6 +90,21 @@ public:
 	bool IsSettingsTesting() const { return bSettingsTesting; }
 	/** The 测试连接 button: one tiny request with this player's provider, key and model. */
 	void TestModelConnection();
+
+	// ---------- 星球 (PlanetPlanetsPanel.cpp): my planets, playing online, visiting, the guestbook ----------
+	/** Opens / closes the 星球 panel (I, or 菜单 → 星球 on a phone). */
+	void TogglePlanets();
+	bool IsPlanetsOpen() const { return PlanetsRoot.IsValid(); }
+	/** 0 我的星球, 1 拜访, 2 申请, 3 留言簿. */
+	void SetPlanetsTab(int32 Tab);
+	int32 GetPlanetsTab() const { return PlanetsTab; }
+	const FString& GetPlanetsStatus() const { return PlanetsStatus; }
+	/** Plays one of my planets (the level is built again). */
+	bool GoToPlanet(const FString& Id);
+	/** Downloads someone's planet (they must have said yes) and goes there. */
+	void VisitPlanet(const FString& Owner, const FString& Pid);
+	/** From a visit back to my own planet. */
+	void LeaveVisit();
 
 	// ---------- Who is playing (PlanetLogin.cpp, accounts in PlanetUser.h) ----------
 	/** The login screen is up (nobody logged in yet this run). */
@@ -300,6 +316,25 @@ private:
 	TArray<FString> GodPlaceNames() const;
 	FString GodContext() const;
 	void GodLine(const FString& Line);
+	// The 星球 panel (PlanetPlanetsPanel.cpp)
+	TSharedPtr<class SWidget> PlanetsRoot;
+	TSharedPtr<class SVerticalBox> PlanetsBody;
+	int32 PlanetsTab = 0;
+	FString PlanetsStatus;
+	bool bPlanetsClose = false;
+	bool bPlanetsDirty = false;                     // something changed: the body is built again on the next tick
+	bool bPlanetsVisiting = false;                  // a download for a visit is under way
+	FString PlanetsNewName, PlanetsServerText, PlanetsPassword, PlanetsWho, PlanetsMessage, PlanetsNoteText;
+	FString PlanetsFoundOwner;
+	TArray<PlanetOnline::FTheirPlanet> PlanetsFound;
+	TArray<PlanetOnline::FNote> PlanetsNotes;
+	FString PlanetsNotesFor;                        // owner/pid the guestbook lines are of
+	void OpenPlanets();
+	void ClosePlanets();
+	void TickPlanets();
+	void RebuildPlanets();
+	void LoadPlanetNotes();
+
 	// The user settings (PlanetSettingsPanel.cpp)
 	TSharedPtr<class SWidget> SettingsRoot;
 	TSharedPtr<class SEditableTextBox> SettingsKey;

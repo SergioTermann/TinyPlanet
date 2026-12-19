@@ -30,7 +30,7 @@
 
 namespace PlanetGodWorldDetail
 {
-	static FString EditsPath() { return PlanetUser::Dir() / TEXT("GodEdits.json"); }
+	static FString EditsPath() { return PlanetUser::WorldDir() / TEXT("GodEdits.json"); }   // per planet (PlanetUser::WorldDir)
 
 	static void Basis(const FVector& D, FVector& T1, FVector& T2)
 	{

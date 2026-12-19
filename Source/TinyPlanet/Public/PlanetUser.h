@@ -49,6 +49,45 @@ namespace PlanetUser
 	/** Once per run: logs the last one in again when they set no password. */
 	bool TryAutoLogin();
 
+	// ---------- This player's planets (Planets.json in their folder) ----------
+	// The first is the planet their name grows ("home", whose files stay where they always were); more can be
+	// added, each from a seed of its own. What changes a planet (wish edits, named places, what objects remember)
+	// is kept per planet; memo boards, notes, photos and settings belong to the person and go everywhere with them.
+	struct FPlanet
+	{
+		FString Id;        // "home", or "p" + a few hex digits
+		FString Name;
+		int32 Seed = 0;
+		FString Created;
+	};
+	TArray<FPlanet> GetPlanets();
+	/** The planet being played: theirs, or while visiting the one visited (Id = its owner's id for it). */
+	FPlanet CurrentPlanet();
+	bool AddPlanet(const FString& Name, FPlanet& Out, FString& OutWhy);
+	bool RenamePlanet(const FString& Id, const FString& Name, FString& OutWhy);
+	/** Which of their planets to play; takes effect when the level is built again. */
+	bool SetCurrentPlanet(const FString& Id);
+	/** One of their own planets' folder for world files (home: their own folder). */
+	FString PlanetDir(const FString& Id);
+	/** The folder of the planet being played: wish edits, named places, what objects remember. */
+	FString WorldDir();
+
+	// ---------- Visiting someone else's planet (downloaded from the game server; see PlanetOnline) ----------
+	struct FVisit
+	{
+		FString Owner;     // their name
+		FString Pid;       // their id for the planet
+		FString Name;      // the planet's name
+		int32 Seed = 0;
+	};
+	/** Plays this planet from the next level load on, from the files in VisitDir (read-only). */
+	void BeginVisit(const FVisit& Visit);
+	void EndVisit();
+	bool IsVisiting();
+	FVisit GetVisit();
+	/** Where a visited planet's files are put (inside the visitor's own folder). */
+	FString VisitDir(const FString& Owner, const FString& Pid);
+
 	/** A line for whoever arrives on the planet after the login screen reloads it (shown once). */
 	void SetNote(const FString& Note);
 	FString TakeNote();

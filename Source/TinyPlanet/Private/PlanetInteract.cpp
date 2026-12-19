@@ -1584,7 +1584,9 @@ void APlanetBoard::RedrawTyped()
 
 FString APlanetBoard::SavePath() const
 {
-	return FPaths::Combine(PlanetUser::Dir(), TEXT("Boards"), Spec.SaveKey + (Spec.bTyped ? TEXT(".txt") : TEXT(".png")));
+	// The player's own memos go with them to each of their planets; on someone else's planet the boards are blank
+	// (the owner's memos never leave their device) and read-only
+	return FPaths::Combine(PlanetUser::IsVisiting() ? PlanetUser::WorldDir() : PlanetUser::Dir(), TEXT("Boards"), Spec.SaveKey + (Spec.bTyped ? TEXT(".txt") : TEXT(".png")));
 }
 
 void APlanetBoard::Save()

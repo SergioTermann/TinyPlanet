@@ -38,7 +38,22 @@ namespace
 		int32 Fails = 0;
 		double LockedUntil = 0.0;
 		FString Note;
+		bool bVisiting = false;
+		FVisit Visit;
 	};
+
+	/** The logged-in player's planet list, read once per player. */
+	struct FPlanets
+	{
+		FString ForId;
+		FString Current = TEXT("home");
+		TArray<FPlanet> List;
+	};
+	FPlanets& PlanetsState()
+	{
+		static FPlanets P;
+		return P;
+	}
 
 	FState& St()
 	{
@@ -312,7 +327,7 @@ int32 SeedFor(const FString& Name)
 
 int32 GetSeed()
 {
-	if (IsLoggedIn()) return St().Accounts[St().Current].Seed;
+	if (IsLoggedIn()) return CurrentPlanet().Seed;
 	const int32 L = Find(St().Last);
 	return L != INDEX_NONE ? St().Accounts[L].Seed : DefaultSeed;
 }
@@ -423,6 +438,7 @@ bool Login(const FString& InName, const FString& Password, FString& OutMessage, 
 		}
 	}
 	S.Fails = 0;
+	S.bVisiting = false;
 	S.Current = Idx;
 	S.Last = S.Accounts[Idx].Name;
 	Save();
@@ -434,6 +450,7 @@ bool Login(const FString& InName, const FString& Password, FString& OutMessage, 
 void Logout()
 {
 	Load();
+	St().bVisiting = false;
 	St().Current = INDEX_NONE;
 	St().bAutoTried = true;   // the next one in types their name
 }
@@ -451,6 +468,192 @@ bool TryAutoLogin()
 	UE_LOG(LogTemp, Log, TEXT("TinyPlanet: logged straight back in (account %s, no password)"), *S.Accounts[I].Id);
 	return true;
 }
+
+// ---------------------------------------------------------------- planets
+
+namespace
+{
+	constexpr int32 MaxPlanets = 30;
+
+	FString PlanetsFile() { return Dir() / TEXT("Planets.json"); }
+
+	void SavePlanets()
+	{
+		const FPlanets& P = PlanetsState();
+		TSharedRef<FJsonObject> Root = MakeShared<FJsonObject>();
+		Root->SetStringField(TEXT("current"), P.Current);
+		TArray<TSharedPtr<FJsonValue>> List;
+		for (const FPlanet& Pl : P.List)
+		{
+			TSharedRef<FJsonObject> J = MakeShared<FJsonObject>();
+			J->SetStringField(TEXT("id"), Pl.Id);
+			J->SetStringField(TEXT("name"), Pl.Name);
+			J->SetNumberField(TEXT("seed"), Pl.Seed);
+			J->SetStringField(TEXT("created"), Pl.Created);
+			List.Add(MakeShared<FJsonValueObject>(J));
+		}
+		Root->SetArrayField(TEXT("planets"), List);
+		FString Out;
+		const TSharedRef<TJsonWriter<>> W = TJsonWriterFactory<>::Create(&Out);
+		FJsonSerializer::Serialize(Root, W);
+		FFileHelper::SaveStringToFile(Out, *PlanetsFile(), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+	}
+
+	/** The list of whoever is logged in (their name's planet first, made the first time it's asked for). */
+	FPlanets& Planets()
+	{
+		FPlanets& P = PlanetsState();
+		const FString Id = GetId();
+		if (P.ForId == Id) return P;
+		P = FPlanets();
+		P.ForId = Id;
+		if (Id.IsEmpty()) return P;
+		FString Text;
+		TSharedPtr<FJsonObject> J;
+		if (FFileHelper::LoadFileToString(Text, *PlanetsFile()) && FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text), J) && J.IsValid())
+		{
+			J->TryGetStringField(TEXT("current"), P.Current);
+			const TArray<TSharedPtr<FJsonValue>>* List = nullptr;
+			if (J->TryGetArrayField(TEXT("planets"), List))
+			{
+				for (const TSharedPtr<FJsonValue>& V : *List)
+				{
+					const TSharedPtr<FJsonObject>* O = nullptr;
+					if (!V.IsValid() || !V->TryGetObject(O)) continue;
+					FPlanet Pl;
+					(*O)->TryGetStringField(TEXT("id"), Pl.Id);
+					(*O)->TryGetStringField(TEXT("name"), Pl.Name);
+					(*O)->TryGetNumberField(TEXT("seed"), Pl.Seed);
+					(*O)->TryGetStringField(TEXT("created"), Pl.Created);
+					if (!Pl.Id.IsEmpty() && Pl.Seed != 0 && !P.List.ContainsByPredicate([&Pl](const FPlanet& X) { return X.Id == Pl.Id; })) P.List.Add(Pl);
+				}
+			}
+		}
+		if (!P.List.ContainsByPredicate([](const FPlanet& X) { return X.Id == TEXT("home"); }))
+		{
+			const FAccount& A = St().Accounts[St().Current];
+			FPlanet Home;
+			Home.Id = TEXT("home");
+			Home.Name = FString::Printf(TEXT("%s的星球"), *A.Name);
+			Home.Seed = A.Seed;
+			Home.Created = A.Created;
+			P.List.Insert(Home, 0);
+			SavePlanets();
+		}
+		if (!P.List.ContainsByPredicate([&P](const FPlanet& X) { return X.Id == P.Current; })) P.Current = TEXT("home");
+		return P;
+	}
+
+	bool CleanName(const FString& In, FString& Out, FString& Why)
+	{
+		Out = In.TrimStartAndEnd();
+		if (Out.IsEmpty()) { Why = TEXT("先起个名字。"); return false; }
+		if (Out.Len() > 24) { Why = TEXT("星球的名字最多 24 个字。"); return false; }
+		for (const TCHAR C : Out) if (C < 32 || C == 127) { Why = TEXT("名字里有看不见的字符。"); return false; }
+		return true;
+	}
+}
+
+TArray<FPlanet> GetPlanets()
+{
+	if (!IsLoggedIn()) return {};
+	return Planets().List;
+}
+
+FPlanet CurrentPlanet()
+{
+	if (St().bVisiting)
+	{
+		FPlanet V;
+		V.Id = St().Visit.Pid;
+		V.Name = St().Visit.Name;
+		V.Seed = St().Visit.Seed;
+		return V;
+	}
+	if (!IsLoggedIn()) return FPlanet();
+	FPlanets& P = Planets();
+	for (const FPlanet& Pl : P.List) if (Pl.Id == P.Current) return Pl;
+	return P.List.Num() ? P.List[0] : FPlanet();
+}
+
+bool AddPlanet(const FString& InName, FPlanet& Out, FString& OutWhy)
+{
+	if (!IsLoggedIn()) { OutWhy = TEXT("先登录。"); return false; }
+	FPlanets& P = Planets();
+	FString Name;
+	if (!CleanName(InName, Name, OutWhy)) return false;
+	if (P.List.Num() >= MaxPlanets) { OutWhy = FString::Printf(TEXT("最多 %d 颗星球。"), MaxPlanets); return false; }
+	// A good seed (see GoodSeeds) none of their planets grows from yet
+	TArray<int32> Free;
+	for (const int32 Seed : GoodSeeds) if (!P.List.ContainsByPredicate([Seed](const FPlanet& X) { return X.Seed == Seed; })) Free.Add(Seed);
+	if (Free.Num() == 0) { OutWhy = TEXT("没有新的星球可以长了。"); return false; }
+	FPlanet Pl;
+	do { Pl.Id = TEXT("p") + FGuid::NewGuid().ToString(EGuidFormats::Digits).Left(8).ToLower(); }
+	while (P.List.ContainsByPredicate([&Pl](const FPlanet& X) { return X.Id == Pl.Id; }));
+	Pl.Name = Name;
+	Pl.Seed = Free[FMath::RandRange(0, Free.Num() - 1)];
+	Pl.Created = FDateTime::UtcNow().ToIso8601();
+	P.List.Add(Pl);
+	SavePlanets();
+	IFileManager::Get().MakeDirectory(*PlanetDir(Pl.Id), true);
+	Out = Pl;
+	return true;
+}
+
+bool RenamePlanet(const FString& Id, const FString& InName, FString& OutWhy)
+{
+	if (!IsLoggedIn()) { OutWhy = TEXT("先登录。"); return false; }
+	FString Name;
+	if (!CleanName(InName, Name, OutWhy)) return false;
+	for (FPlanet& Pl : Planets().List)
+	{
+		if (Pl.Id != Id) continue;
+		Pl.Name = Name;
+		SavePlanets();
+		return true;
+	}
+	OutWhy = TEXT("没有这颗星球。");
+	return false;
+}
+
+bool SetCurrentPlanet(const FString& Id)
+{
+	if (!IsLoggedIn()) return false;
+	FPlanets& P = Planets();
+	if (!P.List.ContainsByPredicate([&Id](const FPlanet& X) { return X.Id == Id; })) return false;
+	P.Current = Id;
+	St().bVisiting = false;
+	SavePlanets();
+	return true;
+}
+
+FString PlanetDir(const FString& Id)
+{
+	return Id.IsEmpty() || Id == TEXT("home") ? Dir() : Dir() / TEXT("Planets") / Id;
+}
+
+FString WorldDir()
+{
+	if (St().bVisiting) return VisitDir(St().Visit.Owner, St().Visit.Pid);
+	if (!IsLoggedIn()) return Dir();
+	return PlanetDir(Planets().Current);
+}
+
+FString VisitDir(const FString& Owner, const FString& Pid)
+{
+	return Dir() / TEXT("Visits") / (Sha1Hex(TEXT("tinyplanet-visit:") + NameKey(Owner) + TEXT("/") + Pid).Left(12));
+}
+
+void BeginVisit(const FVisit& Visit)
+{
+	if (!IsLoggedIn() || Visit.Seed == 0) return;
+	St().Visit = Visit;
+	St().bVisiting = true;
+}
+
+void EndVisit() { St().bVisiting = false; }
+bool IsVisiting() { return St().bVisiting && IsLoggedIn(); }
+FVisit GetVisit() { return St().bVisiting ? St().Visit : FVisit(); }
 
 void SetNote(const FString& Note) { St().Note = Note; }
 

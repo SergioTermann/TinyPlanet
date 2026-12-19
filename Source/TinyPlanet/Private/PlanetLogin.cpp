@@ -42,6 +42,7 @@ void APlanetCharacter::OpenLogin()
 	if (!PC || !VC || IsLoginOpen()) return;
 	if (IsGodOpen()) CloseGod();
 	if (IsSettingsOpen()) CloseSettings();
+	if (IsPlanetsOpen()) ClosePlanets();
 
 	TWeakObjectPtr<APlanetCharacter> WeakMe = this;
 	const bool bTouch = APlanetPlayerController::IsTouchUI();
@@ -175,7 +176,7 @@ void APlanetCharacter::EndPlay(const EEndPlayReason::Type Reason)
 	// The viewport outlives the level: take our screens off it, or they stay up over the next one
 	if (UGameViewportClient* VC = GetWorld() ? GetWorld()->GetGameViewport() : nullptr)
 	{
-		for (TSharedPtr<SWidget>* W : { &LoginRoot, &GodRoot, &TextEditorRoot })
+		for (TSharedPtr<SWidget>* W : { &LoginRoot, &GodRoot, &TextEditorRoot, &PlanetsRoot })
 		{
 			if (W->IsValid()) VC->RemoveViewportWidgetContent(W->ToSharedRef());
 			W->Reset();
@@ -213,6 +214,7 @@ void APlanetCharacter::SwitchUser()
 	if (Board.IsValid()) StopWriting();   // (saves what was written)
 	if (IsGodOpen()) CloseGod();
 	if (IsSettingsOpen()) CloseSettings();
+	if (IsPlanetsOpen()) ClosePlanets();
 	PlanetUser::Logout();
 	ReloadForUser();
 }

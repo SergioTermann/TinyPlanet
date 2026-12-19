@@ -472,7 +472,7 @@ namespace PlanetGod
 	static FPlaceFile& PlaceFile()
 	{
 		static FPlaceFile F;
-		const FString Dir = PlanetUser::Dir();
+		const FString Dir = PlanetUser::WorldDir();   // the names belong to the planet being played
 		if (F.Dir == Dir) return F;
 		F = FPlaceFile();
 		F.Dir = Dir;

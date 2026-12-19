@@ -28,3 +28,6 @@ Build/IOS/*.PackageVersionCounter
 
 # Synthesized sound effects (regenerate with Tools/Sounds/make_sounds.py; the imported assets are in Content/Audio)
 Tools/Sounds/wav/
+
+# Game server data (accounts, planets, visits): never committed
+Server/data/

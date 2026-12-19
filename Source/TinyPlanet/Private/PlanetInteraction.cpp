@@ -23,6 +23,7 @@
 #include "Engine/OverlapResult.h"
 #include "PlanetClock.h"
 #include "PlanetRocket.h"
+#include "PlanetUser.h"
 #include "Engine/GameViewportClient.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Widgets/Input/SMultiLineEditableTextBox.h"
@@ -108,6 +109,11 @@ void APlanetCharacter::TickInteraction(float DeltaSeconds)
 	if (!PC) return;
 
 	if (TickLogin()) return;   // nobody logged in yet: the login screen has the game (PlanetLogin.cpp)
+	// Online: new visit requests, answers and guestbook lines; changed planets go up to the server (PlanetOnline)
+	TWeakObjectPtr<APlanetCharacter> WeakMe = this;
+	PlanetOnline::Tick(DeltaSeconds, [WeakMe](const FString& Msg) { if (WeakMe.IsValid()) WeakMe->Toast(Msg); });
+	TickPlanets();
+	if (IsPlanetsOpen()) return;   // the 星球 panel has the keys (Esc / 关闭 / 返回)
 	TickGod();
 	if (IsGodOpen()) return;   // the wish box has the keys (Esc / 收起 / 返回 closes it)
 	TickSettings();
@@ -117,6 +123,8 @@ void APlanetCharacter::TickInteraction(float DeltaSeconds)
 	if (PC->WasInputKeyJustPressed(EKeys::Y) && !IsTypingOnBoard()) { OpenGod(); return; }
 	// The user settings, likewise from anywhere (O; 菜单 → 用户设置 on a phone)
 	if (PC->WasInputKeyJustPressed(EKeys::O) && !IsTypingOnBoard()) { OpenSettings(); return; }
+	// 星球: my planets, online, visiting (I; 菜单 → 星球 on a phone)
+	if (PC->WasInputKeyJustPressed(EKeys::I) && !IsTypingOnBoard()) { OpenPlanets(); return; }
 
 	if (PC->WasInputKeyJustPressed(EKeys::Tab) && !bMapOpen) ToggleClockPanel();
 
@@ -672,6 +680,11 @@ void APlanetCharacter::StartWriting(APlanetBoard* InBoard)
 {
 	APlayerController* PC = Cast<APlayerController>(Controller);
 	if (!InBoard || !PC || DrivenCar) return;
+	if (PlanetUser::IsVisiting())
+	{
+		Toast(TEXT("这是别人的星球，板子上不能写字（主人的备忘录只在主人那儿）"));
+		return;
+	}
 	if (Held.IsValid()) Release(false);
 	if (APlanetSeat* Desk = InBoard->DeskSeat.Get())
 	{

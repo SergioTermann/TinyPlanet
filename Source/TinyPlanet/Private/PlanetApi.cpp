@@ -25,6 +25,7 @@
 #include "PlanetWaypoint.h"
 #include "PlanetWorld.h"
 #include "PlanetGod.h"
+#include "PlanetOnline.h"
 #include "PlanetLoading.h"
 #include "Components/CapsuleComponent.h"
 #include "Dom/JsonObject.h"
@@ -2321,6 +2322,186 @@ const TArray<FPlanetApi::FCommand>& FPlanetApi::Commands()
 			Saved.Add(MakeShared<FJsonValueObject>(J));
 		}
 		C.Out->SetArrayField(TEXT("slots"), Saved);
+		return true;
+	});
+	Add(TEXT("planets"), G, TEXT("action"), TEXT("action? name? id? open?"),
+		TEXT("我的星球（等于 I / 菜单 → 星球 的「我的星球」）：action=list（默认）列出这个人的所有星球和现在在哪颗；new name=… 新建一颗；go id=… 去那颗（重建关卡）；"
+			"rename name=… 给现在这颗改名；open=true/false 打开或关上星球面板"), [](FCtx& C)
+	{
+		if (!PlanetUser::IsLoggedIn()) return C.Fail(TEXT("先登录"));
+		if (C.Has(TEXT("open")) && C.Bool(TEXT("open"), true) != C.Me->IsPlanetsOpen()) C.Me->TogglePlanets();
+		const FString Action = C.Str(TEXT("action"), TEXT("list"));
+		FString Why;
+		if (Action == TEXT("new"))
+		{
+			PlanetUser::FPlanet P;
+			if (!PlanetUser::AddPlanet(C.Str(TEXT("name")), P, Why)) return C.Fail(Why);
+			C.Out->SetStringField(TEXT("made"), P.Id);
+		}
+		else if (Action == TEXT("go"))
+		{
+			if (!C.Me->GoToPlanet(C.Str(TEXT("id")))) return C.Fail(TEXT("去不了：没有这颗，或者已经在那儿了"));
+			C.Out->SetStringField(TEXT("going"), C.Str(TEXT("id")));
+		}
+		else if (Action == TEXT("rename"))
+		{
+			if (PlanetUser::IsVisiting()) return C.Fail(TEXT("在别人的星球上"));
+			if (!PlanetUser::RenamePlanet(PlanetUser::CurrentPlanet().Id, C.Str(TEXT("name")), Why)) return C.Fail(Why);
+		}
+		else if (Action != TEXT("list")) return C.Fail(TEXT("action 只能是 list / new / go / rename"));
+		const PlanetUser::FPlanet Cur = PlanetUser::CurrentPlanet();
+		TArray<TSharedPtr<FJsonValue>> List;
+		for (const PlanetUser::FPlanet& P : PlanetUser::GetPlanets())
+		{
+			TSharedRef<FJsonObject> J = MakeShared<FJsonObject>();
+			J->SetStringField(TEXT("id"), P.Id);
+			J->SetStringField(TEXT("name"), P.Name);
+			J->SetNumberField(TEXT("seed"), P.Seed);
+			J->SetBoolField(TEXT("current"), !PlanetUser::IsVisiting() && P.Id == Cur.Id);
+			List.Add(MakeShared<FJsonValueObject>(J));
+		}
+		C.Out->SetArrayField(TEXT("planets"), List);
+		C.Out->SetStringField(TEXT("current"), Cur.Id);
+		C.Out->SetStringField(TEXT("current_name"), Cur.Name);
+		C.Out->SetNumberField(TEXT("seed"), Cur.Seed);
+		C.Out->SetBoolField(TEXT("visiting"), PlanetUser::IsVisiting());
+		if (PlanetUser::IsVisiting()) C.Out->SetStringField(TEXT("visiting_owner"), PlanetUser::GetVisit().Owner);
+		C.Out->SetBoolField(TEXT("panel_open"), C.Me->IsPlanetsOpen());
+		return true;
+	});
+	Add(TEXT("online"), G, TEXT("action"), TEXT("action? server? password? name? owner? pid? message? id? decision? text?"),
+		TEXT("联机（等于 星球 面板）：action=status（默认）看联机状态、申请和上一个异步结果；signin server=… password=… 联机（没有这个名字就建账号）；signout；"
+			"find name=… 找人和他的星球；request owner=… pid=… message=… 申请拜访；decide id=… decision=approve/deny/revoke/cancel；"
+			"visit owner=… pid=… 下载并去拜访；home 结束拜访回家；note text=… 在正在拜访的星球留言；notes 读现在这颗星球的留言簿；refresh；upload 把所有星球传上去。"
+			"网络请求是异步的：过一会儿用 action=status 看 last（上一个结果）"), [](FCtx& C)
+	{
+		static TSharedPtr<FJsonObject> Last = MakeShared<FJsonObject>();
+		auto Remember = [](const FString& What, bool bOk, const FString& Why, TSharedPtr<FJsonObject> Extra = nullptr)
+		{
+			TSharedPtr<FJsonObject> J = Extra.IsValid() ? Extra : MakeShared<FJsonObject>();
+			J->SetStringField(TEXT("what"), What);
+			J->SetBoolField(TEXT("ok"), bOk);
+			if (!Why.IsEmpty()) J->SetStringField(TEXT("error"), Why);
+			Last = J;
+		};
+		if (!PlanetUser::IsLoggedIn()) return C.Fail(TEXT("先登录"));
+		const FString Action = C.Str(TEXT("action"), TEXT("status"));
+		auto Pending = [&C](const FString& What)
+		{
+			Last = MakeShared<FJsonObject>();
+			Last->SetStringField(TEXT("what"), What);
+			Last->SetBoolField(TEXT("pending"), true);
+			C.Out->SetStringField(TEXT("sent"), What);
+		};
+		if (Action == TEXT("signin"))
+		{
+			if (C.Has(TEXT("server")))
+			{
+				FString Why;
+				if (!PlanetOnline::SetServer(C.Str(TEXT("server")), Why)) return C.Fail(Why);
+			}
+			Pending(TEXT("signin"));
+			PlanetOnline::SignIn(C.Str(TEXT("password")), true, [Remember](const PlanetOnline::FResult& R)
+			{
+				Remember(TEXT("signin"), R.bOk, R.Error);
+				if (R.bOk) PlanetOnline::UploadAll();
+			});
+		}
+		else if (Action == TEXT("signout")) PlanetOnline::SignOut();
+		else if (Action == TEXT("find"))
+		{
+			Pending(TEXT("find"));
+			PlanetOnline::FindPlayer(C.Str(TEXT("name")), [Remember](bool bOk, const FString& Why, const FString& Owner, const TArray<PlanetOnline::FTheirPlanet>& List)
+			{
+				TSharedPtr<FJsonObject> J = MakeShared<FJsonObject>();
+				J->SetStringField(TEXT("owner"), Owner);
+				TArray<TSharedPtr<FJsonValue>> Arr;
+				for (const PlanetOnline::FTheirPlanet& P : List)
+				{
+					TSharedRef<FJsonObject> O = MakeShared<FJsonObject>();
+					O->SetStringField(TEXT("pid"), P.Pid);
+					O->SetStringField(TEXT("name"), P.Name);
+					O->SetStringField(TEXT("status"), P.Status);
+					O->SetNumberField(TEXT("visit_id"), P.VisitId);
+					Arr.Add(MakeShared<FJsonValueObject>(O));
+				}
+				J->SetArrayField(TEXT("planets"), Arr);
+				Remember(TEXT("find"), bOk, Why, J);
+			});
+		}
+		else if (Action == TEXT("request"))
+		{
+			Pending(TEXT("request"));
+			PlanetOnline::RequestVisit(C.Str(TEXT("owner")), C.Str(TEXT("pid")), C.Str(TEXT("message")), [Remember](const PlanetOnline::FResult& R) { Remember(TEXT("request"), R.bOk, R.Error); });
+		}
+		else if (Action == TEXT("decide"))
+		{
+			Pending(TEXT("decide"));
+			PlanetOnline::Decide(int32(C.Num(TEXT("id"), 0)), C.Str(TEXT("decision")), [Remember](const PlanetOnline::FResult& R) { Remember(TEXT("decide"), R.bOk, R.Error); });
+		}
+		else if (Action == TEXT("visit"))
+		{
+			C.Me->VisitPlanet(C.Str(TEXT("owner")), C.Str(TEXT("pid")));
+			C.Out->SetStringField(TEXT("sent"), TEXT("visit"));
+		}
+		else if (Action == TEXT("home")) C.Me->LeaveVisit();
+		else if (Action == TEXT("note"))
+		{
+			if (!PlanetUser::IsVisiting()) return C.Fail(TEXT("只能在拜访别人的星球时留言"));
+			Pending(TEXT("note"));
+			const PlanetUser::FVisit V = PlanetUser::GetVisit();
+			PlanetOnline::AddNote(V.Owner, V.Pid, C.Str(TEXT("text")), [Remember](const PlanetOnline::FResult& R) { Remember(TEXT("note"), R.bOk, R.Error); });
+		}
+		else if (Action == TEXT("notes"))
+		{
+			Pending(TEXT("notes"));
+			const bool bV = PlanetUser::IsVisiting();
+			const FString Owner = bV ? PlanetUser::GetVisit().Owner : PlanetUser::GetName();
+			const FString Pid = bV ? PlanetUser::GetVisit().Pid : PlanetUser::CurrentPlanet().Id;
+			PlanetOnline::GetNotes(Owner, Pid, [Remember](bool bOk, const FString& Why, const TArray<PlanetOnline::FNote>& Notes)
+			{
+				TSharedPtr<FJsonObject> J = MakeShared<FJsonObject>();
+				TArray<TSharedPtr<FJsonValue>> Arr;
+				for (const PlanetOnline::FNote& N : Notes)
+				{
+					TSharedRef<FJsonObject> O = MakeShared<FJsonObject>();
+					O->SetStringField(TEXT("author"), N.Author);
+					O->SetStringField(TEXT("text"), N.Text);
+					Arr.Add(MakeShared<FJsonValueObject>(O));
+				}
+				J->SetArrayField(TEXT("notes"), Arr);
+				Remember(TEXT("notes"), bOk, Why, J);
+			});
+		}
+		else if (Action == TEXT("refresh")) PlanetOnline::Refresh();
+		else if (Action == TEXT("upload")) PlanetOnline::UploadAll();
+		else if (Action != TEXT("status")) return C.Fail(TEXT("action 不认识（见 help online）"));
+
+		C.Out->SetBoolField(TEXT("signed_in"), PlanetOnline::IsSignedIn());
+		C.Out->SetStringField(TEXT("server"), PlanetOnline::GetServer());
+		C.Out->SetStringField(TEXT("status"), PlanetOnline::GetStatus());
+		C.Out->SetBoolField(TEXT("busy"), PlanetOnline::IsBusy());
+		C.Out->SetBoolField(TEXT("visiting"), PlanetUser::IsVisiting());
+		auto Reqs = [](const TArray<PlanetOnline::FRequest>& In)
+		{
+			TArray<TSharedPtr<FJsonValue>> Arr;
+			for (const PlanetOnline::FRequest& R : In)
+			{
+				TSharedRef<FJsonObject> O = MakeShared<FJsonObject>();
+				O->SetNumberField(TEXT("id"), R.Id);
+				O->SetStringField(TEXT("who"), R.Who);
+				O->SetStringField(TEXT("pid"), R.Pid);
+				O->SetStringField(TEXT("planet"), R.Planet);
+				O->SetStringField(TEXT("status"), R.Status);
+				if (!R.Message.IsEmpty()) O->SetStringField(TEXT("message"), R.Message);
+				Arr.Add(MakeShared<FJsonValueObject>(O));
+			}
+			return Arr;
+		};
+		C.Out->SetArrayField(TEXT("incoming"), Reqs(PlanetOnline::Incoming()));
+		C.Out->SetArrayField(TEXT("outgoing"), Reqs(PlanetOnline::Outgoing()));
+		if (Last.IsValid() && Action == TEXT("status")) C.Out->SetObjectField(TEXT("last"), Last);
+		C.Out->SetStringField(TEXT("panel_status"), C.Me->GetPlanetsStatus());
 		return true;
 	});
 	Add(TEXT("click"), G, TEXT("x y"), TEXT("x? y? button?"),
