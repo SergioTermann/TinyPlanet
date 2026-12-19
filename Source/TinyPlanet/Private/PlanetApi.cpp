@@ -1315,7 +1315,7 @@ const TArray<FPlanetApi::FCommand>& FPlanetApi::Commands()
 	});
 
 	Add(TEXT("teleport"), G, TEXT("target"), TEXT("target? lat? lon? alt? position? at? reverse? fade? force?"),
-		TEXT("瞬间移动。target=home / dock / car / boat / plane / rocket（所在星球的火箭站）/ 星球名（赤砂星、冰霜星、翠菇星、熔岩星，或 red / ice / mushroom / lava；satellite = 赤砂星）：直接到那颗星球的火箭站 / 传送塔的 id 或名字 / 任何物件的 id 或名字（会站到它旁边并面向它）；waterway、waterway2…（第几条水道，从长到短）连船一起带过去、人坐在船上，at=0–1，reverse=true 船头朝另一头；或 lat/lon（alt 给了就悬停在那个海拔，米）；或 position=[x,y,z]（脚的位置，厘米）。传送塔加 fade=true 走游戏里的黑屏过渡；没点亮的塔要 force=true"), [IsAny](FCtx& C)
+		TEXT("瞬间移动。target=home / dock / car / boat / plane / rocket（所在星球的火箭站）/ 星球名（赤砂星、冰霜星、翠菇星、熔岩星、珊瑚星、樱花星、糖果星、银月星，或 red / ice / mushroom / lava / coral / blossom / candy / moon；satellite = 赤砂星）：直接到那颗星球的火箭站 / 传送塔的 id 或名字 / 任何物件的 id 或名字（会站到它旁边并面向它）；waterway、waterway2…（第几条水道，从长到短）连船一起带过去、人坐在船上，at=0–1，reverse=true 船头朝另一头；或 lat/lon（alt 给了就悬停在那个海拔，米）；或 position=[x,y,z]（脚的位置，厘米）。传送塔加 fade=true 走游戏里的黑屏过渡；没点亮的塔要 force=true"), [IsAny](FCtx& C)
 	{
 		APlanetCharacter* Me = C.Me;
 		const float HalfH = Me->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
@@ -2060,7 +2060,7 @@ const TArray<FPlanetApi::FCommand>& FPlanetApi::Commands()
 	});
 
 	Add(TEXT("rocket"), G, TEXT("action to"), TEXT("action? to?"),
-		TEXT("可回收火箭（五颗星球之间）：action=status（默认：火箭停在哪、在做什么、飞到百分之几，以及 planets 列表）/ ride（人在火箭站时登船，飞去 to 那颗星球：名字、red / ice / mushroom / lava / home 或序号；不给 to 就是在家去赤砂星、在外面回家；30–40 秒，用 state 的 mode=rocket 看是否还在路上）/ call（把火箭叫到你所在星球的火箭站）"), [](FCtx& C)
+		TEXT("可回收火箭（九颗星球之间）：action=status（默认：火箭停在哪、在做什么、飞到百分之几，以及 planets 列表）/ ride（人在火箭站时登船，飞去 to 那颗星球：名字、red / ice / mushroom / lava / coral / blossom / candy / moon / home 或序号；不给 to 就是在家去赤砂星、在外面回家；30–40 秒，用 state 的 mode=rocket 看是否还在路上）/ call（把火箭叫到你所在星球的火箭站）"), [](FCtx& C)
 	{
 		APlanetCharacter* Me = C.Me;
 		APlanetRocket* R = C.Planet->GetRocket();

@@ -107,6 +107,10 @@ public:
 	FLinearColor GetDustColor() const;
 	/** Satellite only: the height (cm above its sea level) of its level lava sea / frozen lakes (0 = none). */
 	float GetFlatLevel() const;
+	/** How hard this planet pulls, home = 1 (银月星 about a third). */
+	float GetGravityFactor() const;
+	/** The flat sea is shallow water you wade through (珊瑚星's lagoon, 樱花星's ponds, 糖果星's soda), not a crust. */
+	bool HasWadingWater() const;
 	/** Its survey beacon has been raised (PlanetSatFeatures.cpp). */
 	bool bSurveyed = false;
 	/** The home planet (the one with the villa, the clock and the look). */

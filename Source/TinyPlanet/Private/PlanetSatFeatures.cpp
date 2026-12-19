@@ -1,6 +1,7 @@
 // Things to do on the other planets: a survey beacon on each, samples to pick up and carry home, and one thing of
-// each planet's own: dust devils on 赤砂星, skating on 冰霜星's frozen lakes, bouncy mushrooms on 翠菇星 and lava
-// vents on 熔岩星.
+// each planet's own: dust devils on 赤砂星, skating on 冰霜星's frozen lakes, bouncy mushrooms on 翠菇星, lava
+// vents on 熔岩星, jellyfish drifting over 珊瑚星's lagoon, petal whirlwinds on 樱花星 and jelly trampolines on 糖果星
+// (银月星's own thing is its low gravity).
 
 #include "PlanetSatFeatures.h"
 #include "PlanetAudio.h"
@@ -167,15 +168,17 @@ void APlanetBeacon::Use(APlanetCharacter* By)
 
 APlanetBouncer::APlanetBouncer() { PrimaryActorTick.bCanEverTick = true; }
 
-void APlanetBouncer::Init(APlanetWorld* InPlanet, const FTransform& Xf, UStaticMesh* Stem, UStaticMesh* Cap, UMaterialInterface* StemMat, UMaterialInstanceDynamic* CapMID, float InCapTop, float InCapRadius)
+void APlanetBouncer::Init(APlanetWorld* InPlanet, const FTransform& Xf, UStaticMesh* Stem, UStaticMesh* Cap, UMaterialInterface* StemMat, UMaterialInstanceDynamic* CapMID, float InCapTop, float InCapRadius,
+	const TCHAR* InName, const FLinearColor& InEmissive, float InCapHeight)
 {
 	Planet = InPlanet;
-	InitIdentity(TEXT("弹跳蘑菇"), Xf);
+	InitIdentity(InName, Xf);
 	USceneComponent* R = MakeSatRoot(this, Xf);
 	AddMesh(R, Stem, StemMat, true);
 	CapMesh = AddMesh(R, Cap, CapMID, false);   // stood on through the solid copy added by the spawner
-	CapMesh->SetRelativeLocation(FVector(0.f, 0.f, InCapTop / FMath::Max(Xf.GetScale3D().Z, 0.01f) - 50.f));
+	CapMesh->SetRelativeLocation(FVector(0.f, 0.f, InCapTop / FMath::Max(Xf.GetScale3D().Z, 0.01f) - InCapHeight));
 	Glow = CapMID;
+	Emissive = InEmissive;
 	CapTop = InCapTop;
 	CapRadius = InCapRadius;
 }
@@ -190,7 +193,7 @@ void APlanetBouncer::Tick(float DeltaSeconds)
 	const float W = Squash * FMath::Cos(Time * 18.f);
 	if (CapMesh) CapMesh->SetRelativeScale3D(FVector(1.f + 0.18f * W, 1.f + 0.18f * W, 1.f - 0.3f * W));
 	const float Night = Planet ? Planet->GetNightAt(GetActorLocation()) : 0.f;
-	if (Glow) Glow->SetVectorParameterValue(TEXT("Emissive"), FLinearColor(0.15f, 0.55f, 1.2f) * (FMath::Lerp(0.6f, 2.2f, Night) + 3.f * FMath::Abs(W)));
+	if (Glow) Glow->SetVectorParameterValue(TEXT("Emissive"), Emissive * (FMath::Lerp(0.6f, 2.2f, Night) + 3.f * FMath::Abs(W)));
 
 	APlanetCharacter* C = Player(this);
 	const FVector Up = GetActorUpVector();
@@ -355,8 +358,10 @@ void APlanetVent::Use(APlanetCharacter* By)
 
 APlanetDustDevil::APlanetDustDevil() { PrimaryActorTick.bCanEverTick = true; }
 
-void APlanetDustDevil::Init(APlanetWorld* InPlanet, const FVector& InHomeDir, UStaticMesh* Puff, UMaterialInstanceDynamic* DustMID, int32 InSeed)
+void APlanetDustDevil::Init(APlanetWorld* InPlanet, const FVector& InHomeDir, UStaticMesh* Puff, UMaterialInterface* DustMat, int32 InSeed,
+	const TCHAR* InName, const TCHAR* InToast)
 {
+	Toast = InToast;
 	Planet = InPlanet;
 	HomeDir = InHomeDir.GetSafeNormal();
 	Seed = InSeed;
@@ -369,12 +374,12 @@ void APlanetDustDevil::Init(APlanetWorld* InPlanet, const FVector& InHomeDir, US
 	Dir = FQuat(FVector::CrossProduct(HomeDir, Way).GetSafeNormal(), 3000.f / FMath::Max(Planet->GetRadius(), 1.f)).RotateVector(HomeDir).GetSafeNormal();
 
 	const FTransform At(Planet->GetSurfacePoint(Dir));
-	InitIdentity(TEXT("沙尘旋风"), At);
+	InitIdentity(InName, At);
 	USceneComponent* Root = MakeSatRoot(this, At);
 	Puffs = NewObject<UInstancedStaticMeshComponent>(this);
 	Puffs->SetupAttachment(Root);
 	Puffs->SetStaticMesh(Puff);
-	Puffs->SetMaterial(0, DustMID);
+	Puffs->SetMaterial(0, DustMat);
 	Puffs->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	Puffs->SetCastShadow(false);
 	Puffs->RegisterComponent();   // stays on the actor (its bounds with it); instances are given in world space
@@ -433,7 +438,8 @@ void APlanetDustDevil::Tick(float DeltaSeconds)
 		const FVector Lean = (U1 * FMath::Sin(Time * 0.7f) + U2 * FMath::Cos(Time * 0.5f)) * F * F * 120.f;
 		const FVector P = Base + Up * Hgt + (U1 * FMath::Cos(A) + U2 * FMath::Sin(A)) * R + Lean;
 		const float S = FMath::Lerp(0.35f, 1.25f, F) * (0.75f + 0.25f * FMath::Sin(Time * 3.f + i * 1.7f));
-		Xf.Add(FTransform(FQuat::Identity, P, FVector(S)));
+		// each puff tumbles on its own (round dust puffs don't show it; petals do)
+		Xf.Add(FTransform(FQuat(FVector(FMath::Sin(i * 1.3f), FMath::Cos(i * 0.7f), 0.6f).GetSafeNormal(), Time * (1.5f + (i % 5) * 0.4f) + i), P, FVector(S)));
 	}
 	if (Puffs) Puffs->BatchUpdateInstancesTransforms(0, Xf, true, true, true);
 
@@ -445,9 +451,114 @@ void APlanetDustDevil::Tick(float DeltaSeconds)
 		const FVector Out = FVector::VectorPlaneProject(C->GetActorLocation() - Base, Up).GetSafeNormal();
 		const FVector Spin = FVector::CrossProduct(Up, Out.IsNearlyZero() ? U1 : Out);
 		C->LaunchCharacter(Up * 1900.f + Spin * 900.f + Out * 300.f, true, true);
-		C->Toast(TEXT("被沙尘旋风卷起来了！"));
+		C->Toast(Toast);
 		Cooldown = 5.f;
 	}
+}
+
+// ==========================================================================================
+// Jellyfish
+// ==========================================================================================
+
+APlanetJelly::APlanetJelly() { PrimaryActorTick.bCanEverTick = true; }
+
+void APlanetJelly::Init(APlanetWorld* InPlanet, const FVector& InHomeDir, UStaticMesh* Bell, UStaticMesh* Tails, UMaterialInstanceDynamic* BellMID, UMaterialInstanceDynamic* TailMID, const FLinearColor& InEmissive, int32 InSeed)
+{
+	Planet = InPlanet;
+	HomeDir = InHomeDir.GetSafeNormal();
+	Seed = InSeed;
+	Emissive = InEmissive;
+	FRandomStream R(Seed);
+	Heading = R.FRandRange(0.f, 2.f * PI);
+	Time = R.FRandRange(0.f, 10.f);
+	FVector T1, T2;
+	HomeDir.FindBestAxisVectors(T1, T2);
+	const float A = R.FRandRange(0.f, 2.f * PI);
+	const FVector Way = T1 * FMath::Cos(A) + T2 * FMath::Sin(A);
+	Dir = FQuat(FVector::CrossProduct(HomeDir, Way).GetSafeNormal(), R.FRandRange(1800.f, 3600.f) / FMath::Max(Planet->GetRadius(), 1.f)).RotateVector(HomeDir).GetSafeNormal();
+
+	const FTransform At(FRotationMatrix::MakeFromZ(Dir).ToQuat(), Planet->GetSurfacePoint(Dir) + Dir * Hover);
+	InitIdentity(TEXT("发光水母"), At);
+	USceneComponent* Root = MakeSatRoot(this, At);
+	BellMesh = AddMesh(Root, Bell, BellMID, false);
+	TailMesh = AddMesh(Root, Tails, TailMID, false);
+	BellMesh->SetCastShadow(false);
+	TailMesh->SetCastShadow(false);
+	BellGlow = BellMID;
+	TailGlow = TailMID;
+	Light = MakeLight(this, Root, FVector(0.f, 0.f, 20.f), Emissive, 900.f);
+	AddFocusBox(Root, FVector(0.f, 0.f, -40.f), FVector(70.f, 70.f, 110.f));
+}
+
+void APlanetJelly::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	if (!Planet) return;
+	Time += DeltaSeconds;
+	Cooldown -= DeltaSeconds;
+	Flash = FMath::Max(Flash - DeltaSeconds * 0.8f, 0.f);
+	const float Rad = FMath::Max(Planet->GetRadius(), 1.f);
+
+	// Swim: a slow wander around the lagoon near the pad, a push forward on every pulse
+	FVector T1 = FVector::VectorPlaneProject(FVector::CrossProduct(Dir, FVector::UpVector), Dir).GetSafeNormal();
+	if (T1.IsNearlyZero()) T1 = FVector::VectorPlaneProject(FVector::ForwardVector, Dir).GetSafeNormal();
+	const FVector T2 = FVector::CrossProduct(Dir, T1);
+	Heading += FMath::PerlinNoise1D(Time * 0.07f + Seed * 0.37f) * 0.9f * DeltaSeconds;
+	FVector Way = T1 * FMath::Cos(Heading) + T2 * FMath::Sin(Heading);
+	const float FromPad = FMath::Acos(FMath::Clamp(float(FVector::DotProduct(Dir, HomeDir)), -1.f, 1.f)) * Rad;
+	if (FromPad > 4800.f || FromPad < 1500.f)
+	{
+		const FVector Back = FVector::VectorPlaneProject(FromPad > 4800.f ? HomeDir - Dir : Dir - HomeDir, Dir).GetSafeNormal();
+		Way = (Way + Back * DeltaSeconds * 0.8f).GetSafeNormal();
+		Heading = FMath::Atan2(float(FVector::DotProduct(Way, T2)), float(FVector::DotProduct(Way, T1)));
+	}
+	const float Beat = Time * 1.6f + Seed;                         // one pulse every ~4 s
+	const float Pulse = FMath::Pow(FMath::Max(FMath::Sin(Beat), 0.f), 3.f);
+	Dir = FQuat(FVector::CrossProduct(Dir, Way).GetSafeNormal(), (25.f + 90.f * Pulse) * DeltaSeconds / Rad).RotateVector(Dir).GetSafeNormal();
+
+	// Above the ground, or above the water where the lagoon is
+	const FVector Centre = Planet->GetActorLocation();
+	const float Ground = FMath::Max(float((Planet->GetSurfacePoint(Dir) - Centre).Size()), Planet->GetRadius() + Planet->GetFlatLevel());
+	const float Bob = 40.f * FMath::Sin(Time * 0.45f + Seed) + 25.f * Pulse;
+	const FVector At = Centre + Dir * (Ground + Hover + Bob);
+	SetActorLocationAndRotation(At, FQuat(Dir, Heading) * FRotationMatrix::MakeFromZ(Dir).ToQuat());
+
+	// The bell squeezes on each pulse, the tentacles trail and sway
+	if (BellMesh) BellMesh->SetRelativeScale3D(FVector(1.f - 0.14f * Pulse, 1.f - 0.14f * Pulse, 1.f + 0.12f * Pulse));
+	if (TailMesh)
+	{
+		TailMesh->SetRelativeRotation(FRotator(6.f * FMath::Sin(Time * 0.9f), 0.f, 6.f * FMath::Cos(Time * 0.7f)));
+		TailMesh->SetRelativeScale3D(FVector(1.f + 0.1f * Pulse, 1.f + 0.1f * Pulse, 1.f - 0.08f * Pulse));
+	}
+	const float Night = Planet->GetNightAt(At);
+	const float Bright = FMath::Lerp(0.8f, 2.6f, Night) * (0.75f + 0.5f * Pulse) + 5.f * Flash;
+	if (BellGlow) BellGlow->SetVectorParameterValue(TEXT("Emissive"), Emissive * Bright);
+	if (TailGlow) TailGlow->SetVectorParameterValue(TEXT("Emissive"), Emissive * Bright * 0.6f);
+	if (Light) Light->SetIntensity(FMath::Lerp(0.f, 260.f, Night) * (0.7f + 0.3f * Pulse) + 600.f * Flash);
+
+	// Underneath it: lifted gently, like being carried up by the water
+	APlanetCharacter* C = Player(this);
+	float H = 0.f, Across = 0.f;
+	const FVector Below = Centre + Dir * Ground;
+	if (Cooldown <= 0.f && FeetNear(C, Below, Dir, H, Across) && Across < 170.f && H > -60.f && H < Hover - 60.f)
+	{
+		C->LaunchCharacter(Dir * 1250.f + Way * 120.f, true, true);
+		C->Toast(TEXT("水母把你轻轻托了起来，软乎乎、凉丝丝的"));
+		PlanetAudio::Play(this, TEXT("Boing"), At, 0.35f, 1.6f, 2000.f);
+		Flash = 1.f;
+		Cooldown = 3.f;
+	}
+}
+
+FString APlanetJelly::GetUsePrompt(const APlanetCharacter* By) const
+{
+	return TEXT("摸一摸水母");
+}
+
+void APlanetJelly::Use(APlanetCharacter* By)
+{
+	Flash = 1.f;
+	if (By) By->Toast(TEXT("水母被你一碰，从里到外亮了一下"));
 }
 
 // ==========================================================================================
@@ -836,6 +947,186 @@ void APlanetWorld::SpawnSatelliteFeatures()
 				}); });
 				break;
 			}
+			case 4:   // 珊瑚星
+			{
+				// conch: a spiral of shrinking lumps, pink inside
+				B Cm;
+				for (int32 k = 0; k < 9; ++k)
+				{
+					const float F = k / 8.f, A = k * 0.9f;
+					const float Rr = FMath::Lerp(9.f, 2.f, F);
+					Sphere(Cm, FVector(FMath::Cos(A) * (1.f - F) * 4.f + F * 12.f, FMath::Sin(A) * (1.f - F) * 4.f, Rr * 0.9f + F * 4.f), FVector(Rr * 1.2f, Rr, Rr * 0.9f), 5, 8,
+						[&](const FVector& N) { return N.Y < -0.5f && k < 3 ? B::VC(255, 170, 170) : B::VC(246, 226, 200) * (0.9f + 0.1f * FMath::Sin(N.X * 9.f)); });
+				}
+				UStaticMesh* Conch = Build(Cm, VertexMat, false);
+				Many(3, 800.f, 2600.f, [&](const FVector& D) { Prop(Conch, VertexMat, TEXT("海螺"), TEXT("贝壳"), TEXT("珊瑚星沙滩上捡的海螺，贴在耳边能听到海的声音"), D, [&](APlanetProp::FSpec& Sp)
+				{
+					Sp.Half = FVector(14.f, 9.f, 8.f); Sp.Offset = FVector(4.f, 0.f, 8.f); Sp.Mass = 0.3f;
+					Sp.UseKind = EPlanetPropUse::Action; Sp.UseVerb = TEXT("贴在耳边听");
+					Sp.UseLines = { TEXT("呼——呼——里面有海浪的声音"), TEXT("好像还有很远很远的地方，有人在唱歌") };
+				}); });
+				// starfish: five soft arms
+				B Fm;
+				const FLinearColor Star = B::VC(255, 132, 90);
+				for (int32 a = 0; a < 5; ++a)
+				{
+					const float A = a * 2.f * PI / 5.f;
+					const FVector Out(FMath::Cos(A), FMath::Sin(A), 0.f);
+					for (int32 k = 0; k < 4; ++k) Sphere(Fm, Out * (2.f + k * 3.2f) + FVector(0.f, 0.f, 2.2f - k * 0.3f), FVector(3.6f - k * 0.7f, 3.6f - k * 0.7f, 2.f - k * 0.3f), 4, 7, Star);
+				}
+				Sphere(Fm, FVector(0.f, 0.f, 2.6f), FVector(4.f, 4.f, 2.4f), 4, 8, B::VC(255, 160, 110));
+				UStaticMesh* Starfish = Build(Fm, VertexMat, false);
+				Many(4, 700.f, 2400.f, [&](const FVector& D) { Prop(Starfish, VertexMat, TEXT("海星"), TEXT("海洋生物"), TEXT("一只橘色的小海星，被浪冲到了岸上"), D, [&](APlanetProp::FSpec& Sp)
+				{
+					Sp.Half = FVector(14.f, 14.f, 3.f); Sp.Offset = FVector(0.f, 0.f, 3.f); Sp.Mass = 0.15f; Sp.Buoyancy = 1.5f;
+					Sp.UseKind = EPlanetPropUse::Action; Sp.UseVerb = TEXT("数数有几只脚");
+					Sp.UseLines = { TEXT("一、二、三、四、五，五只软软的脚"), TEXT("它慢慢地动了一只脚，好像在跟你打招呼") };
+				}); });
+				// pearl shell: a ribbed clam open on a glowing pearl
+				B Pm;
+				Lathe(Pm, FVector::ZeroVector, { {0.f, 0.f}, {11.f, 0.f}, {12.f, 2.f}, {9.f, 4.f}, {0.f, 4.5f} }, 14, [](int32 i) { return i == 1 ? B::VC(236, 214, 230) : B::VC(210, 186, 214); }, true, false);
+				Pm.SetSection(1);
+				Sphere(Pm, FVector(0.f, 0.f, 7.f), FVector(3.2f), 6, 10, FLinearColor::White);
+				UMaterialInstanceDynamic* Pearl = Glowy(FLinearColor(0.95f, 0.92f, 1.f), FLinearColor(0.5f, 0.7f, 1.f) * 0.5f);
+				UStaticMesh* Shell = Build2(Pm, VertexMat, Pearl, false);
+				Many(2, 900.f, 2800.f, [&](const FVector& D) { Prop(Shell, VertexMat, TEXT("珍珠贝"), TEXT("贝壳和珍珠"), TEXT("张着嘴的贝壳，里面躺着一颗会发光的珍珠"), D, [&](APlanetProp::FSpec& Sp)
+				{
+					Sp.Half = FVector(12.f, 12.f, 5.f); Sp.Offset = FVector(0.f, 0.f, 5.f); Sp.Mass = 0.4f;
+					Sp.UseKind = EPlanetPropUse::Action; Sp.bUseToggles = true; Sp.UseVerb = TEXT("擦一擦珍珠"); Sp.UseVerbOff = TEXT("合上贝壳");
+					Sp.UseLines = { TEXT("珍珠被擦亮了，发出柔柔的月白色光"), TEXT("贝壳轻轻合上，光被关在了里面") };
+					Sp.LightIntensity = 40.f; Sp.LightColor = FLinearColor(0.75f, 0.85f, 1.f); Sp.LightRadius = 360.f; Sp.LightOffset = FVector(0.f, 0.f, 10.f);
+				}); });
+				break;
+			}
+			case 5:   // 樱花星
+			{
+				// a sprig of blossom
+				B Bm;
+				Tube(Bm, { FVector(0.f, 0.f, 1.5f), FVector(10.f, 1.f, 2.5f), FVector(22.f, -1.f, 3.5f), FVector(32.f, 2.f, 4.f) }, 0.9f, 5, B::VC(96, 64, 58));
+				Tube(Bm, { FVector(14.f, 0.5f, 3.f), FVector(20.f, 7.f, 4.f), FVector(25.f, 11.f, 5.f) }, 0.6f, 5, B::VC(96, 64, 58));
+				FRandomStream Fr(S->Seed + 21);
+				for (int32 k = 0; k < 9; ++k)
+				{
+					const FVector C = k < 6 ? FVector(8.f + k * 4.5f, Fr.FRandRange(-2.f, 2.f), 4.5f) : FVector(18.f + (k - 6) * 3.5f, 7.f + (k - 6) * 2.f, 5.5f);
+					Sphere(Bm, C, FVector(Fr.FRandRange(2.2f, 3.2f)), 4, 7, k % 3 == 0 ? B::VC(255, 236, 244) : B::VC(255, 176, 206));
+				}
+				UStaticMesh* Sprig = Build(Bm, VertexMat, false);
+				Many(4, 700.f, 2400.f, [&](const FVector& D) { Prop(Sprig, VertexMat, TEXT("樱花枝"), TEXT("花和树枝"), TEXT("被风吹下来的一小枝樱花，还很新鲜"), D, [&](APlanetProp::FSpec& Sp)
+				{
+					Sp.Half = FVector(17.f, 7.f, 4.f); Sp.Offset = FVector(16.f, 2.f, 4.f); Sp.Mass = 0.05f;
+					Sp.UseKind = EPlanetPropUse::Action; Sp.UseVerb = TEXT("闻一闻");
+					Sp.UseLines = { TEXT("淡淡的甜香，像春天第一个暖和的早上"), TEXT("一片花瓣落了下来，粘在你的袖子上") };
+				}); });
+				// a smooth pebble from the stream
+				UStaticMesh* Pebble = RockMesh(FVector(9.f, 7.f, 4.f), B::VC(150, 160, 168), B::VC(214, 220, 224), 97);
+				Many(3, 700.f, 2600.f, [&](const FVector& D) { Prop(Pebble, VertexMat, TEXT("鹅卵石"), TEXT("岩石"), TEXT("溪水磨得圆滑的小石头，适合打水漂"), D, [&](APlanetProp::FSpec& Sp)
+				{
+					Sp.Half = FVector(9.f, 7.f, 4.f); Sp.Offset = FVector(0.f, 0.f, 4.f); Sp.Mass = 0.5f;
+					Sp.Category = TEXT("玩具");
+					Sp.UseKind = EPlanetPropUse::Action; Sp.UseVerb = TEXT("摸一摸");
+					Sp.UseLines = { TEXT("又滑又凉，被水磨了不知道多少年"), TEXT("扁扁的，扔到水面上应该能跳好几下") };
+				}); });
+				// a little paper lantern
+				B Lm;
+				Lathe(Lm, FVector(0.f, 0.f, 4.f), { {0.f, 0.f}, {6.f, 0.f}, {9.f, 5.f}, {9.5f, 10.f}, {8.5f, 15.f}, {5.5f, 19.f}, {0.f, 19.f} }, 12, FLinearColor::White, false, false);
+				Lm.SetSection(1);
+				Lathe(Lm, FVector::ZeroVector, { {0.f, 0.f}, {6.5f, 0.f}, {6.5f, 4.f}, {0.f, 4.f} }, 12, B::VC(60, 40, 36), false, false);
+				Lathe(Lm, FVector(0.f, 0.f, 23.f), { {0.f, 0.f}, {6.f, 0.f}, {6.f, 3.f}, {0.f, 3.f} }, 12, B::VC(60, 40, 36), false, false);
+				UMaterialInstanceDynamic* Paper = Glowy(FLinearColor(1.f, 0.55f, 0.62f), FLinearColor(1.2f, 0.4f, 0.45f) * 0.25f);
+				UStaticMesh* Lantern = Build2(Lm, Paper, VertexMat, false);
+				Many(2, 900.f, 2800.f, [&](const FVector& D) { Prop(Lantern, Paper, TEXT("纸灯笼"), TEXT("纸和竹子"), TEXT("一盏小小的粉色纸灯笼，不知道是谁留在这里的"), D, [&](APlanetProp::FSpec& Sp)
+				{
+					Sp.Half = FVector(9.5f, 9.5f, 13.f); Sp.Offset = FVector(0.f, 0.f, 13.f); Sp.Mass = 0.2f;
+					Sp.UseKind = EPlanetPropUse::Action; Sp.bUseToggles = true; Sp.UseVerb = TEXT("点亮"); Sp.UseVerbOff = TEXT("吹灭");
+					Sp.UseLines = { TEXT("灯笼亮了，粉色的光透过纸照在地上"), TEXT("呼——灯笼灭了") };
+					Sp.LightIntensity = 60.f; Sp.LightColor = FLinearColor(1.f, 0.6f, 0.62f); Sp.LightRadius = 420.f; Sp.LightOffset = FVector(0.f, 0.f, 14.f); Sp.bFlicker = true;
+				}); });
+				break;
+			}
+			case 6:   // 糖果星
+			{
+				// lollipop
+				B Lm;
+				Lathe(Lm, FVector::ZeroVector, { {0.f, 0.f}, {0.8f, 0.f}, {0.8f, 22.f}, {0.f, 22.f} }, 6, B::VC(250, 248, 244), false, false);
+				for (int32 r = 0; r < 4; ++r)
+				{
+					const float Rr = 8.f - r * 1.9f;
+					Lm.AddFrustum(FVector(0.f, -1.6f - r * 0.1f, 29.f), Rr, Rr, 3.2f + r * 0.2f, 16, r % 2 ? B::VC(255, 252, 248) : B::VC(255, 110, 160), R, 0.f, true, FRotationMatrix::MakeFromZ(FVector::RightVector).ToQuat());
+				}
+				UStaticMesh* Pop = Build(Lm, VertexMat, false);
+				Many(3, 700.f, 2400.f, [&](const FVector& D) { Prop(Pop, VertexMat, TEXT("棒棒糖"), TEXT("糖"), TEXT("糖果星上长在地里的棒棒糖，一圈粉一圈白"), D, [&](APlanetProp::FSpec& Sp)
+				{
+					Sp.Half = FVector(8.f, 3.f, 18.5f); Sp.Offset = FVector(0.f, 0.f, 18.5f); Sp.Mass = 0.1f;
+					Sp.UseKind = EPlanetPropUse::Action; Sp.UseVerb = TEXT("舔一口");
+					Sp.UseLines = { TEXT("草莓味的！甜得眯起了眼睛"), TEXT("再舔一口……这一圈是牛奶味的") };
+				}); });
+				// gumdrop: a bouncy sugar-dusted dome, comes in colours
+				static const FColor Gum[] = { FColor(120, 220, 150), FColor(255, 120, 150), FColor(255, 200, 80), FColor(170, 130, 255) };
+				for (int32 g = 0; g < 4; ++g)
+				{
+					B Gm;
+					const FLinearColor Col = B::VC(Gum[g]);
+					Lathe(Gm, FVector::ZeroVector, { {0.f, 0.f}, {9.f, 0.f}, {9.5f, 3.f}, {8.f, 8.f}, {5.f, 11.f}, {0.f, 12.f} }, 16, Col, true, false);
+					UStaticMesh* Gumdrop = Build(Gm, VertexMat, false);
+					FVector D;
+					if (Find(700.f, 2600.f, 90.f, 0.45f, D)) Prop(Gumdrop, VertexMat, TEXT("软糖"), TEXT("糖"), TEXT("弹弹的水果软糖，扔出去会蹦得老高"), D, [&](APlanetProp::FSpec& Sp)
+					{
+						Sp.Half = FVector(9.5f, 9.5f, 6.f); Sp.Offset = FVector(0.f, 0.f, 6.f); Sp.Mass = 0.15f; Sp.Bounce = 0.9f;
+						Sp.Category = TEXT("玩具");
+						Sp.UseKind = EPlanetPropUse::Action; Sp.UseVerb = TEXT("捏一捏");
+						Sp.UseLines = { TEXT("QQ弹弹的，一松手就弹回原样"), TEXT("表面撒着一层亮晶晶的糖粉") };
+					});
+				}
+				// mint: a striped glowing disc
+				B Mm;
+				Mm.AddFrustum(FVector::ZeroVector, 7.f, 7.f, 3.f, 18, FLinearColor::White, R, 0.f, true);
+				UMaterialInstanceDynamic* Mint = Glowy(FLinearColor(0.75f, 1.f, 0.9f), FLinearColor(0.3f, 1.f, 0.7f) * 0.35f);
+				UStaticMesh* MintMesh = Build(Mm, Mint, false);
+				Many(2, 900.f, 2800.f, [&](const FVector& D) { Prop(MintMesh, Mint, TEXT("薄荷糖"), TEXT("糖"), TEXT("一颗会发光的薄荷糖，凉得冒气"), D, [&](APlanetProp::FSpec& Sp)
+				{
+					Sp.Half = FVector(7.f, 7.f, 1.5f); Sp.Offset = FVector(0.f, 0.f, 1.5f); Sp.Mass = 0.05f;
+					Sp.UseKind = EPlanetPropUse::Action; Sp.bUseToggles = true; Sp.UseVerb = TEXT("哈一口气"); Sp.UseVerbOff = TEXT("等它暗下去");
+					Sp.UseLines = { TEXT("好凉！薄荷糖亮起了绿莹莹的光"), TEXT("光慢慢退了") };
+					Sp.LightIntensity = 40.f; Sp.LightColor = FLinearColor(0.5f, 1.f, 0.75f); Sp.LightRadius = 360.f; Sp.LightOffset = FVector(0.f, 0.f, 6.f);
+				}); });
+				break;
+			}
+			case 7:   // 银月星
+			{
+				UStaticMesh* MoonRock = RockMesh(FVector(12.f, 10.f, 7.f), B::VC(96, 98, 104), B::VC(176, 178, 184), 99);
+				Many(3, 800.f, 2800.f, [&](const FVector& D) { Prop(MoonRock, VertexMat, TEXT("月岩"), TEXT("月球玄武岩"), TEXT("银月星上的灰色石头，表面落满了细细的月尘"), D, [&](APlanetProp::FSpec& Sp)
+				{
+					Sp.Half = FVector(12.f, 10.f, 7.f); Sp.Offset = FVector(0.f, 0.f, 7.f); Sp.Mass = 3.f;
+					Sp.UseKind = EPlanetPropUse::Action; Sp.UseVerb = TEXT("掂一掂");
+					Sp.UseLines = { TEXT("在这里轻得像块海绵，回到家就会重好几倍"), TEXT("一吹，月尘慢慢地、慢慢地飘了起来") };
+				}); });
+				B Cm = Crystal(1.1f);
+				UMaterialInstanceDynamic* Moonstone = Glowy(FLinearColor(0.85f, 0.88f, 1.f), FLinearColor(0.5f, 0.6f, 1.f) * 0.6f);
+				UStaticMesh* MoonCrystal = Build(Cm, Moonstone, false);
+				Many(3, 900.f, 2800.f, [&](const FVector& D) { Prop(MoonCrystal, Moonstone, TEXT("月光石"), TEXT("长石"), TEXT("半透明的石头，里面像藏着一小片月光"), D, [&](APlanetProp::FSpec& Sp)
+				{
+					Sp.Half = FVector(6.f, 6.f, 10.f); Sp.Offset = FVector(0.f, 0.f, 10.f); Sp.Mass = 0.5f;
+					Sp.UseKind = EPlanetPropUse::Action; Sp.bUseToggles = true; Sp.UseVerb = TEXT("转一转"); Sp.UseVerbOff = TEXT("放下");
+					Sp.UseLines = { TEXT("转到某个角度，蓝白色的光一下子从里面漫了出来"), TEXT("光又藏回去了") };
+					Sp.LightIntensity = 45.f; Sp.LightColor = FLinearColor(0.7f, 0.78f, 1.f); Sp.LightRadius = 380.f; Sp.LightOffset = FVector(0.f, 0.f, 11.f);
+				}); });
+				B Fm;
+				SoftBox(Fm, FVector(0.f, 0.f, 0.6f), FVector(14.f, 6.f, 0.6f), 0.5f, B::VC(150, 150, 156));
+				for (int32 t = 0; t < 4; ++t)
+				{
+					const float X = -9.f + t * 6.f;
+					SoftBox(Fm, FVector(X, 0.f, 1.4f), FVector(1.f, 5.f, 0.5f), 0.3f, B::VC(120, 120, 126));
+				}
+				UStaticMesh* Print = Build(Fm, VertexMat, false);
+				FVector Pd;
+				if (Find(900.f, 2400.f, 120.f, 0.3f, Pd)) Prop(Print, VertexMat, TEXT("一块脚印"), TEXT("压实的月尘"), TEXT("月尘里一个清清楚楚的鞋印——好像有人比你先来过"), Pd, [&](APlanetProp::FSpec& Sp)
+				{
+					Sp.Half = FVector(14.f, 6.f, 2.f); Sp.Offset = FVector(0.f, 0.f, 1.f); Sp.Mass = 1.f;
+					Sp.UseKind = EPlanetPropUse::Action; Sp.UseVerb = TEXT("比一比大小");
+					Sp.UseLines = { TEXT("比你的脚大一圈，鞋底的花纹一道一道的"), TEXT("这里没有风，脚印能留上好几百万年") };
+				});
+				break;
+			}
 			default: break;
 			}
 		}
@@ -918,6 +1209,91 @@ void APlanetWorld::SpawnSatelliteFeatures()
 				UMaterialInstanceDynamic* Hot = CloneMID(HotBase, this);
 				V->Init(S, FTransform(FRotationMatrix::MakeFromZX(D, FwdAt(D)).ToQuat(), S->GetSurfacePoint(D) - D * 10.f), ConeMesh, BlobMesh, VertexMat, Hot, k * 5.f);
 				AddSolid(V, V->GetRootComponent(), ConeSolid);
+			}
+			break;
+		}
+		case 4:   // 珊瑚星: jellyfish drifting over the lagoon
+		{
+			B Bell, Tails;
+			Lathe(Bell, FVector::ZeroVector, { {58.f, -4.f}, {62.f, 4.f}, {60.f, 18.f}, {52.f, 36.f}, {36.f, 52.f}, {16.f, 60.f}, {0.f, 62.f} }, 18, FLinearColor::White, false, false);
+			Lathe(Bell, FVector(0.f, 0.f, 4.f), { {0.f, -20.f}, {22.f, -18.f}, {30.f, -6.f}, {26.f, 8.f}, {0.f, 14.f} }, 12, FLinearColor::White, false, false);   // the frilly inner bit
+			for (int32 t = 0; t < 10; ++t)
+			{
+				const float A = t * 2.f * PI / 10.f, Rr = t % 2 ? 48.f : 26.f, Len = t % 2 ? 230.f : 160.f;
+				TArray<FVector> Path;
+				for (int32 k = 0; k <= 8; ++k)
+				{
+					const float F = k / 8.f;
+					const float Wig = FMath::Sin(F * 7.f + t) * 10.f * F;
+					Path.Add(FVector(FMath::Cos(A) * (Rr - F * 8.f) + Wig, FMath::Sin(A) * (Rr - F * 8.f) - Wig * 0.5f, -F * Len));
+				}
+				Tube(Tails, Path, t % 2 ? 1.6f : 3.2f, 5, FLinearColor::White);
+			}
+			UStaticMesh* BellMesh = Build(Bell, LitMat, false);
+			UStaticMesh* TailMesh = Build(Tails, LitMat, false);
+			const FLinearColor Shades[3] = { FLinearColor(0.3f, 0.9f, 1.1f), FLinearColor(0.9f, 0.4f, 1.1f), FLinearColor(1.1f, 0.55f, 0.75f) };
+			for (int32 k = 0; k < 6; ++k)
+			{
+				const FLinearColor Em = Shades[k % 3];
+				UMaterialInstanceDynamic* BellMID = MakeLitMID(LitMat, Em * 0.6f, 0.2f, 0.f, Em);
+				UMaterialInstanceDynamic* TailMID = MakeLitMID(LitMat, Em * 0.5f, 0.3f, 0.f, Em * 0.6f);
+				APlanetJelly* J = Cast<APlanetJelly>(Spawn(APlanetJelly::StaticClass()));
+				if (J) J->Init(S, Site, BellMesh, TailMesh, BellMID, TailMID, Em, S->Seed + 700 + k * 17);
+			}
+			break;
+		}
+		case 5:   // 樱花星: petal whirlwinds
+		{
+			// each "puff" is a little drift of a few petals, so the funnel reads as a swirl of blossom
+			B Pm;
+			FRandomStream Pr(S->Seed + 31);
+			for (int32 p = 0; p < 10; ++p)
+			{
+				const FVector C(Pr.FRandRange(-55.f, 55.f), Pr.FRandRange(-55.f, 55.f), Pr.FRandRange(-55.f, 55.f));
+				const FQuat Q = FRotationMatrix::MakeFromZ(Pr.GetUnitVector()).ToQuat();
+				Pm.AddFrustum(C, 20.f, 14.f, 2.5f, 5, FLinearColor::White, Pr, 0.2f, true, Q);
+			}
+			UStaticMesh* Petals = Build(Pm, LitMat, false);
+			UMaterialInstanceDynamic* Pink = MakeLitMID(LitMat, FLinearColor(1.f, 0.42f, 0.62f), 0.7f, 0.f, FLinearColor(0.5f, 0.12f, 0.25f));
+			for (int32 k = 0; k < 3; ++k)
+			{
+				APlanetDustDevil* Dd = Cast<APlanetDustDevil>(Spawn(APlanetDustDevil::StaticClass()));
+				if (Dd) Dd->Init(S, Site, Petals, Pink, S->Seed + 800 + k * 29, TEXT("花瓣旋风"), TEXT("被花瓣旋风卷起来了，满身都是花瓣！"));
+			}
+			break;
+		}
+		case 6:   // 糖果星: jelly trampolines on cake stands
+		{
+			B Stand, Jelly;
+			Lathe(Stand, FVector::ZeroVector, { {136.f, -20.f}, {136.f, 8.f}, {132.f, 14.f}, {132.f, 30.f}, {128.f, 36.f}, {0.f, 40.f} }, 24,
+				[](int32 i) { return i == 0 ? B::VC(250, 236, 214) : i == 1 ? B::VC(255, 255, 255) : i == 2 ? B::VC(255, 150, 186) : B::VC(255, 255, 255); }, false, false);
+			Lathe(Jelly, FVector::ZeroVector, { {0.f, 0.f}, {122.f, 0.f}, {126.f, 10.f}, {116.f, 28.f}, {86.f, 42.f}, {44.f, 49.f}, {0.f, 50.f} }, 24, FLinearColor::White, false, false);
+			Jelly.SetSection(1);
+			FRandomStream Jr(S->Seed + 4);
+			for (int32 k = 0; k < 7; ++k)
+			{
+				const float A = Jr.FRandRange(0.f, 2.f * PI), Rr = Jr.FRandRange(10.f, 80.f);
+				const float Z = FMath::Lerp(50.f, 30.f, Rr / 100.f);
+				Sphere(Jelly, FVector(FMath::Cos(A) * Rr, FMath::Sin(A) * Rr, Z), FVector(6.f, 6.f, 4.f), 3, 7, B::VC(255, 255, 255));   // sugar on top
+			}
+			UStaticMesh* StandMesh = Build(Stand, VertexMat, true);
+			B JellySolid;
+			Lathe(JellySolid, FVector(0.f, 0.f, 40.f), { {0.f, 0.f}, {122.f, 0.f}, {126.f, 10.f}, {116.f, 28.f}, {86.f, 42.f}, {44.f, 49.f}, {0.f, 50.f} }, 12, FLinearColor::White, false, false);
+			UStaticMesh* JellyMesh = nullptr;
+			const FLinearColor Flavours[3] = { FLinearColor(1.2f, 0.25f, 0.6f), FLinearColor(0.3f, 1.1f, 0.6f), FLinearColor(1.1f, 0.75f, 0.15f) };
+			for (int32 k = 0; k < 6; ++k)
+			{
+				FVector D;
+				if (!Find(k < 2 ? 1500.f : 1800.f, k < 2 ? 2400.f : 4200.f, 240.f, 0.3f, D)) continue;
+				const FLinearColor Em = Flavours[k % 3];
+				UMaterialInstanceDynamic* Glow = MakeLitMID(LitMat, Em * 0.7f, 0.15f, 0.f, Em);
+				if (!JellyMesh) JellyMesh = Build2(Jelly, Glow, VertexMat, false);   // one mesh; each trampoline sets its own flavour
+				const float Sc = R.FRandRange(0.9f, 1.1f);
+				APlanetBouncer* Bn = Cast<APlanetBouncer>(Spawn(APlanetBouncer::StaticClass()));
+				if (!Bn) continue;
+				Bn->Init(S, FTransform(FRotationMatrix::MakeFromZX(D, FwdAt(D)).ToQuat(), S->GetSurfacePoint(D) - D * 6.f, FVector(Sc)), StandMesh, JellyMesh, VertexMat, Glow,
+					(40.f + 50.f) * Sc, 120.f * Sc, TEXT("果冻蹦床"), Em * 0.7f, 50.f);
+				AddSolid(Bn, Bn->GetRootComponent(), JellySolid);
 			}
 			break;
 		}

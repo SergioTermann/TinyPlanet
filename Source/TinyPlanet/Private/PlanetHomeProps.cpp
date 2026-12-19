@@ -74,8 +74,9 @@ FVector APlanetWorld::GetPropUp(const FVector& WorldPos) const
 
 float APlanetWorld::GetWaterDepthAt(const FVector& WorldPos) const
 {
-	float Depth = Radius - (WorldPos - GetActorLocation()).Size();
-	return Depth;
+	// The home sea is at the base radius; a planet with shallow water has its surface just above its flat level
+	const float Surface = HasWadingWater() ? Radius + GetFlatLevel() + 4.f : Radius;
+	return Surface - (WorldPos - GetActorLocation()).Size();
 }
 
 void APlanetWorld::SpawnHomeInteractables()

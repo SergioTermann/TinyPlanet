@@ -1,5 +1,5 @@
-// The other planets, reached by the rocket: 赤砂星 (red desert), 冰霜星 (ice), 翠菇星 (giant glowing mushrooms) and
-// 熔岩星 (lava). Each is a second APlanetWorld with bSatellite set and a SatKind picking its theme below: its own
+// The other planets, reached by the rocket: 赤砂星 (red desert), 冰霜星 (ice), 翠菇星 (giant glowing mushrooms),
+// 熔岩星 (lava), 珊瑚星 (a turquoise lagoon with coral), 樱花星 (blossom hills), 糖果星 (candy) and 银月星 (a low-gravity moon). Each is a second APlanetWorld with bSatellite set and a SatKind picking its theme below: its own
 // ground, rocks and glowing decor, but no sun, sky, clock or look of its own. The home planet's sun lights them all,
 // and the home planet moves its atmosphere over to whichever planet the camera is nearest (tinted per theme).
 
@@ -60,7 +60,12 @@ namespace PlanetSatDetail
 		FLinearColor Rayleigh, Mie, Luminance;
 		float MieScale, MieAbsorb;
 		FLinearColor Dust;
+		// How hard it pulls (1 = home), and whether the flat sea is shallow water you wade through (the ground sits
+		// WadeDepth under its surface) rather than a crust you walk on (ice, lava)
+		float Gravity = 1.f;
+		bool bWade = false;
 	};
+	constexpr float WadeDepth = 32.f;
 
 	const FSatTheme Themes[] = {
 		{ TEXT("赤砂星"), TEXT("red"), TEXT("红色荒漠：平顶方山、沙丘、陨石坑，还有会发光的水晶"),
@@ -99,6 +104,42 @@ namespace PlanetSatDetail
 			FLinearColor(0.9f, 0.25f, 0.05f), FLinearColor(1.9f, 0.42f, 0.05f), 0.7f,
 			FLinearColor(0.42f, 0.16f, 0.13f), FLinearColor(0.8f, 0.4f, 0.3f), FLinearColor(1.25f, 0.95f, 0.9f), 0.9f, 0.3f,
 			FLinearColor(0.32f, 0.28f, 0.27f) },
+		{ TEXT("珊瑚星"), TEXT("coral"), TEXT("发光的青绿浅海和沙岛，岸边长满珊瑚，水母在空中飘"),
+			10500.f, 360000.f, 62.f, 30.f, 128,
+			1000.f, 0.f, 40.f, 0.f, 0, 0.f, 0.f, 330.f, 900.f, 1200.f,
+			FColor(236, 214, 160), FColor(250, 238, 200), FColor(214, 192, 146), FColor(255, 250, 232), FColor(196, 168, 120), FColor(228, 204, 156), FColor(0, 0, 0), FColor(170, 222, 206),
+			FColor(150, 120, 100), FColor(232, 214, 184), 60, 30, 0,
+			4, FLinearColor(1.f, 0.88f, 0.8f), FLinearColor(1.2f, 0.7f, 0.6f),
+			FLinearColor(0.08f, 0.72f, 0.7f), FLinearColor(0.02f, 0.2f, 0.22f), 0.08f,
+			FLinearColor(0.2f, 0.55f, 1.f), FLinearColor::White, FLinearColor(2.3f, 2.4f, 2.5f), 0.2f, 0.01f,
+			FLinearColor(0.95f, 0.88f, 0.7f), 1.f, true },
+		{ TEXT("樱花星"), TEXT("blossom"), TEXT("开满樱花的绿色小山和清清的水塘，花瓣旋风到处转"),
+			12000.f, 340000.f, 178.f, 30.f, 128,
+			900.f, 0.f, 25.f, 500.f, 0, 0.f, 0.f, 300.f, 1100.f, 1400.f,
+			FColor(118, 176, 96), FColor(170, 208, 122), FColor(96, 150, 90), FColor(250, 226, 236), FColor(110, 96, 88), FColor(150, 130, 116), FColor(0, 0, 0), FColor(204, 192, 150),
+			FColor(100, 100, 104), FColor(192, 188, 182), 70, 30, 0,
+			5, FLinearColor(1.f, 0.6f, 0.76f), FLinearColor(0.45f, 0.14f, 0.26f),
+			FLinearColor(0.3f, 0.58f, 0.75f), FLinearColor(0.01f, 0.03f, 0.05f), 0.05f,
+			FLinearColor(0.3f, 0.5f, 1.f), FLinearColor(1.f, 0.85f, 0.9f), FLinearColor(2.3f, 2.2f, 2.4f), 0.3f, 0.01f,
+			FLinearColor(0.95f, 0.78f, 0.85f), 1.f, true },
+		{ TEXT("糖果星"), TEXT("candy"), TEXT("奶油山、蛋糕崖、棒棒糖树、粉红汽水海和果冻蹦床"),
+			9000.f, 390000.f, 275.f, 30.f, 128,
+			1000.f, 0.6f, 60.f, 0.f, 3, 600.f, 1400.f, 180.f, 800.f, 1100.f,
+			FColor(250, 182, 206), FColor(176, 232, 206), FColor(236, 150, 180), FColor(255, 250, 240), FColor(128, 78, 58), FColor(250, 230, 200), FColor(110, 64, 48), FColor(255, 220, 236),
+			FColor(240, 120, 170), FColor(255, 220, 120), 120, 0, 0,
+			6, FLinearColor(1.f, 0.9f, 0.95f), FLinearColor(0.6f, 0.4f, 0.6f),
+			FLinearColor(1.f, 0.45f, 0.65f), FLinearColor(0.15f, 0.02f, 0.06f), 0.05f,
+			FLinearColor(0.6f, 0.45f, 1.f), FLinearColor(1.f, 0.85f, 0.95f), FLinearColor(2.4f, 2.2f, 2.5f), 0.3f, 0.01f,
+			FLinearColor(1.f, 0.75f, 0.88f), 1.f, true },
+		{ TEXT("银月星"), TEXT("moon"), TEXT("灰白月面和大陨石坑，引力只有家里的三分之一，一跳好高"),
+			8000.f, 260000.f, 150.f, 80.f, 128,
+			500.f, 0.f, 10.f, 0.f, 16, 500.f, 2200.f, 0.f, 700.f, 1000.f,
+			FColor(150, 150, 154), FColor(196, 196, 200), FColor(92, 94, 100), FColor(226, 226, 230), FColor(110, 110, 116), FColor(170, 170, 176), FColor(112, 112, 118), FColor(0, 0, 0),
+			FColor(80, 80, 86), FColor(182, 182, 188), 160, 20, 0,
+			0, FLinearColor(0.75f, 0.85f, 1.f), FLinearColor(0.24f, 0.36f, 0.72f),
+			FLinearColor::Black, FLinearColor::Black, 0.5f,
+			FLinearColor(0.01f, 0.01f, 0.013f), FLinearColor::White, FLinearColor(0.12f, 0.12f, 0.14f), 0.005f, 0.01f,   // next to no air: a black sky
+			FLinearColor(0.78f, 0.78f, 0.8f), 0.35f, false },
 	};
 	constexpr int32 NumThemes = UE_ARRAY_COUNT(Themes);
 
@@ -251,6 +292,16 @@ FLinearColor APlanetWorld::GetDustColor() const
 	return bSatellite ? PlanetSatDetail::ThemeOf(SatKind).Dust : FLinearColor(0.9f, 0.9f, 0.88f);
 }
 
+float APlanetWorld::GetGravityFactor() const
+{
+	return bSatellite ? PlanetSatDetail::ThemeOf(SatKind).Gravity : 1.f;
+}
+
+bool APlanetWorld::HasWadingWater() const
+{
+	return bSatellite && PlanetSatDetail::ThemeOf(SatKind).bWade && PlanetSatDetail::ThemeOf(SatKind).Flat > 0.f;
+}
+
 float APlanetWorld::GetFlatLevel() const
 {
 	return bSatellite ? FMath::Max(PlanetSatDetail::ThemeOf(SatKind).Flat, 0.f) : 0.f;
@@ -363,7 +414,7 @@ float APlanetWorld::SatHeightAt(const FVector& D) const
 		const float FromPond = FMath::Acos(FMath::Clamp(float(FVector::DotProduct(D, SatPondDir)), -1.f, 1.f)) * Radius;
 		if (FromPond < PondRim) H = FMath::Min(H, FMath::Lerp(Th.Flat - 80.f, H, FMath::SmoothStep(PondRadius, PondRim, FromPond)));
 	}
-	return Th.Flat > 0.f ? FMath::Max(H, Th.Flat) : H;
+	return Th.Flat > 0.f ? FMath::Max(H, Th.bWade ? Th.Flat - WadeDepth : Th.Flat) : H;
 }
 
 FLinearColor APlanetWorld::SatColorAt(const FVector& D, float H, float Slope) const
@@ -436,8 +487,8 @@ void APlanetWorld::GenerateSatellite()
 		if (!SatSiteDir.IsNearlyZero() && FMath::Acos(FMath::Clamp(float(FVector::DotProduct(D, SatSiteDir)), -1.f, 1.f)) * Radius < Cr * 1.6f + SiteBlend) continue;
 		SatCraters.Add(FVector4(D.X, D.Y, D.Z, Cr));
 	}
-	// 冰霜星: a frozen pond beside the pad (Decor 1 = the ice planet)
-	if (Th.Decor == 1 && !SatSiteDir.IsNearlyZero())
+	// 冰霜星: a frozen pond beside the pad (Decor 1 = the ice planet); 樱花星 gets a lily pond there
+	if ((Th.Decor == 1 || Th.Decor == 5) && !SatSiteDir.IsNearlyZero())   // 冰霜星's skating pond, 樱花星's lily pond
 	{
 		FVector Way = FVector::CrossProduct(SatSiteDir, FVector::UpVector).GetSafeNormal();
 		if (Way.IsNearlyZero()) Way = FVector::CrossProduct(SatSiteDir, FVector::ForwardVector).GetSafeNormal();
@@ -530,7 +581,7 @@ void APlanetWorld::ScatterSatellite()
 		T1 = FVector::CrossProduct(D, FMath::Abs(D.Z) < 0.9f ? FVector::UpVector : FVector::ForwardVector).GetSafeNormal();
 		T2 = FVector::CrossProduct(D, T1);
 	};
-	const int32 Clusters = Th.Decor == 2 ? 64 : Th.Decor == 3 ? 34 : Th.Decor == 1 ? 60 : 46;
+	const int32 Clusters = Th.Decor == 2 ? 64 : Th.Decor == 3 ? 34 : Th.Decor == 1 ? 60 : Th.Decor == 4 ? 80 : Th.Decor == 5 ? 120 : Th.Decor == 6 ? 64 : 46;
 	for (int32 Tries = 0, Placed = 0; Tries < 900 && Placed < Clusters; ++Tries)
 	{
 		const FVector D = R.GetUnitVector();
@@ -538,10 +589,118 @@ void APlanetWorld::ScatterSatellite()
 		if (Along < SiteFlat + 400.f) continue;
 		if (Placed < 6 && Along > 6000.f) continue;   // the first few near the pad, where you arrive
 		if (SlopeAt(D) > 0.5f || !Dry(D)) continue;
+		if (Th.Decor == 4 && SatHeightAt(D) > Th.Flat + 170.f) continue;   // coral grows along the shore
 		const FVector Base = D * (Radius + SatHeightAt(D) - 12.f);
 		FVector T1, T2;
 		Frame(D, T1, T2);
-		if (Th.Decor == 2)
+		if (Th.Decor == 4)
+		{
+			// Coral: chunky branching heads in reef colours (each trunk forks twice, a glowing bud on every tip) and
+			// round brain corals between them
+			static const FColor Reef[] = { FColor(255, 112, 110), FColor(255, 150, 70), FColor(196, 110, 230), FColor(255, 206, 80), FColor(255, 128, 180) };
+			const int32 N = R.RandRange(2, 4);
+			for (int32 i = 0; i < N; ++i)
+			{
+				const float A = R.FRandRange(0.f, 2.f * PI);
+				const FVector Foot = Base + (T1 * FMath::Cos(A) + T2 * FMath::Sin(A)) * (i == 0 ? 0.f : R.FRandRange(60.f, 200.f));
+				const FLinearColor Col = B::VC(Reef[R.RandRange(0, UE_ARRAY_COUNT(Reef) - 1)]);
+				if (R.FRand() < 0.35f)
+				{
+					// brain coral: a squat ridged dome
+					const float Rr = R.FRandRange(35.f, 70.f);
+					Plain.AddBlob(Foot, FVector(Rr, Rr, Rr * 0.6f), 1, 0.12f, R, [&](const FVector& Nn) { return Col * (0.8f + 0.2f * FMath::Abs(FMath::Sin(Nn.X * 11.f + Nn.Y * 7.f))); });
+					continue;
+				}
+				struct FTwig { FVector From, Dir; float Len, Rad; int32 Depth; };
+				TArray<FTwig> Twigs = { { Foot, (D + (T1 * FMath::Cos(A) + T2 * FMath::Sin(A)) * R.FRandRange(0.f, 0.3f)).GetSafeNormal(), R.FRandRange(55.f, 110.f), R.FRandRange(11.f, 17.f), 0 } };
+				for (int32 t = 0; t < Twigs.Num(); ++t)
+				{
+					const FTwig W = Twigs[t];
+					Plain.AddFrustum(W.From, W.Rad, W.Rad * 0.75f, W.Len, 7, Col, R, 0.f, false, FRotationMatrix::MakeFromZ(W.Dir).ToQuat());
+					const FVector Tip = W.From + W.Dir * W.Len;
+					Plain.AddBlob(Tip, FVector(W.Rad * 0.78f), 0, 0.f, R, [&](const FVector&) { return Col; });   // rounds off the joint
+					if (W.Depth >= 2)
+					{
+						Glow.AddBlob(Tip + W.Dir * W.Rad * 0.5f, FVector(W.Rad * 1.1f), 0, 0.1f, R, [](const FVector&) { return FLinearColor::White; });
+						continue;
+					}
+					const int32 Kids = R.RandRange(2, 3);
+					for (int32 k = 0; k < Kids; ++k)
+					{
+						const float B2 = R.FRandRange(0.f, 2.f * PI);
+						FVector Out = (W.Dir + (T1 * FMath::Cos(B2) + T2 * FMath::Sin(B2)) * R.FRandRange(0.35f, 0.8f)).GetSafeNormal();
+						Twigs.Add({ Tip, Out, W.Len * R.FRandRange(0.6f, 0.85f), W.Rad * 0.72f, W.Depth + 1 });
+					}
+				}
+			}
+		}
+		else if (Th.Decor == 5)
+		{
+			// Blossom trees: a dark leaning trunk splitting into boughs, clouds of pink blossom on top
+			const int32 N = R.RandRange(2, 4);
+			for (int32 i = 0; i < N; ++i)
+			{
+				const float A = R.FRandRange(0.f, 2.f * PI);
+				const FVector Side = T1 * FMath::Cos(A) + T2 * FMath::Sin(A);
+				const FVector FootDir = (Base + Side * (i == 0 ? 0.f : R.FRandRange(450.f, 900.f))).GetSafeNormal();
+				if (i > 0 && (SlopeAt(FootDir) > 0.5f || !Dry(FootDir))) continue;
+				const FVector Foot = FootDir * (Radius + SatHeightAt(FootDir) - 12.f);
+				const float Hh = R.FRandRange(420.f, 780.f);
+				const FVector Lean = (D + Side * R.FRandRange(0.05f, 0.25f)).GetSafeNormal();
+				const FLinearColor Bark = B::VC(92, 62, 56);
+				Plain.AddFrustum(Foot, Hh * 0.07f, Hh * 0.045f, Hh * 0.62f, 8, Bark, R, 0.f, false, FRotationMatrix::MakeFromZ(Lean).ToQuat());
+				const FVector Fork = Foot + Lean * Hh * 0.6f;
+				const int32 Boughs = R.RandRange(3, 4);
+				for (int32 b = 0; b < Boughs; ++b)
+				{
+					const float Ab = A + b * 2.f * PI / Boughs + R.FRandRange(-0.4f, 0.4f);
+					const FVector Out = (Lean + (T1 * FMath::Cos(Ab) + T2 * FMath::Sin(Ab)) * R.FRandRange(0.6f, 1.f)).GetSafeNormal();
+					const float Len = Hh * R.FRandRange(0.3f, 0.45f);
+					Plain.AddFrustum(Fork, Hh * 0.04f, Hh * 0.02f, Len, 6, Bark, R, 0.f, false, FRotationMatrix::MakeFromZ(Out).ToQuat());
+					const FVector End = Fork + Out * Len;
+					const float Puff = Hh * R.FRandRange(0.2f, 0.28f);
+					Glow.AddBlob(End + D * Puff * 0.3f, FVector(Puff, Puff, Puff * 0.75f), 1, 0.18f, R, [](const FVector&) { return FLinearColor::White; });
+				}
+				Glow.AddBlob(Fork + Lean * Hh * 0.32f, FVector(Hh * 0.3f, Hh * 0.3f, Hh * 0.22f), 1, 0.18f, R, [](const FVector&) { return FLinearColor::White; });
+			}
+		}
+		else if (Th.Decor == 6)
+		{
+			// Lollipop trees: a white stick and a striped round sweet on top, standing face-on; sugar crystals at the foot
+			static const FColor Candy[] = { FColor(255, 120, 170), FColor(120, 220, 190), FColor(255, 214, 90), FColor(190, 150, 255), FColor(255, 150, 90) };
+			const int32 N = R.RandRange(1, 3);
+			for (int32 i = 0; i < N; ++i)
+			{
+				const float A = R.FRandRange(0.f, 2.f * PI);
+				const FVector Side = T1 * FMath::Cos(A) + T2 * FMath::Sin(A);
+				const FVector Foot = Base + Side * (i == 0 ? 0.f : R.FRandRange(150.f, 380.f));
+				const float Hh = R.FRandRange(140.f, 360.f), Head = Hh * R.FRandRange(0.22f, 0.32f);
+				const FVector Lean = (D + Side * R.FRandRange(0.f, 0.12f)).GetSafeNormal();
+				Plain.AddFrustum(Foot, 4.f + Hh * 0.012f, 3.f + Hh * 0.01f, Hh, 8, B::VC(250, 248, 244), R, 0.f, false, FRotationMatrix::MakeFromZ(Lean).ToQuat());
+				// the sweet: rings from the rim in, alternating its colour and white, as a flat drum facing sideways
+				const FVector Axis = FVector::CrossProduct(Lean, Side).GetSafeNormal();
+				const FVector Centre = Foot + Lean * (Hh + Head * 0.9f);
+				const FLinearColor Col = B::VC(Candy[R.RandRange(0, UE_ARRAY_COUNT(Candy) - 1)]);
+				const float Thick = Head * 0.3f;
+				for (int32 Ring = 0; Ring < 5; ++Ring)
+				{
+					const float Rr = Head * (1.f - Ring * 0.19f);
+					const float T = Thick * (1.f + Ring * 0.06f);
+					Plain.AddFrustum(Centre - Axis * T * 0.5f, Rr, Rr, T, 18, Ring % 2 == 0 ? Col : B::VC(255, 252, 248), R, 0.f, true, FRotationMatrix::MakeFromZ(Axis).ToQuat());
+				}
+			}
+			// sugar crystals
+			for (int32 c = 0; c < 5; ++c)
+			{
+				const float A = R.FRandRange(0.f, 2.f * PI);
+				const FVector Lean = (D + (T1 * FMath::Cos(A) + T2 * FMath::Sin(A)) * R.FRandRange(0.1f, 0.5f)).GetSafeNormal();
+				const FVector Foot = Base + (T1 * FMath::Cos(A) + T2 * FMath::Sin(A)) * R.FRandRange(10.f, 60.f);
+				const float Hh = R.FRandRange(18.f, 45.f), Rr = Hh * 0.22f;
+				Glow.AddFrustum(Foot, Rr, Rr * 0.9f, Hh, 4, FLinearColor::White, R, 0.f, false, FRotationMatrix::MakeFromZ(Lean).ToQuat());
+				Glow.AddFrustum(Foot + Lean * Hh, Rr * 0.9f, 0.f, Hh * 0.3f, 4, FLinearColor::White, R, 0.f, false, FRotationMatrix::MakeFromZ(Lean).ToQuat());
+			}
+		}
+		else if (Th.Decor == 2)
 		{
 			// Giant mushrooms: cream stems, wide glowing caps with a darker gill ring under them
 			const int32 N = R.RandRange(1, 4);

@@ -40,7 +40,10 @@ const TCHAR* APlanetCharacter::StepSound(float& OutVolume) const
 		case 1: OutVolume = 0.55f; return TEXT("StepSand");    // snow
 		case 2: OutVolume = 0.45f; return TEXT("StepGrass");   // moss
 		case 3: return TEXT("StepHard");                       // basalt
-		default: return TEXT("StepSand");                      // red sand
+		case 5: OutVolume = 0.45f; return TEXT("StepGrass");   // blossom meadows
+		case 6: OutVolume = 0.4f; return TEXT("StepGrass");    // soft icing
+		case 7: OutVolume = 0.5f; return TEXT("StepSand");     // moon dust
+		default: return TEXT("StepSand");                      // red sand, coral sand
 		}
 	}
 	if (!bTerrain)
@@ -132,24 +135,25 @@ void APlanetCharacter::TickAudio(float DeltaSeconds, bool bGliding)
 		const FVector T1 = FVector::CrossProduct(Dir, FMath::Abs(Dir.Z) < 0.9f ? FVector::UpVector : FVector::ForwardVector).GetSafeNormal();
 		const FVector T2 = FVector::CrossProduct(Dir, T1);
 		int32 Sea = 0, All = 0;
+		const float SeaBelow = P->HasWadingWater() ? P->GetFlatLevel() - 10.f : -30.f;   // (shallow water: the bed just under its surface)
 		for (const float Dist : { 1200.f, 3000.f })
 		{
 			for (int32 k = 0; k < 8; ++k)
 			{
 				const float A = k * PI / 4.f;
 				const FVector S = Loc + (T1 * FMath::Cos(A) + T2 * FMath::Sin(A)) * Dist;
-				Sea += P->GetGroundHeight(S) < -30.f ? (Dist < 2000.f ? 2 : 1) : 0;
+				Sea += P->GetGroundHeight(S) < SeaBelow ? (Dist < 2000.f ? 2 : 1) : 0;
 				All += Dist < 2000.f ? 2 : 1;
 			}
 		}
-		const bool bWaterWorld = !P->IsSatellite() || P->SatKind == 2;   // the mushroom planet's ponds are still water
+		const bool bWaterWorld = !P->IsSatellite() || P->SatKind == 2 || P->HasWadingWater();   // ponds, the lagoon, the soda sea
 		WavesNear = bWaterWorld ? FMath::Clamp(float(Sea) / All * 1.6f, 0.f, 1.f) : 0.f;
 	}
 	const float Height = FMath::Clamp(1.f - Alt / 8000.f, 0.f, 1.f);   // the sounds of the ground fade with height
-	const float WindVol = bAmbient ? (0.16f + 0.18f * FMath::Clamp(Alt / 3000.f, 0.f, 1.f)) * Out * (P->IsSatellite() && P->SatKind == 1 ? 1.5f : 1.f) : 0.f;
+	const float WindVol = bAmbient ? (0.16f + 0.18f * FMath::Clamp(Alt / 3000.f, 0.f, 1.f)) * Out * (P->IsSatellite() && P->SatKind == 1 ? 1.5f : P->IsSatellite() && P->SatKind == 7 ? 0.f : 1.f) : 0.f;   // no air on the moon
 	PlanetAudio::DriveLoop(WindLoop, WindVol, 1.f, DeltaSeconds, 0.5f);
 	PlanetAudio::DriveLoop(WavesLoop, bAmbient ? WavesNear * 0.55f * Out * Height * (bSwimming ? 0.6f : 1.f) : 0.f, 1.f, DeltaSeconds, 0.4f);
-	const bool bLife = bAmbient && (!P->IsSatellite() || P->SatKind == 2);
+	const bool bLife = bAmbient && (!P->IsSatellite() || P->SatKind == 2 || P->SatKind == 5);
 	PlanetAudio::DriveLoop(RumbleLoop, bAmbient && P->IsSatellite() && P->SatKind == 3 ? 0.5f * Height : 0.f, 0.8f, DeltaSeconds, 0.5f);
 	if (bLife && Night < 0.35f && Indoors < 0.3f && Height > 0.5f)
 	{

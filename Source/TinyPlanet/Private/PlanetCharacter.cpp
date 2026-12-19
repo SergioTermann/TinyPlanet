@@ -1180,7 +1180,9 @@ void APlanetCharacter::Tick(float DeltaSeconds)
 	if (bJetGlide && (bSwimming || bFlying || DrivenCar || Seat.IsValid() || M->IsMovingOnGround() || VerticalInput < -0.1f)) bJetGlide = false;
 	const bool bGliding = bJetGlide && M->IsFalling() && !bJetting && !bClimbing && FVector::DotProduct(M->Velocity, -M->GetGravityDirection()) < 0.f;
 	GlideBlend = FMath::FInterpTo(GlideBlend, bGliding ? 1.f : 0.f, DeltaSeconds, bGliding ? 5.f : 3.f);
-	M->GravityScale = (bJetting || bClimbing) ? 0.f : FMath::Lerp(1.7f, 0.18f, GlideBlend);
+	// (银月星 pulls about a third as hard: the same jump goes three times as high)
+	const float PlanetPull = GetPlanetMovement() && GetPlanetMovement()->GetPlanet() ? GetPlanetMovement()->GetPlanet()->GetGravityFactor() : 1.f;
+	M->GravityScale = (bJetting || bClimbing) ? 0.f : FMath::Lerp(1.7f, 0.18f, GlideBlend) * PlanetPull;
 	if (bGliding)
 	{
 		const FVector GlideUp = -M->GetGravityDirection();

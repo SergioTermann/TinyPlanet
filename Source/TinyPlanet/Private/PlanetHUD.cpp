@@ -482,9 +482,12 @@ void APlanetHUD::DrawRocketPanel(const APlanetCharacter* C)
 	const TArray<APlanetRocketStation*> Dest = St->Destinations();
 	const int32 N = Dest.Num();
 
-	const float PW = FMath::Min(760.f * S, Canvas->ClipX - 40.f * S);
-	const float RowH = 74.f * S, Gap = 8.f * S;
-	const float PH = 118.f * S + N * (RowH + Gap) + 40.f * S;
+	// More than five places to go: two columns, filled top to bottom (so ↑↓ walks down one and on into the next)
+	const int32 Cols = N > 5 ? 2 : 1, Rows = FMath::DivideAndRoundUp(FMath::Max(N, 1), Cols);
+	const float PW = FMath::Min((Cols == 2 ? 1180.f : 760.f) * S, Canvas->ClipX - 40.f * S);
+	const float Gap = 8.f * S;
+	const float RowH = FMath::Clamp((Canvas->ClipY - 20.f * S - 158.f * S) / Rows - Gap, 58.f * S, 74.f * S);
+	const float PH = 118.f * S + Rows * (RowH + Gap) + 40.f * S;
 	const float PX = (Canvas->ClipX - PW) * 0.5f, PY = FMath::Max(10.f * S, (Canvas->ClipY - PH) * 0.5f);
 	Rect(PX, PY, PW, PH, FLinearColor(0.015f, 0.025f, 0.05f, 0.9f));
 	Frame(PX, PY, PW, PH, FLinearColor(1.f, 0.55f, 0.25f, 0.6f), 1.5f);
@@ -508,7 +511,9 @@ void APlanetHUD::DrawRocketPanel(const APlanetCharacter* C)
 		const APlanetRocketStation* D = Dest[i];
 		const APlanetWorld* P = D ? D->GetPlanet() : nullptr;
 		if (!P) continue;
-		const float EX = PX + 20.f * S, EY = PY + 90.f * S + i * (RowH + Gap), EW = PW - 40.f * S, EH = RowH;
+		const int32 Col = i / Rows, Row = i % Rows;
+		const float EW = (PW - 40.f * S - (Cols - 1) * 12.f * S) / Cols, EH = RowH;
+		const float EX = PX + 20.f * S + Col * (EW + 12.f * S), EY = PY + 90.f * S + Row * (RowH + Gap);
 		const bool bSel = C->GetClockPanelSelection() == i, bHover = Hover(EX, EY, EW, EH);
 		Rect(EX, EY, EW, EH, bHover ? FLinearColor(0.2f, 0.24f, 0.34f, 0.92f) : FLinearColor(0.08f, 0.1f, 0.16f, 0.9f));
 		if (bSel) Frame(EX, EY, EW, EH, HighlightKey, 1.5f);
@@ -522,17 +527,17 @@ void APlanetHUD::DrawRocketPanel(const APlanetCharacter* C)
 		Text(FString::Printf(TEXT("%d"), i + 1), EX + 8.f * S, EY + 6.f * S, 10.f, FLinearColor(1.f, 1.f, 1.f, 0.7f), true);
 
 		Text(P->GetPlanetName(), EX + 76.f * S, EY + 10.f * S, 16.f, FLinearColor::White, true);
-		Text(P->GetPlanetBlurb(), EX + 76.f * S, EY + 40.f * S, 11.f, FLinearColor(0.72f, 0.78f, 0.86f));
+		Text(P->GetPlanetBlurb(), EX + 76.f * S, EY + EH - 34.f * S, 11.f, FLinearColor(0.72f, 0.78f, 0.86f));
 		const float Km = FVector::Dist(St->GetActorLocation(), D->GetActorLocation()) / 100000.f;
 		const float Night = P->GetNightAt(D->GetActorLocation());
 		const FString Info = FString::Printf(TEXT("%.1f 公里 · 约 %.0f 秒 · %s"), Km, St->RideSecondsTo(D), Night > 0.6f ? TEXT("那边是夜里") : Night > 0.25f ? TEXT("那边是黄昏") : TEXT("那边是白天"));
 		const float IW = Measure(Info, 11.f, true).X;
 		Text(Info, EX + EW - IW - 14.f * S, EY + 12.f * S, 11.f, Night > 0.6f ? FLinearColor(0.7f, 0.76f, 1.f) : FLinearColor(1.f, 0.88f, 0.6f), true);
-		if (!P->IsSatellite()) Text(TEXT("回家"), EX + EW - Measure(TEXT("回家"), 11.f, true).X - 14.f * S, EY + 40.f * S, 11.f, Accent, true);
+		if (!P->IsSatellite()) Text(TEXT("回家"), EX + EW - Measure(TEXT("回家"), 11.f, true).X - 14.f * S, EY + EH - 34.f * S, 11.f, Accent, true);
 		else
 		{
 			const TCHAR* Flag = P->bSurveyed ? TEXT("已插探测旗") : TEXT("还没插旗");
-			Text(Flag, EX + EW - Measure(Flag, 11.f, true).X - 14.f * S, EY + 40.f * S, 11.f, P->bSurveyed ? FLinearColor(1.f, 0.62f, 0.25f) : FLinearColor(0.55f, 0.6f, 0.66f), true);
+			Text(Flag, EX + EW - Measure(Flag, 11.f, true).X - 14.f * S, EY + EH - 34.f * S, 11.f, P->bSurveyed ? FLinearColor(1.f, 0.62f, 0.25f) : FLinearColor(0.55f, 0.6f, 0.66f), true);
 		}
 		ClockHits.Add({ FBox2D(FVector2D(EX, EY), FVector2D(EX + EW, EY + EH)), i });
 	}

@@ -42,7 +42,7 @@ private:
 	float Raise = 0.f, Time = 0.f;
 };
 
-/** A giant mushroom with a springy blue cap (翠菇星): jump onto it and it throws you high into the air. */
+/** A giant mushroom with a springy blue cap (翠菇星), or a jelly trampoline (糖果星): jump onto it and it throws you high into the air. */
 UCLASS()
 class TINYPLANET_API APlanetBouncer : public APlanetInteractable
 {
@@ -50,7 +50,8 @@ class TINYPLANET_API APlanetBouncer : public APlanetInteractable
 
 public:
 	APlanetBouncer();
-	void Init(APlanetWorld* InPlanet, const FTransform& Xf, UStaticMesh* Stem, UStaticMesh* Cap, UMaterialInterface* StemMat, UMaterialInstanceDynamic* CapMID, float InCapTop, float InCapRadius);
+	void Init(APlanetWorld* InPlanet, const FTransform& Xf, UStaticMesh* Stem, UStaticMesh* Cap, UMaterialInterface* StemMat, UMaterialInstanceDynamic* CapMID, float InCapTop, float InCapRadius,
+		const TCHAR* InName = TEXT("弹跳蘑菇"), const FLinearColor& InEmissive = FLinearColor(0.15f, 0.55f, 1.2f), float InCapHeight = 50.f);
 	virtual void Tick(float DeltaSeconds) override;
 	virtual FString GetUsePrompt(const APlanetCharacter* By) const override;
 	virtual void Use(APlanetCharacter* By) override;
@@ -58,6 +59,7 @@ public:
 private:
 	UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> CapMesh;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> Glow;
+	FLinearColor Emissive = FLinearColor(0.15f, 0.55f, 1.2f);
 	float CapTop = 150.f, CapRadius = 160.f;
 	float Squash = 0.f, Cooldown = 0.f, Time = 0.f;
 };
@@ -93,7 +95,10 @@ private:
 	bool bLaunched = false;
 };
 
-/** A dust devil (赤砂星): a spinning funnel of red dust that wanders the desert near the pad and throws you up if you walk into it. */
+/**
+ * A dust devil (赤砂星): a spinning funnel of red dust that wanders the desert near the pad and throws you up if you walk
+ * into it. The same whirl, made of petals, is 樱花星's petal whirlwind.
+ */
 UCLASS()
 class TINYPLANET_API APlanetDustDevil : public APlanetInteractable
 {
@@ -101,16 +106,48 @@ class TINYPLANET_API APlanetDustDevil : public APlanetInteractable
 
 public:
 	APlanetDustDevil();
-	void Init(APlanetWorld* InPlanet, const FVector& InHomeDir, UStaticMesh* Puff, UMaterialInstanceDynamic* DustMID, int32 InSeed);
+	void Init(APlanetWorld* InPlanet, const FVector& InHomeDir, UStaticMesh* Puff, UMaterialInterface* DustMat, int32 InSeed,
+		const TCHAR* InName = TEXT("沙尘旋风"), const TCHAR* InToast = TEXT("被沙尘旋风卷起来了！"));
 	virtual void Tick(float DeltaSeconds) override;
 	static constexpr int32 NumPuffs = 72;
 
 private:
 	UPROPERTY(Transient) TObjectPtr<UInstancedStaticMeshComponent> Puffs;
+	FString Toast;
 	FVector HomeDir = FVector::UpVector, Dir = FVector::UpVector;
 	float Heading = 0.f, Time = 0.f, Cooldown = 0.f;
 	int32 Seed = 0;
 	UPROPERTY(Transient) TObjectPtr<class UAudioComponent> WhirlLoop;
+};
+
+/**
+ * A jellyfish (珊瑚星): a glowing bell trailing tentacles that drifts in the air over the lagoon, pulsing as it swims.
+ * Walk underneath and it gently lifts you up; E strokes it and it flashes.
+ */
+UCLASS()
+class TINYPLANET_API APlanetJelly : public APlanetInteractable
+{
+	GENERATED_BODY()
+
+public:
+	APlanetJelly();
+	void Init(APlanetWorld* InPlanet, const FVector& InHomeDir, UStaticMesh* Bell, UStaticMesh* Tails, UMaterialInstanceDynamic* BellMID, UMaterialInstanceDynamic* TailMID, const FLinearColor& InEmissive, int32 InSeed);
+	virtual void Tick(float DeltaSeconds) override;
+	virtual FString GetUsePrompt(const APlanetCharacter* By) const override;
+	virtual void Use(APlanetCharacter* By) override;
+
+	static constexpr float Hover = 330.f;   // bell bottom above the ground or the water
+
+private:
+	UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> BellMesh;
+	UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> TailMesh;
+	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> BellGlow;
+	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> TailGlow;
+	UPROPERTY(Transient) TObjectPtr<UPointLightComponent> Light;
+	FVector HomeDir = FVector::UpVector, Dir = FVector::UpVector;
+	FLinearColor Emissive = FLinearColor::White;
+	float Heading = 0.f, Time = 0.f, Cooldown = 0.f, Flash = 0.f;
+	int32 Seed = 0;
 };
 
 /** Frozen lakes (冰霜星): walking on the ice you skate and slide instead of stopping dead. */
