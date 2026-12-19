@@ -39,6 +39,10 @@ public:
 		bool bMenu = false;       // a tile of the menu card
 		bool bTop = false;        // a big round button of the top right (许愿 / 菜单 / 返回)
 		bool bHeading = false;    // a group name on the menu card (just text)
+		bool bEdit = false;       // 调整键位: a control being placed (drawn as itself, dragged instead of pressed)
+		bool bSlider = false;     // 调整键位: a slider (Value 0..1, < 0 = nothing selected)
+		float Value = -1.f;
+		float Alpha = 1.f;        // how solid the player wants it (调整键位 → 透明度)
 		TWeakObjectPtr<APlanetInteractable> Target;
 		bool Hit(const FVector2D& P, float Slop) const
 		{
@@ -57,6 +61,31 @@ public:
 	/** Left / right screen margins kept clear of the notch / Dynamic Island (px). */
 	FVector2D GetSafeInsets() const { return SafeInsets; }
 
+	// ---------- 调整键位: move the touch controls anywhere, resize them, make them see-through (saved per user) ----------
+	struct FTouchSlot
+	{
+		bool bMoved = false;              // a position of its own (else the default spot)
+		bool bRight = false, bBottom = false;   // which edges X / Y are measured from (the nearer ones when it was dropped)
+		float X = 0.f, Y = 0.f;           // in hundredths of the screen height, from those edges (the safe area's sides)
+		float Scale = 1.f, Alpha = 1.f;
+	};
+	bool IsLayoutEditing() const { return bLayoutEdit; }
+	void OpenLayoutEditor();
+	void CloseLayoutEditor(bool bSave);
+	/** Back to the default layout (while editing: until 保存; otherwise saved straight away). */
+	void ResetTouchLayout();
+	FName GetLayoutSelected() const { return EditSel; }
+	bool IsStickFixed() const { return bStickFixed; }
+	void SetStickFixed(bool bFixed) { bStickFixed = bFixed; }
+	const TMap<FName, FTouchSlot>& GetTouchSlots() const { return Slots; }
+	/** Where the stick waits (fixed: where it always is), and how solid it is. */
+	FVector2D GetStickHome() const { return StickHome; }
+	float GetStickAlpha() const { return StickAlpha; }
+	/** The toolbar card of the editing screen (invalid when not editing). */
+	const FBox2D& GetEditCard() const { return EditCard; }
+	/** What a movable control is called on the editing screen. */
+	static FString TouchEditName(FName Id);
+
 	static FRotator GetGravityRelativeRotation(const FRotator& Rotation, const FVector& GravityDirection);
 	static FRotator GetGravityWorldRotation(const FRotator& Rotation, const FVector& GravityDirection);
 	/**
@@ -72,7 +101,7 @@ public:
 private:
 	FVector LastFrameGravity = FVector::ZeroVector;
 
-	enum class EFinger : uint8 { Stick, Look, Button, Pointer };
+	enum class EFinger : uint8 { Stick, Look, Button, Pointer, EditDrag, EditSlider };
 	struct FFinger
 	{
 		EFinger Kind = EFinger::Look;
@@ -81,6 +110,7 @@ private:
 		FVector2D Start = FVector2D::ZeroVector, Last = FVector2D::ZeroVector;
 		double T0 = 0.0;
 		bool bMoved = false;
+		FVector2D Grab = FVector2D::ZeroVector;   // 调整键位: from the finger to the centre of what it drags
 	};
 	TMap<uint32, FFinger> Fingers;
 	TArray<FTouchButton> TouchButtons;
@@ -94,6 +124,27 @@ private:
 	int32 PointerFrames = 0;      // the pointer stays valid a couple of frames after the finger lifts (for the "released" check)
 	float PinchDist = 0.f;
 	FVector2D SafeInsets = FVector2D::ZeroVector;
+	// 调整键位
+	TMap<FName, FTouchSlot> Slots, SavedSlots;
+	bool bStickFixed = false, bSavedStickFixed = false;
+	FString SlotsUser;
+	bool bSlotsLoaded = false;
+	bool bLayoutEdit = false;
+	FName EditSel;
+	FVector2D StickHome = FVector2D::ZeroVector;
+	float StickAlpha = 1.f;
+	FBox2D EditCard = FBox2D(ForceInit);
+	void LoadTouchSlots();
+	void SaveTouchSlots();
+	/** A control's place on screen: its own if the player moved it, else Default; kept on screen. */
+	FVector2D SlotPos(FName Id, const FVector2D& Default) const;
+	float SlotScale(FName Id) const;
+	float SlotAlpha(FName Id) const;
+	void SetSlotPos(FName Id, const FVector2D& Center);
+	bool EditTouch(uint32 Handle, ETouchType::Type Type, const FVector2D& Loc);
+	/** Where a movable control sits by default on this screen, and its radius (in hundredths of the height; 0 = the nearby list). */
+	FVector2D DefaultSpot(FName Id, float& OutRadiusU) const;
+	void LayoutEditor(float W, float H, float U, float L, float R);
 	void LayoutTouch();
 	void SendKey(const FKey& Key, EInputEvent Event);
 	void SendAxis(const FKey& Key, float Value);

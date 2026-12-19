@@ -2243,6 +2243,86 @@ const TArray<FPlanetApi::FCommand>& FPlanetApi::Commands()
 		C.Out->SetNumberField(TEXT("y"), At.Y);
 		return true;
 	});
+	Add(TEXT("swipe"), G, TEXT("x y x2 y2"), TEXT("x y x2 y2 time?"),
+		TEXT("模拟一根手指在触屏上拖动（触屏界面下才有用）：从 x,y 按下，time 秒（默认 0.4）里匀速移到 x2,y2 再抬起；用来推摇杆、转视角、在调整键位里拖按钮和滑块"), [](FCtx& C)
+	{
+		if (!C.Has(TEXT("x")) || !C.Has(TEXT("y")) || !C.Has(TEXT("x2")) || !C.Has(TEXT("y2"))) return C.Fail(TEXT("需要参数 x、y、x2、y2（画面像素坐标）"));
+		const FVector2D From(C.Num(TEXT("x"), 0.0), C.Num(TEXT("y"), 0.0)), To(C.Num(TEXT("x2"), 0.0), C.Num(TEXT("y2"), 0.0));
+		const float Time = FMath::Clamp(float(C.Num(TEXT("time"), 0.4)), 0.05f, 5.f);
+		static uint32 NextHandle = 3;
+		const uint32 Finger = NextHandle++ % 10;
+		const FInputDeviceId Dev = IPlatformInputDeviceMapper::Get().GetDefaultInputDevice();
+		C.PC->InputTouch(Dev, Finger, ETouchType::Began, From, 1.f, 0, 0);
+		TWeakObjectPtr<APlayerController> WeakPC = C.PC;
+		TWeakObjectPtr<UWorld> WeakWorld = C.World;
+		const int32 Steps = FMath::Max(2, FMath::RoundToInt(Time * 30.f));
+		TSharedRef<int32> Step = MakeShared<int32>(0);
+		TSharedRef<FTimerHandle> Handle = MakeShared<FTimerHandle>();
+		C.World->GetTimerManager().SetTimer(*Handle, [WeakPC, WeakWorld, Dev, Finger, From, To, Steps, Step, Handle]()
+		{
+			if (!WeakPC.IsValid()) return;
+			++*Step;
+			const FVector2D At = FMath::Lerp(From, To, FMath::Min(1.f, float(*Step) / Steps));
+			WeakPC->InputTouch(Dev, Finger, *Step >= Steps ? ETouchType::Ended : ETouchType::Moved, At, 1.f, 0, 0);
+			if (*Step >= Steps && WeakWorld.IsValid()) WeakWorld->GetTimerManager().ClearTimer(*Handle);
+		}, Time / Steps, true);
+		C.Out->SetNumberField(TEXT("steps"), Steps);
+		return true;
+	});
+	Add(TEXT("touch_layout"), G, TEXT("editing"), TEXT("open? save? cancel? reset? fixed_stick?"),
+		TEXT("调整键位（触屏界面下才有用，等于 菜单 → 调整键位）：open=true 打开编辑界面；save=true 保存、cancel=true 放弃改动并关上；reset=true 全部恢复默认"
+			"（编辑时要再保存，不在编辑时直接存）；fixed_stick=true/false 固定或浮动摇杆。返回是否在编辑、选中了哪个、摇杆模式，"
+			"每个触屏按钮现在的位置（像素）、半径、透明度，和存下来的每个控件（离哪两条边多远、大小、透明度）"), [](FCtx& C)
+	{
+		if (!APlanetPlayerController::IsTouchUI()) return C.Fail(TEXT("没有触屏界面：Mac 上用 -touchui 启动"));
+		APlanetPlayerController* PC = C.PC;
+		if (C.Bool(TEXT("open"), false)) PC->OpenLayoutEditor();
+		if (C.Has(TEXT("fixed_stick"))) PC->SetStickFixed(C.Bool(TEXT("fixed_stick"), false));
+		if (C.Bool(TEXT("reset"), false)) PC->ResetTouchLayout();
+		if (C.Bool(TEXT("save"), false)) PC->CloseLayoutEditor(true);
+		else if (C.Bool(TEXT("cancel"), false)) PC->CloseLayoutEditor(false);
+		C.Out->SetBoolField(TEXT("editing"), PC->IsLayoutEditing());
+		C.Out->SetStringField(TEXT("selected"), PC->GetLayoutSelected().IsNone() ? FString() : PC->GetLayoutSelected().ToString());
+		C.Out->SetBoolField(TEXT("fixed_stick"), PC->IsStickFixed());
+		const FVector2D Home = PC->GetStickHome();
+		C.Out->SetArrayField(TEXT("stick_home"), { MakeShared<FJsonValueNumber>(Rnd(Home.X, 1)), MakeShared<FJsonValueNumber>(Rnd(Home.Y, 1)) });
+		C.Out->SetNumberField(TEXT("stick_alpha"), Rnd(PC->GetStickAlpha(), 100));
+		TArray<TSharedPtr<FJsonValue>> Buttons;
+		for (const APlanetPlayerController::FTouchButton& B : PC->GetTouchButtons())
+		{
+			if (B.bHeading) continue;
+			TSharedRef<FJsonObject> J = MakeShared<FJsonObject>();
+			J->SetStringField(TEXT("id"), B.Id.ToString());
+			J->SetStringField(TEXT("label"), B.Label);
+			J->SetNumberField(TEXT("x"), Rnd(B.Center.X, 1));
+			J->SetNumberField(TEXT("y"), Rnd(B.Center.Y, 1));
+			if (B.Radius > 0.f) J->SetNumberField(TEXT("r"), Rnd(B.Radius, 1));
+			else { J->SetNumberField(TEXT("half_w"), Rnd(B.Half.X, 1)); J->SetNumberField(TEXT("half_h"), Rnd(B.Half.Y, 1)); }
+			if (B.Alpha < 1.f) J->SetNumberField(TEXT("alpha"), Rnd(B.Alpha, 100));
+			if (B.bSlider) J->SetNumberField(TEXT("value"), Rnd(B.Value, 1000));
+			if (B.bEdit) J->SetBoolField(TEXT("edit"), true);
+			Buttons.Add(MakeShared<FJsonValueObject>(J));
+		}
+		C.Out->SetArrayField(TEXT("buttons"), Buttons);
+		TArray<TSharedPtr<FJsonValue>> Saved;
+		for (const TPair<FName, APlanetPlayerController::FTouchSlot>& P : PC->GetTouchSlots())
+		{
+			TSharedRef<FJsonObject> J = MakeShared<FJsonObject>();
+			J->SetStringField(TEXT("id"), P.Key.ToString());
+			J->SetBoolField(TEXT("moved"), P.Value.bMoved);
+			if (P.Value.bMoved)
+			{
+				J->SetStringField(TEXT("from"), FString(P.Value.bRight ? TEXT("right") : TEXT("left")) + TEXT("/") + (P.Value.bBottom ? TEXT("bottom") : TEXT("top")));
+				J->SetNumberField(TEXT("x_u"), Rnd(P.Value.X, 10));
+				J->SetNumberField(TEXT("y_u"), Rnd(P.Value.Y, 10));
+			}
+			J->SetNumberField(TEXT("scale"), Rnd(P.Value.Scale, 100));
+			J->SetNumberField(TEXT("alpha"), Rnd(P.Value.Alpha, 100));
+			Saved.Add(MakeShared<FJsonValueObject>(J));
+		}
+		C.Out->SetArrayField(TEXT("slots"), Saved);
+		return true;
+	});
 	Add(TEXT("click"), G, TEXT("x y"), TEXT("x? y? button?"),
 		TEXT("模拟鼠标在画面上点一下（走 Slate，和真点一样：会点到文字框、按钮或者 3D 画面）：x、y 是画面像素坐标，不给就是画面中心；button = left（默认）/ right"), [](FCtx& C)
 	{

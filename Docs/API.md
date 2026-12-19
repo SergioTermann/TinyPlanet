@@ -108,6 +108,8 @@
 | `say` | `text` | 在屏幕中间显示一句话（几秒后消失） |
 | `key` | `key hold?` | 模拟按一下键盘 / 鼠标键，和真的按键走同一条路：key=X（观察）、Z（打开 / 合上）、V、E、R、G、1–8、Tab、M、Esc、Space、Shift、LMB（左键）、RMB（右键）……；hold = 按住多少秒（默认 0.1） |
 | `tap` | `x y hold?` | 模拟手指点一下触屏（触屏界面下才有用，Mac 上用 -touchui 启动）：x、y 是画面像素坐标（左上角为 0），hold = 按住多少秒（默认 0.1） |
+| `swipe` | `x y x2 y2 time?` | 模拟一根手指在触屏上拖动（触屏界面下才有用）：从 x,y 按下，time 秒（默认 0.4）里匀速移到 x2,y2 再抬起；用来推摇杆、转视角、在调整键位里拖按钮和滑块 |
+| `touch_layout` | `open? save? cancel? reset? fixed_stick?` | 调整键位（触屏界面下才有用，等于 菜单 → 调整键位）：open=true 打开编辑界面；save=true 保存、cancel=true 放弃改动并关上；reset=true 全部恢复默认（编辑时要再保存，不在编辑时直接存）；fixed_stick=true/false 固定或浮动摇杆。返回是否在编辑、选中了哪个、摇杆模式，每个触屏按钮现在的位置（像素）、半径、透明度，和存下来的每个控件（离哪两条边多远、大小、透明度） |
 | `click` | `x y` | 模拟鼠标在画面上点一下（走 Slate，和真点一样：会点到文字框、按钮或者 3D 画面）：x、y 是画面像素坐标，不给就是画面中心；button = left（默认）/ right |
 | `cvar` | `name value?` | 读或改游戏自己的调试变量（只认 tp. 开头的，比如 tp.MoonLight 月光亮度、tp.MoonGlow 月亮亮度、tp.MobileSkyNight）：不给 value 就是读 |
 | `mouse` | `dx? dy?` | 模拟移动鼠标：dx 向右、dy 向上（10 左右是一小段）。平时是转视角；观察举在眼前的小物件时是转动它 |
