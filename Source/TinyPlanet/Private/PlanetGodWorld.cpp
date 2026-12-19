@@ -428,6 +428,41 @@ bool APlanetWorld::GodRemove(const FGodEdit& E, FString& OutDone)
 	return Gone > 0;
 }
 
+APlanetWorld::FGodCount APlanetWorld::GodCount(const FVector& Dir, float RadiusCm) const
+{
+	FGodCount N;
+	const FVector Ctr = GetActorLocation();
+	const float R = FMath::Clamp(RadiusCm, 100.f, 8000.f);
+	auto Count = [&](const UInstancedStaticMeshComponent* I)
+	{
+		int32 C = 0;
+		if (!I) return C;
+		for (int32 i = 0; i < I->GetInstanceCount(); ++i)
+		{
+			FTransform T;
+			I->GetInstanceTransform(i, T, true);
+			if (SurfDist((T.GetLocation() - Ctr).GetSafeNormal(), Dir, Radius) < R) ++C;
+		}
+		return C;
+	};
+	for (const UInstancedStaticMeshComponent* I : TreeISMs) N.Trees += Count(I);
+	N.Bushes = Count(Bushes);
+	N.Rocks = Count(Pebbles);
+	for (UInstancedStaticMeshComponent* I : GodISMs)
+	{
+		const FString& Key = GodISMKinds.FindRef(I);
+		const int32 C = Count(I);
+		if (Key.StartsWith(TEXT("flower"))) N.Flowers += C;
+		else if (Key == TEXT("rock")) N.Rocks += C;
+		else if (IsMadeKind(Key) || !Key.IsEmpty()) N.Made += C;
+	}
+	for (const UPointLightComponent* L : GodLights) if (L && SurfDist((L->GetComponentLocation() - Ctr).GetSafeNormal(), Dir, Radius) < R) ++N.Lamps;
+	N.Slope = SlopeAt(Dir);
+	N.bNearHome = IsNearHome(Dir, 8.f + R / 100.f);
+	N.bNearDock = IsNearDock(Dir, 2.f + R / 100.f);
+	return N;
+}
+
 // ------------------------------------------------------------------------------------------
 // Batches, saving, replaying
 // ------------------------------------------------------------------------------------------

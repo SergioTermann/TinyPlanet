@@ -1,6 +1,9 @@
-// Understanding what you say to the world (see PlanetGod.h): Claude through the Messages API with a structured
-// (JSON schema) answer, SiliconFlow (硅基流动) through the OpenAI-style chat/completions API in JSON mode, or a
-// small keyword reader when there is no key or no network.
+// Understanding what you say to the world (see PlanetGod.h). A large language model works as a small agent: each
+// turn it answers with one JSON object, either a lookup ({"tool": "search" / "look", "args": {...}}, answered by the
+// game and sent back) or the final answer ({"reply": ..., "actions": [...]}). Plain JSON in the text rather than a
+// vendor's tool-calling feature, so the same loop runs on Claude (Messages API), 硅基流动 and any other
+// OpenAI-compatible chat/completions service (DeepSeek, 通义千问, Kimi, 智谱, 豆包, OpenAI, Gemini, OpenRouter, a local
+// Ollama...). Without a key or a network, a small keyword reader understands the common requests.
 
 #include "PlanetGod.h"
 #include "PlanetUser.h"
@@ -26,25 +29,37 @@ namespace PlanetGodDetail
 		"你只能通过 actions 改变世界，每个 action 是下面一种 op：\n"
 		"- place：放东西。kind = tree（阔叶树，随机橡树/桉树）、oak（橡树）、pine（松树）、palm（棕榈）、eucalyptus（桉树）、bush（灌木）、"
 		"rock（大石头）、flower（花）、block（方块，1.5 米）、ball（球，1.5 米）、pillar（柱子，4 米高）、cone（圆锥）、lamp（会亮的路灯）、hut（圆顶小屋）。"
-		"count = 数量（1–40）；radius_m = 撒开的范围（0 = 自动，按数量定）；size = 大小倍数（1 = 正常，0.3–4）；color = 颜色 #rrggbb（只对 block/ball/pillar/cone/hut/lamp 有用，不需要就空字符串）。\n"
+		"count = 数量（1–40）；radius_m = 撒开的范围（0 = 自动，按数量定）；size = 大小倍数（1 = 正常，0.3–4）；color = 颜色 #rrggbb（只对 block/ball/pillar/cone/hut/lamp 有用，不需要就空字符串）。"
+		"水里、别墅门口、码头和建筑旁边放不下，会自动挪到附近空地上。\n"
 		"- remove：清掉一片范围里的东西。kind = tree / bush / rock / flower / made（之前让你造出来的东西）/ all；radius_m = 范围（默认 10）。\n"
 		"- terrain：改地形。kind = hill（隆起，height_m > 0）、lake 或 pit（往下挖，height_m < 0，挖到海平面以下就会积水成湖）；"
 		"height_m = 中心抬高或挖深多少米（-20 到 25）；radius_m = 影响范围（3–80，山一般 15–30，湖 12–30）。别墅、码头、传送塔这些建筑附近地形不会动。\n"
 		"- time：改时间。hour = 0–24（例如 6.5 = 清晨，18.5 = 傍晚，22 = 夜里）。会把时钟切到当前正好是那个钟点的城市。\n"
 		"- style：画风。kind = toon（卡通）或 real（写实）。\n"
 		"- undo：撤销上一次的改动（玩家说“撤销/不要了/恢复原样”时用）。\n"
-		"每个 action 还要说在哪：where = look（玩家视线/准星对着的那块地，默认）、here（玩家脚下）、offset（相对玩家：forward_m 往前、right_m 往右，负数 = 往后/往左）、"
-		"place（place 填场景里列出的一个地名，原样照抄）、latlon（lat/lon 度）。用不到的字段填 0 或空字符串，count 至少 1，size 默认 1，hour 不用时填 -1。\n"
+		"- mark：给一个地方起名字，以后玩家（和你）就能用这个名字指那里。kind = 名字（例如“秘密花园”），地点照常写。玩家说“记住这里叫…/把那里叫做…”时用。\n"
+		"- unmark：忘掉一个起过的名字。kind = 名字。\n"
+		"地点（每个 action 都要写）：where = look（玩家视线/准星对着的那块地，默认）、here（玩家脚下）、offset（相对玩家：forward_m 往前、right_m 往右，负数 = 往后/往左）、"
+		"place（place 填一个地名：场景里列出的地名、玩家起过名字的地方，或者 search 找到的东西的名字，原样照抄）、latlon（lat/lon 度）。"
+		"然后还可以再挪一段：north_m 往北、east_m 往东（负数 = 往南/往西），对任何 where 都有效，比如“码头往北 10 米”= where=place、place=码头、north_m=10。只说了方向没说从哪儿算（“往北 20 米放…”）就是从玩家自己算：where=here。"
+		"用不到的字段填 0 或空字符串，count 至少 1，size 默认 1，hour 不用时填 -1。\n"
 		"规则：\n"
-		"1. 按玩家的语义来：“这里/脚下”= here，“那里/前面/对面”= look，提到地名就用 place。“种一片树林”= 一个 place，count 15–25，radius_m 20 左右；"
-		"“一排路灯”可以拆成几个 offset 不同的 place。复杂的要求拆成几个 action（最多 12 个）。\n"
+		"1. 按玩家的语义来：“这里/脚下”= here，“那里/前面/对面”= look，提到地名、东西的名字就用 place。“种一片树林”= 一个 place，count 15–25，radius_m 20 左右；"
+		"“一排路灯”可以拆成几个地点不同的 place。复杂的要求拆成几个 action（最多 12 个）。\n"
 		"2. 做不到的（比如下雨、动物、改天空颜色），actions 留空或只做能做的部分，在 reply 里简短说明。\n"
-		"3. reply 用中文、以星球的口吻、一两句话，说清你做了什么（例如“好，你面前长出了一片松林。”）。不要列清单，不要用 Markdown。\n"
-		"4. 只回答 JSON。");
+		"3. reply 用中文、以星球的口吻、一两句话，说清你做了什么、在哪里（例如“好，码头北边长出了一片松林。”）。不要列清单，不要用 Markdown。\n"
+		"你是一个会先查再做的助手。每一步只回答一个 JSON 对象（不要代码块、不要别的文字），二选一：\n"
+		"A) 先查一查：{\"tool\": \"search\" 或 \"look\", \"args\": {...}}\n"
+		"   - search：args = {\"query\": \"地名或东西的名字\"}。在玩家的星球上找叫这个名字（或名字里有这个词）的地方和东西：地名、起过名字的地方、秋千、长椅、备忘屏、火箭站、之前许愿造的东西……"
+		"返回它们的名字、离玩家多远、在哪个方向。找到后用 where=place、place=返回的名字指它。\n"
+		"   - look：args = 一个地点（字段和 action 的一样：where、place、forward_m、right_m、north_m、east_m、lat、lon）再加 radius_m。"
+		"返回那里是陆地还是水、海拔、坡度、附近有什么（建筑、树、石头、之前造的东西、叫得出名字的东西）。用来确认一个地方放不放得下。\n"
+		"B) 做完了：{\"reply\": \"...\", \"actions\": [...]}。\n"
+		"玩家说的地点在场景里已经写清楚的（这里、前面、家门口、码头、列出的地名），直接回答 B，不要多查。"
+		"玩家提到场景里没有的名字（“秋千旁边”“我那块备忘屏前面”“之前种的松林”），先 search；不确定那里能不能放，就 look。最多查 4 次，查完一定给出 B。");
 
 	static const TCHAR* SchemaJson = TEXT(R"JSON({
   "type": "object",
-  "additionalProperties": false,
   "required": ["reply", "actions"],
   "properties": {
     "reply": { "type": "string" },
@@ -52,15 +67,16 @@ namespace PlanetGodDetail
       "type": "array",
       "items": {
         "type": "object",
-        "additionalProperties": false,
-        "required": ["op", "kind", "where", "place", "forward_m", "right_m", "lat", "lon", "count", "radius_m", "size", "height_m", "color", "hour"],
+        "required": ["op", "kind", "where"],
         "properties": {
-          "op": { "type": "string", "enum": ["place", "remove", "terrain", "time", "style", "undo"] },
+          "op": { "type": "string", "enum": ["place", "remove", "terrain", "time", "style", "undo", "mark", "unmark"] },
           "kind": { "type": "string" },
           "where": { "type": "string", "enum": ["look", "here", "offset", "place", "latlon"] },
           "place": { "type": "string" },
           "forward_m": { "type": "number" },
           "right_m": { "type": "number" },
+          "north_m": { "type": "number" },
+          "east_m": { "type": "number" },
           "lat": { "type": "number" },
           "lon": { "type": "number" },
           "count": { "type": "integer" },
@@ -130,21 +146,15 @@ namespace PlanetGodDetail
 			FGodAction A;
 			(*O)->TryGetStringField(TEXT("op"), A.Op);
 			(*O)->TryGetStringField(TEXT("kind"), A.Kind);
-			(*O)->TryGetStringField(TEXT("where"), A.Where);
-			(*O)->TryGetStringField(TEXT("place"), A.Place);
+			PlanetGod::ReadWhere(*O, A);
 			(*O)->TryGetStringField(TEXT("color"), A.Color);
-			(*O)->TryGetNumberField(TEXT("forward_m"), A.ForwardM);
-			(*O)->TryGetNumberField(TEXT("right_m"), A.RightM);
-			(*O)->TryGetNumberField(TEXT("lat"), A.Lat);
-			(*O)->TryGetNumberField(TEXT("lon"), A.Lon);
 			(*O)->TryGetNumberField(TEXT("count"), A.Count);
 			(*O)->TryGetNumberField(TEXT("radius_m"), A.RadiusM);
 			(*O)->TryGetNumberField(TEXT("size"), A.Size);
 			(*O)->TryGetNumberField(TEXT("height_m"), A.HeightM);
 			(*O)->TryGetNumberField(TEXT("hour"), A.Hour);
 			A.Op = A.Op.ToLower();
-			A.Kind = A.Kind.ToLower();
-			A.Where = A.Where.IsEmpty() ? FString(TEXT("look")) : A.Where.ToLower();
+			if (A.Op != TEXT("mark") && A.Op != TEXT("unmark")) A.Kind = A.Kind.ToLower();   // a place's name stays as said
 			if (A.Op.IsEmpty()) continue;
 			Out.Actions.Add(A);
 			if (Out.Actions.Num() >= 12) break;
@@ -225,8 +235,21 @@ namespace PlanetGodDetail
 		return FString();
 	}
 
-	static void Locate(const FString& S, FGodAction& A, bool bThing)
+	static void Locate(const FString& S, FGodAction& A, bool bThing, const TArray<FString>& Places)
 	{
+		// "往北 10 米 / 东边 5 米": from wherever the rest says
+		const double North = NumberAfter(S, TEXT("往北|向北|北边|北面")), South = NumberAfter(S, TEXT("往南|向南|南边|南面"));
+		const double East = NumberAfter(S, TEXT("往东|向东|东边|东面")), West = NumberAfter(S, TEXT("往西|向西|西边|西面"));
+		A.NorthM = (North >= 0 ? North : 0.0) - (South >= 0 ? South : 0.0);
+		A.EastM = (East >= 0 ? East : 0.0) - (West >= 0 ? West : 0.0);
+		// A place the player named before, or one of the planet's: the longest name that appears wins
+		FString Best;
+		for (const FString& N : Places) if (N.Len() >= 2 && S.Contains(N) && N.Len() > Best.Len()) Best = N;
+		if (!Best.IsEmpty())
+		{
+			A.Where = TEXT("place"); A.Place = Best;
+			return;
+		}
 		const double Fwd = NumberAfter(S, TEXT("往前|向前|前面|前方"));
 		const double Back = NumberAfter(S, TEXT("往后|向后|后面|身后"));
 		const double Left = NumberAfter(S, TEXT("往左|向左|左边|左侧"));
@@ -245,6 +268,10 @@ namespace PlanetGodDetail
 		{
 			A.Where = TEXT("place"); A.Place = TEXT("码头");
 		}
+		else if (S.Contains(TEXT("火箭")))
+		{
+			A.Where = TEXT("place"); A.Place = TEXT("火箭站");
+		}
 		else if (Has(S, { TEXT("这里"), TEXT("这儿"), TEXT("脚下"), TEXT("身边"), TEXT("我旁边"), TEXT("周围"), TEXT("我这") }))
 		{
 			A.Where = TEXT("here");
@@ -254,7 +281,8 @@ namespace PlanetGodDetail
 		else if (Has(S, { TEXT("左边"), TEXT("左侧") })) { A.Where = TEXT("offset"); A.RightM = -8.0; }
 		else if (Has(S, { TEXT("右边"), TEXT("右侧") })) { A.Where = TEXT("offset"); A.RightM = 8.0; }
 		else if (Has(S, { TEXT("后面"), TEXT("身后") })) { A.Where = TEXT("offset"); A.ForwardM = -8.0; }
-		else A.Where = TEXT("look");
+		// "往北 20 米放…" with nothing else: twenty metres north of the player, not of the spot in view
+		else A.Where = (A.NorthM != 0.0 || A.EastM != 0.0) ? TEXT("here") : TEXT("look");
 	}
 }
 
@@ -267,8 +295,9 @@ namespace PlanetGod
 	struct FAiSettings
 	{
 		FString Dir;            // whose (the user folder they were read from)
-		FString Provider;       // siliconflow / claude / offline, empty = pick by the keys
+		FString Provider;       // siliconflow / claude / offline / custom, empty = pick by the keys
 		FString SfKey, ClKey, SfModel, ClModel;
+		FString CuUrl, CuKey, CuModel, CuName;   // 其他 AI (OpenAI-compatible)
 	};
 
 	static FAiSettings& Ai()
@@ -289,6 +318,10 @@ namespace PlanetGod
 				O->TryGetStringField(TEXT("claude_key"), S.ClKey);
 				O->TryGetStringField(TEXT("siliconflow_model"), S.SfModel);
 				O->TryGetStringField(TEXT("claude_model"), S.ClModel);
+				O->TryGetStringField(TEXT("custom_url"), S.CuUrl);
+				O->TryGetStringField(TEXT("custom_key"), S.CuKey);
+				O->TryGetStringField(TEXT("custom_model"), S.CuModel);
+				O->TryGetStringField(TEXT("custom_name"), S.CuName);
 			}
 		}
 		else if (GConfig)
@@ -323,6 +356,10 @@ namespace PlanetGod
 		O->SetStringField(TEXT("claude_key"), S.ClKey);
 		O->SetStringField(TEXT("siliconflow_model"), S.SfModel);
 		O->SetStringField(TEXT("claude_model"), S.ClModel);
+		O->SetStringField(TEXT("custom_url"), S.CuUrl);
+		O->SetStringField(TEXT("custom_key"), S.CuKey);
+		O->SetStringField(TEXT("custom_model"), S.CuModel);
+		O->SetStringField(TEXT("custom_name"), S.CuName);
 		if (!FFileHelper::SaveStringToFile(ToJson(O), *(S.Dir / TEXT("AiSettings.json")), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
 		{
 			UE_LOG(LogTemp, Warning, TEXT("[God] could not save the model settings in %s"), *S.Dir);
@@ -331,7 +368,207 @@ namespace PlanetGod
 
 	static FString EnvKey(EGodProvider P)
 	{
+		if (P == EGodProvider::Custom || P == EGodProvider::Offline) return FString();
 		return FPlatformMisc::GetEnvironmentVariable(P == EGodProvider::Claude ? TEXT("ANTHROPIC_API_KEY") : TEXT("SILICONFLOW_API_KEY")).TrimStartAndEnd();
+	}
+
+	/** The key (or model) slot for P in the settings. */
+	static FString& KeySlot(EGodProvider P) { FAiSettings& S = Ai(); return P == EGodProvider::Claude ? S.ClKey : P == EGodProvider::Custom ? S.CuKey : S.SfKey; }
+	static FString& ModelSlot(EGodProvider P) { FAiSettings& S = Ai(); return P == EGodProvider::Claude ? S.ClModel : P == EGodProvider::Custom ? S.CuModel : S.SfModel; }
+
+	// ---- 其他 AI ----
+	const TArray<FPreset>& Presets()
+	{
+		// Addresses from each service's OpenAI-compatible endpoint. A model only where the name is a lasting alias;
+		// elsewhere the player types the model their account has.
+		static const TArray<FPreset> List = {
+			{ TEXT("DeepSeek"), TEXT("https://api.deepseek.com/chat/completions"), TEXT("deepseek-chat") },
+			{ TEXT("通义千问"), TEXT("https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions"), TEXT("qwen-plus") },
+			{ TEXT("Kimi"), TEXT("https://api.moonshot.cn/v1/chat/completions"), TEXT("") },
+			{ TEXT("智谱"), TEXT("https://open.bigmodel.cn/api/paas/v4/chat/completions"), TEXT("") },
+			{ TEXT("豆包"), TEXT("https://ark.cn-beijing.volces.com/api/v3/chat/completions"), TEXT("") },
+			{ TEXT("OpenAI"), TEXT("https://api.openai.com/v1/chat/completions"), TEXT("") },
+			{ TEXT("Gemini"), TEXT("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"), TEXT("") },
+			{ TEXT("OpenRouter"), TEXT("https://openrouter.ai/api/v1/chat/completions"), TEXT("") },
+			{ TEXT("Ollama（本机）"), TEXT("http://localhost:11434/v1/chat/completions"), TEXT("") },
+		};
+		return List;
+	}
+
+	/** https anywhere; plain http only to this machine or the home network (a key must not cross the internet in the clear). */
+	static bool UrlAllowed(const FString& Url, FString& OutError)
+	{
+		if (Url.StartsWith(TEXT("https://"))) return true;
+		if (!Url.StartsWith(TEXT("http://"))) { OutError = TEXT("地址要以 https:// 开头。"); return false; }
+		FString Host = Url.Mid(7);
+		int32 Cut = INDEX_NONE;
+		if (Host.FindChar(TEXT('/'), Cut)) Host.LeftInline(Cut);
+		if (Host.StartsWith(TEXT("["))) { if (Host.FindChar(TEXT(']'), Cut)) Host = Host.Mid(1, Cut - 1); }
+		else if (Host.FindChar(TEXT(':'), Cut)) Host.LeftInline(Cut);
+		Host.ToLowerInline();
+		bool bLocal = Host == TEXT("localhost") || Host == TEXT("127.0.0.1") || Host == TEXT("::1") || Host.EndsWith(TEXT(".local"))
+			|| Host.StartsWith(TEXT("192.168.")) || Host.StartsWith(TEXT("10."));
+		if (Host.StartsWith(TEXT("172.")))
+		{
+			const int32 Second = FCString::Atoi(*Host.Mid(4));
+			bLocal |= Second >= 16 && Second <= 31;
+		}
+		if (!bLocal) OutError = TEXT("网上的服务要用 https:// 地址（http:// 只给本机或家里局域网的服务用，比如 Ollama）。");
+		return bLocal;
+	}
+
+	static FString NormalizeUrl(FString Url)
+	{
+		Url.TrimStartAndEndInline();
+		while (Url.EndsWith(TEXT("/"))) Url.LeftChopInline(1);
+		if (!Url.IsEmpty() && !Url.EndsWith(TEXT("/chat/completions"))) Url += TEXT("/chat/completions");
+		return Url;
+	}
+
+	FString GetCustomUrl() { return Ai().CuUrl; }
+
+	bool SetCustomUrl(const FString& InUrl, FString& OutError)
+	{
+		const FString Url = NormalizeUrl(InUrl);
+		if (Url.IsEmpty()) { OutError = TEXT("先填地址。"); return false; }
+		if (!UrlAllowed(Url, OutError)) return false;
+		FAiSettings& S = Ai();
+		if (S.CuUrl != Url)
+		{
+			S.CuUrl = Url;
+			S.CuName.Reset();
+			for (const FPreset& P : Presets()) if (Url == P.Url) S.CuName = P.Name;
+		}
+		SaveAi();
+		return true;
+	}
+
+	void ApplyPreset(int32 Index)
+	{
+		if (!Presets().IsValidIndex(Index)) return;
+		const FPreset& P = Presets()[Index];
+		FAiSettings& S = Ai();
+		if (S.CuUrl != P.Url) S.CuKey.Reset();   // another service's key would be refused (and should not be sent there)
+		S.CuUrl = P.Url;
+		S.CuName = P.Name;
+		S.CuModel = P.Model;
+		S.Provider = TEXT("custom");
+		SaveAi();
+	}
+
+	FString CustomName()
+	{
+		const FAiSettings& S = Ai();
+		if (!S.CuName.IsEmpty()) return S.CuName;
+		FString Host = S.CuUrl;
+		int32 Cut = Host.Find(TEXT("://"));
+		if (Cut != INDEX_NONE) Host.RightChopInline(Cut + 3);
+		if (Host.FindChar(TEXT('/'), Cut)) Host.LeftInline(Cut);
+		return Host.IsEmpty() ? FString(TEXT("其他 AI")) : Host;
+	}
+
+	// ---- Named places ----
+	struct FPlaceFile { FString Dir; TArray<FSavedPlace> List; };
+	static FPlaceFile& PlaceFile()
+	{
+		static FPlaceFile F;
+		const FString Dir = PlanetUser::Dir();
+		if (F.Dir == Dir) return F;
+		F = FPlaceFile();
+		F.Dir = Dir;
+		FString Text;
+		if (FFileHelper::LoadFileToString(Text, *(Dir / TEXT("Places.json"))))
+		{
+			const TSharedPtr<FJsonObject> O = FromJson(Text);
+			const TArray<TSharedPtr<FJsonValue>>* Arr = nullptr;
+			if (O.IsValid() && O->TryGetArrayField(TEXT("places"), Arr))
+			{
+				for (const TSharedPtr<FJsonValue>& V : *Arr)
+				{
+					const TSharedPtr<FJsonObject>* P = nullptr;
+					if (!V.IsValid() || !V->TryGetObject(P)) continue;
+					FSavedPlace Sp;
+					(*P)->TryGetStringField(TEXT("name"), Sp.Name);
+					(*P)->TryGetNumberField(TEXT("lat"), Sp.Lat);
+					(*P)->TryGetNumberField(TEXT("lon"), Sp.Lon);
+					if (!Sp.Name.IsEmpty()) F.List.Add(Sp);
+				}
+			}
+		}
+		return F;
+	}
+
+	static void SavePlaces()
+	{
+		const FPlaceFile& F = PlaceFile();
+		TArray<TSharedPtr<FJsonValue>> Arr;
+		for (const FSavedPlace& Sp : F.List)
+		{
+			TSharedRef<FJsonObject> P = MakeShared<FJsonObject>();
+			P->SetStringField(TEXT("name"), Sp.Name);
+			P->SetNumberField(TEXT("lat"), Sp.Lat);
+			P->SetNumberField(TEXT("lon"), Sp.Lon);
+			Arr.Add(MakeShared<FJsonValueObject>(P));
+		}
+		TSharedRef<FJsonObject> O = MakeShared<FJsonObject>();
+		O->SetArrayField(TEXT("places"), Arr);
+		if (!FFileHelper::SaveStringToFile(ToJson(O), *(F.Dir / TEXT("Places.json")), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
+		{
+			UE_LOG(LogTemp, Warning, TEXT("[God] could not save the named places in %s"), *F.Dir);
+		}
+	}
+
+	const TArray<FSavedPlace>& GetPlaces() { return PlaceFile().List; }
+
+	void SetPlace(const FString& InName, double Lat, double Lon)
+	{
+		const FString Name = InName.TrimStartAndEnd().Left(24);
+		if (Name.IsEmpty()) return;
+		TArray<FSavedPlace>& L = PlaceFile().List;
+		FSavedPlace* Old = L.FindByPredicate([&](const FSavedPlace& P) { return P.Name == Name; });
+		if (Old) { Old->Lat = Lat; Old->Lon = Lon; }
+		else if (L.Num() < 60) L.Add({ Name, Lat, Lon });
+		SavePlaces();
+	}
+
+	bool RemovePlace(const FString& Name)
+	{
+		const FSavedPlace* P = FindPlace(Name);
+		if (!P) return false;
+		const FString Exact = P->Name;
+		PlaceFile().List.RemoveAll([&](const FSavedPlace& X) { return X.Name == Exact; });
+		SavePlaces();
+		return true;
+	}
+
+	const FSavedPlace* FindPlace(const FString& InName)
+	{
+		const FString N = InName.TrimStartAndEnd();
+		if (N.IsEmpty()) return nullptr;
+		const TArray<FSavedPlace>& L = PlaceFile().List;
+		for (const FSavedPlace& P : L) if (P.Name == N) return &P;
+		const FSavedPlace* Best = nullptr;
+		for (const FSavedPlace& P : L)
+		{
+			if (P.Name.Len() >= 2 && (N.Contains(P.Name) || P.Name.Contains(N)) && (!Best || P.Name.Len() > Best->Name.Len())) Best = &P;
+		}
+		return Best;
+	}
+
+	void ReadWhere(const TSharedPtr<FJsonObject>& O, FGodAction& A)
+	{
+		if (!O.IsValid()) return;
+		O->TryGetStringField(TEXT("where"), A.Where);
+		O->TryGetStringField(TEXT("place"), A.Place);
+		O->TryGetNumberField(TEXT("forward_m"), A.ForwardM);
+		O->TryGetNumberField(TEXT("right_m"), A.RightM);
+		O->TryGetNumberField(TEXT("north_m"), A.NorthM);
+		O->TryGetNumberField(TEXT("east_m"), A.EastM);
+		O->TryGetNumberField(TEXT("lat"), A.Lat);
+		O->TryGetNumberField(TEXT("lon"), A.Lon);
+		A.Where = A.Where.IsEmpty() ? FString(TEXT("look")) : A.Where.ToLower();
+		// A name without "where": that place
+		if (A.Where == TEXT("look") && !A.Place.IsEmpty() && !O->HasField(TEXT("where"))) A.Where = TEXT("place");
 	}
 
 	EGodProvider GetProvider()
@@ -339,6 +576,7 @@ namespace PlanetGod
 		const FAiSettings& S = Ai();
 		if (S.Provider == TEXT("offline")) return EGodProvider::Offline;
 		if (S.Provider == TEXT("claude")) return EGodProvider::Claude;
+		if (S.Provider == TEXT("custom")) return EGodProvider::Custom;
 		if (S.Provider == TEXT("siliconflow")) return EGodProvider::SiliconFlow;
 		// Not chosen yet: whichever has a key
 		if (!S.SfKey.IsEmpty()) return EGodProvider::SiliconFlow;
@@ -349,49 +587,48 @@ namespace PlanetGod
 
 	void SetProvider(EGodProvider P)
 	{
-		Ai().Provider = P == EGodProvider::Offline ? TEXT("offline") : P == EGodProvider::Claude ? TEXT("claude") : TEXT("siliconflow");
+		Ai().Provider = P == EGodProvider::Offline ? TEXT("offline") : P == EGodProvider::Claude ? TEXT("claude") : P == EGodProvider::Custom ? TEXT("custom") : TEXT("siliconflow");
 		SaveAi();
 	}
 
 	FString ProviderLabel(EGodProvider P)
 	{
-		return P == EGodProvider::Offline ? TEXT("不用大模型") : P == EGodProvider::Claude ? TEXT("Claude") : TEXT("硅基流动");
+		return P == EGodProvider::Offline ? TEXT("不用大模型") : P == EGodProvider::Claude ? TEXT("Claude") : P == EGodProvider::Custom ? CustomName() : TEXT("硅基流动");
 	}
 
 	FString GetKeyFor(EGodProvider P)
 	{
 		if (P == EGodProvider::Offline) return FString();
-		const FAiSettings& S = Ai();
-		const FString& Saved = P == EGodProvider::Claude ? S.ClKey : S.SfKey;
+		const FString& Saved = KeySlot(P);
 		return Saved.IsEmpty() ? EnvKey(P) : Saved;
 	}
 
 	void SetKeyFor(EGodProvider P, const FString& Key)
 	{
 		if (P == EGodProvider::Offline) return;
-		(P == EGodProvider::Claude ? Ai().ClKey : Ai().SfKey) = Key.TrimStartAndEnd();
+		KeySlot(P) = Key.TrimStartAndEnd();
 		SaveAi();
 	}
 
 	FString KeyHint(EGodProvider P)
 	{
 		if (P == EGodProvider::Offline) return FString();
-		const FAiSettings& S = Ai();
-		const FString& Saved = P == EGodProvider::Claude ? S.ClKey : S.SfKey;
+		const FString& Saved = KeySlot(P);
 		if (!Saved.IsEmpty()) return FString::Printf(TEXT("已存：%s…%s"), *Saved.Left(3), *Saved.Right(4));
 		if (!EnvKey(P).IsEmpty()) return TEXT("用的是环境变量里的钥匙");
-		return TEXT("还没有钥匙");
+		return P == EGodProvider::Custom ? TEXT("还没有钥匙（本机的服务，比如 Ollama，可以不要）") : TEXT("还没有钥匙");
 	}
 
 	FString DefaultModel(EGodProvider P)
 	{
+		if (P == EGodProvider::Custom || P == EGodProvider::Offline) return FString();   // 其他 AI: the player says which
 		return P == EGodProvider::Claude ? Setting(TEXT("Model"), ClaudeModel) : Setting(TEXT("SiliconFlowModel"), SiliconFlowModel);
 	}
 
 	FString GetModelFor(EGodProvider P)
 	{
 		if (P == EGodProvider::Offline) return FString();
-		const FString& M = P == EGodProvider::Claude ? Ai().ClModel : Ai().SfModel;
+		const FString& M = ModelSlot(P);
 		return M.IsEmpty() ? DefaultModel(P) : M;
 	}
 
@@ -400,7 +637,7 @@ namespace PlanetGod
 		if (P == EGodProvider::Offline) return;
 		FString M = Model.TrimStartAndEnd();
 		if (M == DefaultModel(P)) M.Reset();
-		(P == EGodProvider::Claude ? Ai().ClModel : Ai().SfModel) = M;
+		ModelSlot(P) = M;
 		SaveAi();
 	}
 
@@ -431,12 +668,21 @@ namespace PlanetGod
 		SaveAi();
 	}
 
-	bool HasApiKey() { return !GetApiKey().IsEmpty(); }
+	/** Is P set up enough to ask: a key, or for 其他 AI an address and a model (a local service may need no key). */
+	static bool Ready(EGodProvider P)
+	{
+		if (P == EGodProvider::Offline) return false;
+		if (P == EGodProvider::Custom) return !Ai().CuUrl.IsEmpty() && !GetModelFor(P).IsEmpty();
+		return !GetKeyFor(P).IsEmpty();
+	}
+
+	bool HasApiKey() { return Ready(GetProvider()); }
 
 	FString GetModel() { return GetModelFor(GetProvider()); }
 
 	static FString UrlFor(EGodProvider P)
 	{
+		if (P == EGodProvider::Custom) return Ai().CuUrl;
 		return P == EGodProvider::Claude ? Setting(TEXT("ApiUrl"), ClaudeUrl) : Setting(TEXT("SiliconFlowUrl"), SiliconFlowUrl);
 	}
 
@@ -458,78 +704,116 @@ namespace PlanetGod
 		return FString::Printf(TEXT("%s回了 HTTP %d%s"), *Who, Code, *Tail);
 	}
 
-	static void SendTest(EGodProvider P, bool bExtras, TFunction<void(bool, const FString&)> Done)
+	struct FChatMsg { FString Role, Text; };
+	/** Done(ok, the answer's text, what went wrong, why it stopped). bConnected false in Error = no network. */
+	using FChatDone = TFunction<void(bool bOk, bool bConnected, const FString& Text, const FString& Error, const FString& Finish)>;
+
+	/** One request to P: Claude's Messages API, or an OpenAI-style chat/completions call for everyone else.
+	 *  bJson asks for a JSON answer where the service can promise one; bExtras also sends the optional fields
+	 *  (JSON mode, 硅基流动's enable_thinking) — a service that refuses one of them (HTTP 400) is asked again without. */
+	static void SendChat(EGodProvider P, const FString& System, const TArray<FChatMsg>& Msgs, int32 MaxTokens, bool bJson, bool bExtras, FChatDone Done)
 	{
 		const FString Key = GetKeyFor(P);
 		const FString Model = GetModelFor(P);
 		const FString Who = ProviderLabel(P);
+		const bool bClaude = P == EGodProvider::Claude;
 		TSharedRef<FJsonObject> Body = MakeShared<FJsonObject>();
 		Body->SetStringField(TEXT("model"), Model);
-		Body->SetNumberField(TEXT("max_tokens"), 32);
-		TArray<TSharedPtr<FJsonValue>> Msgs;
+		Body->SetNumberField(TEXT("max_tokens"), MaxTokens);
+		TArray<TSharedPtr<FJsonValue>> Arr;
+		auto Add = [&Arr](const FString& Role, const FString& Text)
 		{
 			TSharedRef<FJsonObject> M = MakeShared<FJsonObject>();
-			M->SetStringField(TEXT("role"), TEXT("user"));
-			M->SetStringField(TEXT("content"), TEXT("只回复两个字：你好"));
-			Msgs.Add(MakeShared<FJsonValueObject>(M));
+			M->SetStringField(TEXT("role"), Role);
+			M->SetStringField(TEXT("content"), Text);
+			Arr.Add(MakeShared<FJsonValueObject>(M));
+		};
+		if (bClaude)
+		{
+			if (!System.IsEmpty()) Body->SetStringField(TEXT("system"), System);
+			Body->SetStringField(TEXT("fallbacks"), TEXT("default"));   // a refused request gets another model's answer (beta header below)
+			TSharedRef<FJsonObject> Cfg = MakeShared<FJsonObject>();
+			Cfg->SetStringField(TEXT("effort"), TEXT("low"));          // short requests: answer quickly
+			Body->SetObjectField(TEXT("output_config"), Cfg);
 		}
-		Body->SetArrayField(TEXT("messages"), Msgs);
-		if (P == EGodProvider::SiliconFlow && bExtras) Body->SetBoolField(TEXT("enable_thinking"), false);
+		else
+		{
+			if (!System.IsEmpty()) Add(TEXT("system"), System);
+			Body->SetNumberField(TEXT("temperature"), 0.3);
+			Body->SetBoolField(TEXT("stream"), false);
+			if (bExtras && bJson)
+			{
+				TSharedRef<FJsonObject> Fmt = MakeShared<FJsonObject>();
+				Fmt->SetStringField(TEXT("type"), TEXT("json_object"));
+				Body->SetObjectField(TEXT("response_format"), Fmt);
+			}
+			if (bExtras && P == EGodProvider::SiliconFlow) Body->SetBoolField(TEXT("enable_thinking"), false);
+		}
+		for (const FChatMsg& M : Msgs) Add(M.Role, M.Text);
+		Body->SetArrayField(TEXT("messages"), Arr);
 
 		TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Req = FHttpModule::Get().CreateRequest();
 		Req->SetURL(UrlFor(P));
 		Req->SetVerb(TEXT("POST"));
 		Req->SetHeader(TEXT("content-type"), TEXT("application/json"));
-		if (P == EGodProvider::Claude)
+		if (bClaude)
 		{
 			Req->SetHeader(TEXT("x-api-key"), Key);
 			Req->SetHeader(TEXT("anthropic-version"), TEXT("2026-10-21"));
+			Req->SetHeader(TEXT("anthropic-beta"), TEXT("server-side-fallback-2026-07-01"));
 		}
-		else Req->SetHeader(TEXT("authorization"), TEXT("Bearer ") + Key);
+		else if (!Key.IsEmpty()) Req->SetHeader(TEXT("authorization"), TEXT("Bearer ") + Key);
 		Req->SetContentAsString(ToJson(Body));
-		Req->SetTimeout(30.f);
-		Req->OnProcessRequestComplete().BindLambda([P, bExtras, Done, Who, Model](FHttpRequestPtr, FHttpResponsePtr Resp, bool bConnected)
+		Req->SetTimeout(90.f);
+		Req->OnProcessRequestComplete().BindLambda([P, System, Msgs, MaxTokens, bJson, bExtras, bClaude, Who, Done](FHttpRequestPtr, FHttpResponsePtr Resp, bool bConnected)
 		{
 			if (!bConnected || !Resp.IsValid())
 			{
-				Done(false, FString::Printf(TEXT("连不上%s（检查一下网络）。"), *Who));
+				Done(false, false, FString(), FString::Printf(TEXT("连不上%s（检查一下网络和地址）。"), *Who), FString());
 				return;
 			}
 			const int32 Code = Resp->GetResponseCode();
 			const TSharedPtr<FJsonObject> Root = FromJson(Resp->GetContentAsString());
-			if (Code == 400 && bExtras && P == EGodProvider::SiliconFlow)
+			if (Code == 400 && bExtras && !bClaude)
 			{
-				SendTest(P, false, Done);   // this model refuses enable_thinking: once more without
+				UE_LOG(LogTemp, Log, TEXT("[God] %s refused the optional fields, asking again without: %s"), *Who, *Resp->GetContentAsString().Left(300));
+				SendChat(P, System, Msgs, MaxTokens, bJson, false, Done);
 				return;
 			}
 			if (Code != 200 || !Root.IsValid())
 			{
-				UE_LOG(LogTemp, Warning, TEXT("[God] test HTTP %d: %s"), Code, *Resp->GetContentAsString().Left(400));
-				Done(false, ErrorText(Who, Code, Root));
+				UE_LOG(LogTemp, Warning, TEXT("[God] %s HTTP %d: %s"), *Who, Code, *Resp->GetContentAsString().Left(600));
+				Done(false, true, FString(), ErrorText(Who, Code, Root), FString());
 				return;
 			}
-			// The answer text: choices[0].message.content (chat) or content[].text (Claude)
-			FString Text;
+			FString Text, Finish;
 			const TArray<TSharedPtr<FJsonValue>>* Arr = nullptr;
 			if (Root->TryGetArrayField(TEXT("choices"), Arr) && Arr->Num() > 0)
 			{
 				const TSharedPtr<FJsonObject>* C = nullptr;
 				const TSharedPtr<FJsonObject>* M = nullptr;
-				if ((*Arr)[0].IsValid() && (*Arr)[0]->TryGetObject(C) && (*C)->TryGetObjectField(TEXT("message"), M)) (*M)->TryGetStringField(TEXT("content"), Text);
+				if ((*Arr)[0].IsValid() && (*Arr)[0]->TryGetObject(C))
+				{
+					(*C)->TryGetStringField(TEXT("finish_reason"), Finish);
+					if ((*C)->TryGetObjectField(TEXT("message"), M)) (*M)->TryGetStringField(TEXT("content"), Text);
+				}
 			}
 			else if (Root->TryGetArrayField(TEXT("content"), Arr))
 			{
+				Root->TryGetStringField(TEXT("stop_reason"), Finish);
 				for (const TSharedPtr<FJsonValue>& B : *Arr)
 				{
 					const TSharedPtr<FJsonObject>* O = nullptr;
-					if (B.IsValid() && B->TryGetObject(O)) (*O)->TryGetStringField(TEXT("text"), Text);
+					FString Type;
+					if (B.IsValid() && B->TryGetObject(O) && (*O)->TryGetStringField(TEXT("type"), Type) && Type == TEXT("text")) (*O)->TryGetStringField(TEXT("text"), Text);
 				}
 			}
-			const int32 Think = Text.Find(TEXT("</think>"));
-			if (Think != INDEX_NONE) Text.RightChopInline(Think + 8);
-			Text = Text.TrimStartAndEnd().Left(30);
-			UE_LOG(LogTemp, Log, TEXT("[God] test ok: %s %s"), *Who, *Model);
-			Done(true, FString::Printf(TEXT("连上了：%s 的 %s 回答「%s」。"), *Who, *Model, Text.IsEmpty() ? TEXT("……") : *Text));
+			if (Finish == TEXT("refusal"))
+			{
+				Done(false, true, FString(), TEXT("这个我不能做。"), Finish);
+				return;
+			}
+			Done(true, true, Text, FString(), Finish);
 		});
 		Req->ProcessRequest();
 	}
@@ -538,8 +822,24 @@ namespace PlanetGod
 	{
 		const EGodProvider P = GetProvider();
 		if (P == EGodProvider::Offline) { Done(false, TEXT("现在选的是「不用大模型」：许愿只认简单的说法。")); return; }
-		if (GetKeyFor(P).IsEmpty()) { Done(false, FString::Printf(TEXT("还没有%s的钥匙：先粘贴进来保存。"), *ProviderLabel(P))); return; }
-		SendTest(P, true, Done);
+		if (P == EGodProvider::Custom)
+		{
+			if (Ai().CuUrl.IsEmpty()) { Done(false, TEXT("还没填地址：选一家，或者把那家的 OpenAI 兼容地址填进来。")); return; }
+			if (GetModelFor(P).IsEmpty()) { Done(false, TEXT("还没填模型名：照那家的文档填一个你开通了的模型。")); return; }
+		}
+		else if (GetKeyFor(P).IsEmpty()) { Done(false, FString::Printf(TEXT("还没有%s的钥匙：先粘贴进来保存。"), *ProviderLabel(P))); return; }
+		const FString Who = ProviderLabel(P), Model = GetModelFor(P);
+		SendChat(P, FString(), { { TEXT("user"), TEXT("只回复两个字：你好") } }, 32, false, true,
+			[Done, Who, Model](bool bOk, bool, const FString& Text, const FString& Error, const FString&)
+			{
+				if (!bOk) { Done(false, Error); return; }
+				FString T = Text;
+				const int32 Think = T.Find(TEXT("</think>"));
+				if (Think != INDEX_NONE) T.RightChopInline(Think + 8);
+				T = T.TrimStartAndEnd().Left(30);
+				UE_LOG(LogTemp, Log, TEXT("[God] test ok: %s %s"), *Who, *Model);
+				Done(true, FString::Printf(TEXT("连上了：%s 的 %s 回答「%s」。"), *Who, *Model, T.IsEmpty() ? TEXT("……") : *T));
+			});
 	}
 
 	bool ParseColor(const FString& In, FLinearColor& Out)
@@ -553,13 +853,37 @@ namespace PlanetGod
 		return true;
 	}
 
-	bool ParseOffline(const FString& Raw, FAnswer& Out)
+	bool ParseOffline(const FString& Raw, FAnswer& Out, const TArray<FString>& Places)
 	{
 		Out = FAnswer();
 		Out.Source = TEXT("offline");
 		const FString S = NormalizeNumbers(Raw.TrimStartAndEnd());
 		if (S.IsEmpty()) return false;
 		FGodAction A;
+
+		// "记住这里叫秘密花园" / "把那里叫做小广场" / "忘掉秘密花园"
+		{
+			FRegexMatcher M(FRegexPattern(TEXT("(?:记住|记下|标记)?(这里|这儿|脚下|那里|那儿|前面)(?:就)?(?:叫做|叫作|叫|命名为|起名叫)[「“\"]?([^」”\"，。！!,.\\s]{1,12})")), S);
+			if (M.FindNext() && !Has(M.GetCaptureGroup(2), { TEXT("什么"), TEXT("啥"), TEXT("哪") }))
+			{
+				const FString Spot = M.GetCaptureGroup(1);
+				A.Op = TEXT("mark");
+				A.Kind = M.GetCaptureGroup(2);
+				A.Where = Has(Spot, { TEXT("那"), TEXT("前面") }) ? TEXT("look") : TEXT("here");
+				Out.Actions.Add(A);
+				Out.Reply = FString::Printf(TEXT("好，我记住了，这里叫「%s」。"), *A.Kind);
+				return Out.bOk = true;
+			}
+			FRegexMatcher F(FRegexPattern(TEXT("(?:忘掉|忘记|删掉|不要)(?:地名)?[「“\"]?([^」”\"，。！!,.\\s]{2,12})[」”\"]?(?:这个(?:名字|地名))?$")), S);
+			if (F.FindNext() && FindPlace(F.GetCaptureGroup(1)))
+			{
+				A.Op = TEXT("unmark");
+				A.Kind = F.GetCaptureGroup(1);
+				Out.Actions.Add(A);
+				Out.Reply = FString::Printf(TEXT("好，忘掉「%s」了。"), *A.Kind);
+				return Out.bOk = true;
+			}
+		}
 
 		if (Has(S, { TEXT("撤销"), TEXT("撤回"), TEXT("恢复原样"), TEXT("还原"), TEXT("不要了") }))
 		{
@@ -611,7 +935,7 @@ namespace PlanetGod
 				: Has(S, { TEXT("花") }) ? TEXT("flower") : Has(S, { TEXT("造的"), TEXT("放的"), TEXT("变出来"), TEXT("方块"), TEXT("球"), TEXT("柱"), TEXT("灯"), TEXT("小屋") }) ? TEXT("made") : TEXT("all");
 			const double R = NumberBefore(S, TEXT("米"));
 			A.RadiusM = R > 0 ? R : 12.0;
-			Locate(S, A, false);
+			Locate(S, A, false, Places);
 			Out.Actions.Add(A);
 			Out.Reply = TEXT("好，清掉了。");
 			return Out.bOk = true;
@@ -638,7 +962,7 @@ namespace PlanetGod
 			}
 			const double H = FMath::Max(NumberBefore(S, TEXT("米高|米深")), NumberAfter(S, TEXT("高|深")));
 			if (H > 0) A.HeightM = bRaise ? H : -H;
-			Locate(S, A, false);
+			Locate(S, A, false, Places);
 			Out.Actions.Add(A);
 			Out.Reply = bRaise ? TEXT("好，地面慢慢隆了起来。") : TEXT("好，地面陷了下去。");
 			return Out.bOk = true;
@@ -670,7 +994,7 @@ namespace PlanetGod
 			else if (S.Contains(TEXT("大"))) A.Size = 1.6;
 			else if (S.Contains(TEXT("小")) && A.Kind != TEXT("hut")) A.Size = 0.6;
 			A.Color = ColorWord(S);
-			Locate(S, A, true);
+			Locate(S, A, true, Places);
 			Out.Actions.Add(A);
 			Out.Reply = TEXT("好。");
 			return Out.bOk = true;
@@ -678,230 +1002,149 @@ namespace PlanetGod
 		return false;
 	}
 
-	/** SiliconFlow (or any OpenAI-style chat/completions service): JSON mode, the schema spelled out in the system
-	 *  prompt. bExtras = also send response_format and enable_thinking; some models refuse one of them, so a 400
-	 *  answer is tried once more without. */
-	static void InterpretChat(const FString& Key, const FString& Say, const FString& Context, const TArray<TPair<FString, FString>>& History,
-		bool bExtras, TFunction<void(const FAnswer&)> Done)
-	{
-		const FString Model = GetModel();
-		TSharedRef<FJsonObject> Body = MakeShared<FJsonObject>();
-		Body->SetStringField(TEXT("model"), Model);
-		Body->SetNumberField(TEXT("max_tokens"), 4096);
-		Body->SetNumberField(TEXT("temperature"), 0.3);
-		Body->SetBoolField(TEXT("stream"), false);
-		if (bExtras)
-		{
-			TSharedRef<FJsonObject> Fmt = MakeShared<FJsonObject>();
-			Fmt->SetStringField(TEXT("type"), TEXT("json_object"));
-			Body->SetObjectField(TEXT("response_format"), Fmt);
-			Body->SetBoolField(TEXT("enable_thinking"), false);   // short requests: answer quickly
-		}
-		TArray<TSharedPtr<FJsonValue>> Msgs;
-		auto AddMsg = [&Msgs](const TCHAR* Role, const FString& Text)
-		{
-			TSharedRef<FJsonObject> M = MakeShared<FJsonObject>();
-			M->SetStringField(TEXT("role"), Role);
-			M->SetStringField(TEXT("content"), Text);
-			Msgs.Add(MakeShared<FJsonValueObject>(M));
-		};
-		AddMsg(TEXT("system"), FString(SystemPrompt) + TEXT("\n5. 回答必须是一个 JSON 对象（不要代码块、不要别的文字），符合这个 JSON Schema：\n") + SchemaJson);
-		for (const TPair<FString, FString>& H : History)
-		{
-			AddMsg(TEXT("user"), H.Key);
-			AddMsg(TEXT("assistant"), H.Value);
-		}
-		AddMsg(TEXT("user"), FString::Printf(TEXT("[场景]\n%s\n[玩家说]\n%s"), *Context, *Say));
-		Body->SetArrayField(TEXT("messages"), Msgs);
+	// ---------------- The agent ----------------
 
-		TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Req = FHttpModule::Get().CreateRequest();
-		Req->SetURL(GetUrl());
-		Req->SetVerb(TEXT("POST"));
-		Req->SetHeader(TEXT("content-type"), TEXT("application/json"));
-		Req->SetHeader(TEXT("authorization"), TEXT("Bearer ") + Key);
-		Req->SetContentAsString(ToJson(Body));
-		Req->SetTimeout(90.f);
-		Req->OnProcessRequestComplete().BindLambda([Done, Key, Say, Context, History, bExtras](FHttpRequestPtr, FHttpResponsePtr Resp, bool bConnected)
+	static constexpr int32 MaxLookups = 4;
+	static constexpr int32 MaxCalls = MaxLookups + 2;   // the lookups, the answer, and one "that wasn't JSON" retry
+
+	struct FAgentRun
+	{
+		EGodProvider P = EGodProvider::SiliconFlow;
+		FString Say, System, Source;
+		TArray<FString> Places;
+		TArray<FChatMsg> Msgs;
+		FToolFn Tool;
+		TFunction<void(const FString&)> OnStep;
+		TFunction<void(const FAnswer&)> Done;
+		int32 Calls = 0, Lookups = 0;
+		bool bFixed = false;
+	};
+
+	static void AgentFail(const TSharedRef<FAgentRun>& R, const FString& Reply)
+	{
+		FAnswer A;
+		A.Source = R->Source;
+		A.Reply = Reply;
+		R->Done(A);
+	}
+
+	static void AgentStep(TSharedRef<FAgentRun> R)
+	{
+		++R->Calls;
+		SendChat(R->P, R->System, R->Msgs, 4096, true, true, [R](bool bOk, bool bConnected, const FString& Text, const FString& Error, const FString& Finish)
 		{
-			FAnswer A;
-			A.Source = TEXT("siliconflow");
-			if (!bConnected || !Resp.IsValid())
+			if (!bOk)
 			{
-				if (ParseOffline(Say, A))
+				// No network: the keyword reader still knows the common requests
+				FAnswer A;
+				if (!bConnected && ParseOffline(R->Say, A, R->Places))
 				{
-					A.Reply = TEXT("（连不上硅基流动，用简单的方式理解了你的话）") + A.Reply;
-					Done(A);
+					A.Reply = FString::Printf(TEXT("（连不上%s，用简单的方式理解了你的话）"), *ProviderLabel(R->P)) + A.Reply;
+					R->Done(A);
 					return;
 				}
-				A.Reply = TEXT("我听不见远方的声音（连不上硅基流动，检查一下网络）。");
-				Done(A);
+				AgentFail(R, bConnected ? Error + (Error.EndsWith(TEXT("不能做。")) ? TEXT("") : TEXT("（用户设置里可以换钥匙、换模型，按「测试连接」看看）"))
+					: FString::Printf(TEXT("我听不见远方的声音（%s）"), *Error));
 				return;
 			}
-			const int32 Code = Resp->GetResponseCode();
-			const TSharedPtr<FJsonObject> Root = FromJson(Resp->GetContentAsString());
-			if (Code == 400 && bExtras)
+			const FString Json = JsonPart(Text);
+			const TSharedPtr<FJsonObject> O = FromJson(Json);
+			if (!O.IsValid())
 			{
-				UE_LOG(LogTemp, Log, TEXT("[God] SiliconFlow 400 with JSON mode, trying without: %s"), *Resp->GetContentAsString().Left(300));
-				InterpretChat(Key, Say, Context, History, false, Done);
-				return;
-			}
-			if (Code != 200 || !Root.IsValid())
-			{
-				A.Reply = ErrorText(TEXT("硅基流动"), Code, Root) + TEXT("（用户设置里可以换钥匙、换模型，按「测试连接」看看）");
-				UE_LOG(LogTemp, Warning, TEXT("[God] HTTP %d: %s"), Code, *Resp->GetContentAsString().Left(600));
-				Done(A);
-				return;
-			}
-			FString Text, Finish;
-			const TArray<TSharedPtr<FJsonValue>>* Choices = nullptr;
-			if (Root->TryGetArrayField(TEXT("choices"), Choices) && Choices->Num() > 0)
-			{
-				const TSharedPtr<FJsonObject>* C = nullptr;
-				const TSharedPtr<FJsonObject>* M = nullptr;
-				if ((*Choices)[0].IsValid() && (*Choices)[0]->TryGetObject(C))
+				if (!R->bFixed && R->Calls < MaxCalls && Finish != TEXT("length") && Finish != TEXT("max_tokens"))
 				{
-					(*C)->TryGetStringField(TEXT("finish_reason"), Finish);
-					if ((*C)->TryGetObjectField(TEXT("message"), M)) (*M)->TryGetStringField(TEXT("content"), Text);
+					R->bFixed = true;
+					R->Msgs.Add({ TEXT("assistant"), Text.Left(2000) });
+					R->Msgs.Add({ TEXT("user"), TEXT("上一条不是一个合法的 JSON 对象。请只回答一个 JSON 对象，不要别的文字。") });
+					AgentStep(R);
+					return;
 				}
-			}
-			if (!ActionsFromJson(FromJson(JsonPart(Text)), A))
-			{
-				A.Reply = Finish == TEXT("length") ? TEXT("我想得太久，没想完。换个简单点的说法？") : TEXT("我没想明白，再说一次？");
 				UE_LOG(LogTemp, Warning, TEXT("[God] unreadable answer (%s): %s"), *Finish, *Text.Left(600));
-				Done(A);
+				AgentFail(R, Finish == TEXT("length") || Finish == TEXT("max_tokens") ? TEXT("我想得太久，没想完。换个简单点的说法？") : TEXT("我没想明白，再说一次？"));
 				return;
 			}
+
+			// A lookup: answer it and go on
+			FString ToolName;
+			if (O->TryGetStringField(TEXT("tool"), ToolName) && !ToolName.IsEmpty() && !O->HasField(TEXT("actions")))
+			{
+				R->Msgs.Add({ TEXT("assistant"), Json });
+				if (R->Lookups >= MaxLookups || R->Calls >= MaxCalls - 1 || !R->Tool)
+				{
+					if (R->Calls >= MaxCalls) { AgentFail(R, TEXT("我查来查去没想好，换个说法试试？")); return; }
+					R->Msgs.Add({ TEXT("user"), TEXT("不能再查了。现在就给出最终答案：{\"reply\": ..., \"actions\": [...]}") });
+					AgentStep(R);
+					return;
+				}
+				++R->Lookups;
+				TSharedPtr<FJsonObject> Args;
+				const TSharedPtr<FJsonObject>* ArgsObj = nullptr;
+				Args = O->TryGetObjectField(TEXT("args"), ArgsObj) ? *ArgsObj : O;
+				ToolName.ToLowerInline();
+				const FString Result = R->Tool(ToolName, Args);
+				if (R->OnStep)
+				{
+					FString Q;
+					if (ToolName == TEXT("search")) { Args->TryGetStringField(TEXT("query"), Q); R->OnStep(FString::Printf(TEXT("找了找「%s」"), *Q.Left(20))); }
+					else
+					{
+						Args->TryGetStringField(TEXT("place"), Q);
+						R->OnStep(Q.IsEmpty() ? FString(TEXT("看了看那里")) : FString::Printf(TEXT("看了看「%s」那边"), *Q.Left(20)));
+					}
+				}
+				UE_LOG(LogTemp, Log, TEXT("[God] lookup %d: %s -> %s"), R->Lookups, *Json.Left(300), *Result.Left(300));
+				R->Msgs.Add({ TEXT("user"), FString::Printf(TEXT("[%s 的结果]\n%s%s"), *ToolName, *Result,
+					R->Lookups >= MaxLookups ? TEXT("\n（查询次数用完了，下一步必须给出最终答案）") : TEXT("")) });
+				AgentStep(R);
+				return;
+			}
+
+			FAnswer A;
+			A.Source = R->Source;
+			if (!ActionsFromJson(O, A))
+			{
+				UE_LOG(LogTemp, Warning, TEXT("[God] answer without reply/actions: %s"), *Json.Left(600));
+				AgentFail(R, TEXT("我没想明白，再说一次？"));
+				return;
+			}
+			UE_LOG(LogTemp, Log, TEXT("[God] %s answered after %d lookup(s), %d action(s)"), *R->Source, R->Lookups, A.Actions.Num());
 			A.bOk = true;
-			Done(A);
+			R->Done(A);
 		});
-		Req->ProcessRequest();
 	}
 
 	void Interpret(const FString& Say, const FString& Context, const TArray<TPair<FString, FString>>& History, bool bForceOffline,
-		TFunction<void(const FAnswer&)> Done)
+		TFunction<void(const FAnswer&)> Done, FToolFn Tool, TFunction<void(const FString&)> OnStep, const TArray<FString>& Places)
 	{
-		const FString Key = GetApiKey();
-		if (bForceOffline || Key.IsEmpty())
+		const EGodProvider P = GetProvider();
+		if (bForceOffline || !Ready(P))
 		{
 			FAnswer A;
-			if (!ParseOffline(Say, A))
+			if (!ParseOffline(Say, A, Places))
 			{
 				A.bOk = false;
-				A.Reply = Key.IsEmpty()
-					? TEXT("我没听懂。（还没有大模型的钥匙，现在只认得简单的说法：种树、放石头、堆座山、挖个湖、清掉这里的树、变成傍晚、撤销……）")
+				A.Reply = !Ready(P)
+					? TEXT("我没听懂。（还没设置好大模型，现在只认得简单的说法：种树、放石头、堆座山、挖个湖、清掉这里的树、变成傍晚、记住这里叫…、撤销……）")
 					: TEXT("我没听懂，换个说法试试？");
 			}
 			Done(A);
 			return;
 		}
 
-		if (GetProvider() != EGodProvider::Claude)
-		{
-			InterpretChat(Key, Say, Context, History, true, Done);
-			return;
-		}
-
-		// ---- Claude: one request, the answer constrained to the schema ----
-		TSharedRef<FJsonObject> Body = MakeShared<FJsonObject>();
-		Body->SetStringField(TEXT("model"), GetModel());
-		Body->SetNumberField(TEXT("max_tokens"), 8000);
-		Body->SetStringField(TEXT("system"), SystemPrompt);
-		// Refused requests get another model's answer instead of none (needs the beta header below)
-		Body->SetStringField(TEXT("fallbacks"), TEXT("default"));
-		{
-			TSharedRef<FJsonObject> Cfg = MakeShared<FJsonObject>();
-			Cfg->SetStringField(TEXT("effort"), TEXT("low"));   // short requests: answer quickly
-			TSharedRef<FJsonObject> Fmt = MakeShared<FJsonObject>();
-			Fmt->SetStringField(TEXT("type"), TEXT("json_schema"));
-			static const TSharedPtr<FJsonObject> Schema = FromJson(SchemaJson);
-			Fmt->SetObjectField(TEXT("schema"), Schema);
-			Cfg->SetObjectField(TEXT("format"), Fmt);
-			Body->SetObjectField(TEXT("output_config"), Cfg);
-		}
-		TArray<TSharedPtr<FJsonValue>> Msgs;
-		auto AddMsg = [&Msgs](const TCHAR* Role, const FString& Text)
-		{
-			TSharedRef<FJsonObject> M = MakeShared<FJsonObject>();
-			M->SetStringField(TEXT("role"), Role);
-			M->SetStringField(TEXT("content"), Text);
-			Msgs.Add(MakeShared<FJsonValueObject>(M));
-		};
-		for (const TPair<FString, FString>& H : History)
-		{
-			AddMsg(TEXT("user"), H.Key);
-			AddMsg(TEXT("assistant"), H.Value);
-		}
-		AddMsg(TEXT("user"), FString::Printf(TEXT("[场景]\n%s\n[玩家说]\n%s"), *Context, *Say));
-		Body->SetArrayField(TEXT("messages"), Msgs);
-
-		TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Req = FHttpModule::Get().CreateRequest();
-		Req->SetURL(GetUrl());
-		Req->SetVerb(TEXT("POST"));
-		Req->SetHeader(TEXT("content-type"), TEXT("application/json"));
-		Req->SetHeader(TEXT("x-api-key"), Key);
-		Req->SetHeader(TEXT("anthropic-version"), TEXT("2026-10-21"));
-		Req->SetHeader(TEXT("anthropic-beta"), TEXT("server-side-fallback-2026-07-01"));
-		Req->SetContentAsString(ToJson(Body));
-		Req->SetTimeout(90.f);
-		Req->OnProcessRequestComplete().BindLambda([Done, Say](FHttpRequestPtr, FHttpResponsePtr Resp, bool bConnected)
-		{
-			FAnswer A;
-			A.Source = TEXT("claude");
-			if (!bConnected || !Resp.IsValid())
-			{
-				// No network: the keyword reader still knows the common requests
-				if (ParseOffline(Say, A))
-				{
-					A.Reply = TEXT("（连不上 Claude，用简单的方式理解了你的话）") + A.Reply;
-					Done(A);
-					return;
-				}
-				A.Reply = TEXT("我听不见远方的声音（连不上 Claude，检查一下网络）。");
-				Done(A);
-				return;
-			}
-			const int32 Code = Resp->GetResponseCode();
-			const TSharedPtr<FJsonObject> Root = FromJson(Resp->GetContentAsString());
-			if (Code != 200 || !Root.IsValid())
-			{
-				FString Msg;
-				const TSharedPtr<FJsonObject>* Err = nullptr;
-				if (Root.IsValid() && Root->TryGetObjectField(TEXT("error"), Err)) (*Err)->TryGetStringField(TEXT("message"), Msg);
-				A.Reply = Code == 401 ? TEXT("钥匙不对（Claude 拒绝了这把 API key）。说「清除钥匙」可以删掉它。")
-					: FString::Printf(TEXT("我没能想清楚（Claude 回了 HTTP %d%s%s）。"), Code, Msg.IsEmpty() ? TEXT("") : TEXT("："), *Msg.Left(160));
-				UE_LOG(LogTemp, Warning, TEXT("[God] HTTP %d: %s"), Code, *Resp->GetContentAsString().Left(600));
-				Done(A);
-				return;
-			}
-			FString Stop;
-			Root->TryGetStringField(TEXT("stop_reason"), Stop);
-			if (Stop == TEXT("refusal"))
-			{
-				A.Reply = TEXT("这个我不能做。");
-				Done(A);
-				return;
-			}
-			FString Text;
-			const TArray<TSharedPtr<FJsonValue>>* Blocks = nullptr;
-			if (Root->TryGetArrayField(TEXT("content"), Blocks))
-			{
-				for (const TSharedPtr<FJsonValue>& B : *Blocks)
-				{
-					const TSharedPtr<FJsonObject>* O = nullptr;
-					FString Type;
-					if (B.IsValid() && B->TryGetObject(O) && (*O)->TryGetStringField(TEXT("type"), Type) && Type == TEXT("text")) (*O)->TryGetStringField(TEXT("text"), Text);
-				}
-			}
-			if (!ActionsFromJson(FromJson(Text), A))
-			{
-				A.Reply = Stop == TEXT("max_tokens") ? TEXT("我想得太久，没想完。换个简单点的说法？") : TEXT("我没想明白，再说一次？");
-				UE_LOG(LogTemp, Warning, TEXT("[God] unreadable answer (%s): %s"), *Stop, *Text.Left(600));
-				Done(A);
-				return;
-			}
-			A.bOk = true;
-			Done(A);
-		});
-		Req->ProcessRequest();
+		TSharedRef<FAgentRun> R = MakeShared<FAgentRun>();
+		R->P = P;
+		R->Say = Say;
+		R->Places = Places;
+		R->Tool = Tool;
+		R->OnStep = OnStep;
+		R->Done = Done;
+		R->Source = P == EGodProvider::Claude ? TEXT("claude") : P == EGodProvider::Custom ? TEXT("custom") : TEXT("siliconflow");
+		R->System = FString(SystemPrompt) + TEXT("\n最终答案 B 的格式（JSON Schema）：\n") + SchemaJson;
+		// Earlier exchanges go in as text, so every turn of the conversation itself stays JSON
+		FString Past;
+		for (const TPair<FString, FString>& H : History) Past += FString::Printf(TEXT("玩家：%s\n你：%s\n"), *H.Key, *H.Value);
+		R->Msgs.Add({ TEXT("user"), FString::Printf(TEXT("%s[场景]\n%s\n[玩家说]\n%s"),
+			Past.IsEmpty() ? TEXT("") : *FString::Printf(TEXT("[之前的对话]\n%s"), *Past), *Context, *Say) });
+		AgentStep(R);
 	}
 }

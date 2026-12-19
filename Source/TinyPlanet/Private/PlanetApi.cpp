@@ -2648,7 +2648,7 @@ const TArray<FPlanetApi::FCommand>& FPlanetApi::Commands()
 		return true;
 	});
 	Add(TEXT("god"), G, TEXT("say"), TEXT("say? offline? open?"),
-		TEXT("和世界对话（等于在 Y / 对话 框里说话）：say=要说的话，offline=true 不用大模型、只用关键词理解；open=true/false 打开或收起对话框。大模型（Claude 或硅基流动）的回答是异步的，用 god_state 看结果"), [](FCtx& C)
+		TEXT("和世界对话（等于在 Y / 对话 框里说话）：say=要说的话，offline=true 不用大模型、只用关键词理解；open=true/false 打开或收起对话框。大模型（Claude、硅基流动或其他 AI）的回答是异步的，查地点的中间步骤也会一句句出现，用 god_state 看结果"), [](FCtx& C)
 	{
 		if (C.Has(TEXT("open")) && C.Bool(TEXT("open"), true) != C.Me->IsGodOpen()) C.Me->ToggleGod();
 		const FString Say = C.Str(TEXT("say"));
@@ -2662,8 +2662,9 @@ const TArray<FPlanetApi::FCommand>& FPlanetApi::Commands()
 		C.Out->SetStringField(TEXT("last"), Lines.Num() ? Lines.Last() : FString());
 		return true;
 	});
-	Add(TEXT("settings"), G, TEXT("provider"), TEXT("open? provider? model? test?"),
-		TEXT("用户设置（等于按 O / 菜单 → 用户设置）：open=true/false 打开或关上面板；provider=siliconflow / claude / offline 选许愿用的大模型；"
+	Add(TEXT("settings"), G, TEXT("provider"), TEXT("open? provider? preset? url? model? test?"),
+		TEXT("用户设置（等于按 O / 菜单 → 用户设置）：open=true/false 打开或关上面板；provider=siliconflow / claude / custom（其他 AI：任何 OpenAI 兼容的服务）/ offline 选许愿用的大模型；"
+			"preset=DeepSeek / 通义千问 / Kimi / 智谱 / 豆包 / OpenAI / Gemini / OpenRouter / Ollama（本机）选其他 AI 的一家（填好地址，切到 custom）；url=其他 AI 的地址（https，本机或局域网可以 http）；"
 			"model=模型名（空字符串 = 默认）；test=true 测试连接（异步，再调一次 settings 看 status）。钥匙只能在游戏里自己粘贴，不经过 API"), [](FCtx& C)
 	{
 		if (C.Has(TEXT("key")) || C.Has(TEXT("api_key"))) return C.Fail(TEXT("钥匙请在游戏的用户设置里自己粘贴，不经过 API"));
@@ -2674,14 +2675,30 @@ const TArray<FPlanetApi::FCommand>& FPlanetApi::Commands()
 			if (P == TEXT("siliconflow") || P == TEXT("硅基流动")) PlanetGod::SetProvider(EGodProvider::SiliconFlow);
 			else if (P == TEXT("claude")) PlanetGod::SetProvider(EGodProvider::Claude);
 			else if (P == TEXT("offline") || P == TEXT("none") || P == TEXT("不用")) PlanetGod::SetProvider(EGodProvider::Offline);
-			else return C.Fail(TEXT("provider 只能是 siliconflow / claude / offline"));
+			else if (P == TEXT("custom") || P == TEXT("其他") || P == TEXT("其他 ai") || P == TEXT("openai-compatible")) PlanetGod::SetProvider(EGodProvider::Custom);
+			else return C.Fail(TEXT("provider 只能是 siliconflow / claude / custom / offline"));
+		}
+		if (C.Has(TEXT("preset")))
+		{
+			const FString Want = C.Str(TEXT("preset"));
+			int32 Found = INDEX_NONE;
+			for (int32 i = 0; i < PlanetGod::Presets().Num(); ++i) if (FString(PlanetGod::Presets()[i].Name).StartsWith(Want, ESearchCase::IgnoreCase)) { Found = i; break; }
+			if (Found == INDEX_NONE) return C.Fail(TEXT("没有这一家：DeepSeek / 通义千问 / Kimi / 智谱 / 豆包 / OpenAI / Gemini / OpenRouter / Ollama"));
+			PlanetGod::ApplyPreset(Found);
+		}
+		if (C.Has(TEXT("url")))
+		{
+			FString Err;
+			if (!PlanetGod::SetCustomUrl(C.Str(TEXT("url")), Err)) return C.Fail(Err);
+			PlanetGod::SetProvider(EGodProvider::Custom);
 		}
 		if (C.Has(TEXT("model"))) PlanetGod::SetModelFor(PlanetGod::GetProvider(), C.Str(TEXT("model")));
 		if (C.Bool(TEXT("test"), false)) C.Me->TestModelConnection();
 		const EGodProvider P = PlanetGod::GetProvider();
 		C.Out->SetBoolField(TEXT("open"), C.Me->IsSettingsOpen());
-		C.Out->SetStringField(TEXT("provider"), P == EGodProvider::Offline ? TEXT("offline") : P == EGodProvider::Claude ? TEXT("claude") : TEXT("siliconflow"));
+		C.Out->SetStringField(TEXT("provider"), P == EGodProvider::Offline ? TEXT("offline") : P == EGodProvider::Claude ? TEXT("claude") : P == EGodProvider::Custom ? TEXT("custom") : TEXT("siliconflow"));
 		C.Out->SetStringField(TEXT("provider_label"), PlanetGod::ProviderLabel(P));
+		if (P == EGodProvider::Custom) C.Out->SetStringField(TEXT("url"), PlanetGod::GetCustomUrl());
 		C.Out->SetStringField(TEXT("model"), PlanetGod::GetModelFor(P));
 		C.Out->SetStringField(TEXT("default_model"), P == EGodProvider::Offline ? FString() : PlanetGod::DefaultModel(P));
 		C.Out->SetBoolField(TEXT("has_key"), !PlanetGod::GetKeyFor(P).IsEmpty());
@@ -2697,6 +2714,18 @@ const TArray<FPlanetApi::FCommand>& FPlanetApi::Commands()
 		C.Out->SetBoolField(TEXT("has_key"), PlanetGod::HasApiKey());
 		C.Out->SetStringField(TEXT("provider"), PlanetGod::HasApiKey() ? PlanetGod::GetProviderName() : FString(TEXT("offline")));
 		C.Out->SetStringField(TEXT("model"), PlanetGod::GetModel());
+		{
+			TArray<TSharedPtr<FJsonValue>> Pl;
+			for (const PlanetGod::FSavedPlace& Sp : PlanetGod::GetPlaces())
+			{
+				TSharedRef<FJsonObject> J = MakeShared<FJsonObject>();
+				J->SetStringField(TEXT("name"), Sp.Name);
+				J->SetNumberField(TEXT("lat"), FMath::RoundToDouble(Sp.Lat * 1000.0) / 1000.0);
+				J->SetNumberField(TEXT("lon"), FMath::RoundToDouble(Sp.Lon * 1000.0) / 1000.0);
+				Pl.Add(MakeShared<FJsonValueObject>(J));
+			}
+			C.Out->SetArrayField(TEXT("places"), Pl);
+		}
 		const TArray<FString>& Lines = C.Me->GetGodLines();
 		TArray<TSharedPtr<FJsonValue>> Arr;
 		const int32 Want = FMath::Clamp(int32(C.Num(TEXT("lines"), 8)), 1, 40);

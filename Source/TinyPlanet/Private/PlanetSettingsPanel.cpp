@@ -18,6 +18,7 @@
 #include "Widgets/Input/SEditableTextBox.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
+#include "Widgets/Layout/SWrapBox.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/SOverlay.h"
 #include "Widgets/Text/STextBlock.h"
@@ -117,9 +118,11 @@ void APlanetCharacter::OpenSettings()
 		APlanetCharacter* Me = WeakMe.Get();
 		if (Me && Me->SettingsModel.IsValid()) Me->SettingsModel->SetText(FText::FromString(PlanetGod::GetModelFor(P)));
 		if (Me && Me->SettingsKey.IsValid()) Me->SettingsKey->SetText(FText::GetEmpty());
+		if (Me && Me->SettingsUrl.IsValid()) Me->SettingsUrl->SetText(FText::FromString(PlanetGod::GetCustomUrl()));
 		Status(P == EGodProvider::Offline
 			? FString(TEXT("不用大模型：许愿只认简单的说法（种树、堆山、挖湖、变成傍晚……）。"))
-			: FString::Printf(TEXT("许愿交给%s。%s"), *PlanetGod::ProviderLabel(P), PlanetGod::GetKeyFor(P).IsEmpty() ? TEXT("还要把钥匙粘贴进来保存。") : TEXT("")));
+			: P == EGodProvider::Custom ? FString(TEXT("许愿交给其他 AI：选一家（或填它的 OpenAI 兼容地址），填模型名，粘贴钥匙，再按「测试连接」。"))
+		: FString::Printf(TEXT("许愿交给%s。%s"), *PlanetGod::ProviderLabel(P), PlanetGod::GetKeyFor(P).IsEmpty() ? TEXT("还要把钥匙粘贴进来保存。") : TEXT("")));
 	};
 	auto SaveKey = [WeakMe, Status]()
 	{
@@ -128,6 +131,16 @@ void APlanetCharacter::OpenSettings()
 		const FString K = Me->SettingsKey->GetText().ToString().TrimStartAndEnd();
 		Me->SettingsKey->SetText(FText::GetEmpty());
 		if (K.IsEmpty()) { Status(TEXT("钥匙框是空的：先把 API key 粘贴进去。")); return; }
+		if (PlanetGod::GetProvider() == EGodProvider::Custom)
+		{
+			// Other services' keys look all sorts of ways (sk-..., AIza..., xxx.yyy): only no spaces
+			bool bPlain = K.Len() >= 8;
+			for (const TCHAR C : K) bPlain &= !FChar::IsWhitespace(C) && C <= 127;
+			if (!bPlain) { Status(TEXT("这不像 API key（应该是一串没有空格的字母和数字）。")); return; }
+			PlanetGod::SetKeyFor(EGodProvider::Custom, K);
+			Status(FString::Printf(TEXT("钥匙存好了（%s）。按「测试连接」试试。"), *PlanetGod::ProviderLabel(EGodProvider::Custom)));
+			return;
+		}
 		if (!PlanetGod::LooksLikeKey(K)) { Status(TEXT("这不像 API key（应该是 sk- 开头、没有空格的一串）。")); return; }
 		// An sk-ant- key is Claude's; any other sk- key is taken as the chosen provider's (SiliconFlow by default)
 		EGodProvider P = PlanetGod::GetProvider();
@@ -165,6 +178,32 @@ void APlanetCharacter::OpenSettings()
 		Status(FString::Printf(TEXT("%s的钥匙删掉了。%s"), *PlanetGod::ProviderLabel(P), PlanetGod::GetKeyFor(P).IsEmpty() ? TEXT("") : TEXT("（环境变量里还有一把）")));
 	};
 	auto Test = [WeakMe]() { if (WeakMe.IsValid()) WeakMe->TestModelConnection(); };
+	auto SaveUrl = [WeakMe, Status]()
+	{
+		APlanetCharacter* Me = WeakMe.Get();
+		if (!Me || !Me->SettingsUrl.IsValid()) return;
+		FString Err;
+		if (!PlanetGod::SetCustomUrl(Me->SettingsUrl->GetText().ToString(), Err)) { Status(Err); return; }
+		Me->SettingsUrl->SetText(FText::FromString(PlanetGod::GetCustomUrl()));
+		Status(FString::Printf(TEXT("地址存好了（%s）。"), *PlanetGod::CustomName()));
+	};
+	auto Preset = [WeakMe, Status](int32 i)
+	{
+		PlanetGod::ApplyPreset(i);
+		APlanetCharacter* Me = WeakMe.Get();
+		if (Me && Me->SettingsUrl.IsValid()) Me->SettingsUrl->SetText(FText::FromString(PlanetGod::GetCustomUrl()));
+		if (Me && Me->SettingsModel.IsValid()) Me->SettingsModel->SetText(FText::FromString(PlanetGod::GetModel()));
+		Status(FString::Printf(TEXT("选了%s，地址填好了。%s再粘贴它的钥匙，按「测试连接」。"), *PlanetGod::CustomName(),
+			PlanetGod::GetModel().IsEmpty() ? TEXT("模型名照它的文档填一个你开通了的，") : TEXT("")));
+	};
+	auto IsCustom = []() { return PlanetGod::GetProvider() == EGodProvider::Custom ? EVisibility::Visible : EVisibility::Collapsed; };
+	TSharedRef<SWrapBox> PresetRow = SNew(SWrapBox).UseAllottedSize(true).InnerSlotPadding(FVector2D(8.f, 6.f));
+	for (int32 i = 0; i < PlanetGod::Presets().Num(); ++i)
+	{
+		const FString Name = PlanetGod::Presets()[i].Name;
+		const FString Url = PlanetGod::Presets()[i].Url;
+		PresetRow->AddSlot()[ Btn(Name, [Preset, i]() { Preset(i); }, [Url]() { return PlanetGod::GetCustomUrl() == Url; }) ];
+	}
 	auto Online = []() { return PlanetGod::GetProvider() != EGodProvider::Offline ? EVisibility::Visible : EVisibility::Collapsed; };
 	auto EscKeys = [Close](const FGeometry&, const FKeyEvent& E)
 	{
@@ -211,8 +250,33 @@ void APlanetCharacter::OpenSettings()
 					[ Btn(TEXT("硅基流动"), [Pick]() { Pick(EGodProvider::SiliconFlow); }, []() { return PlanetGod::GetProvider() == EGodProvider::SiliconFlow; }) ]
 					+ SHorizontalBox::Slot().AutoWidth().Padding(FMargin(0.f, 0.f, 8.f, 0.f))
 					[ Btn(TEXT("Claude"), [Pick]() { Pick(EGodProvider::Claude); }, []() { return PlanetGod::GetProvider() == EGodProvider::Claude; }) ]
+					+ SHorizontalBox::Slot().AutoWidth().Padding(FMargin(0.f, 0.f, 8.f, 0.f))
+					[ Btn(TEXT("其他 AI"), [Pick]() { Pick(EGodProvider::Custom); }, []() { return PlanetGod::GetProvider() == EGodProvider::Custom; }) ]
 					+ SHorizontalBox::Slot().AutoWidth()
 					[ Btn(TEXT("不用（只认简单说法）"), [Pick]() { Pick(EGodProvider::Offline); }, []() { return PlanetGod::GetProvider() == EGodProvider::Offline; }) ]
+				]
+				// 其他 AI: which service, at what address
+				+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 6.f))
+				[
+					SNew(SBox).Visibility_Lambda(IsCustom) [ PresetRow ]
+				]
+				+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, Gap))
+				[
+					SNew(SHorizontalBox)
+					.Visibility_Lambda(IsCustom)
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 8.f, 0.f))
+					[ Caption(TEXT("地址"), 12.f, FLinearColor(0.78f, 0.84f, 0.92f)) ]
+					+ SHorizontalBox::Slot().FillWidth(1.f)
+					[
+						SAssignNew(SettingsUrl, SEditableTextBox)
+						.Text(FText::FromString(PlanetGod::GetCustomUrl()))
+						.Font(FCoreStyle::GetDefaultFontStyle(TEXT("Regular"), 13))
+						.HintText(FText::FromString(TEXT("那家的 OpenAI 兼容地址，例如 https://…/v1")))
+						.ClearKeyboardFocusOnCommit(false)
+						.OnTextCommitted_Lambda([SaveUrl](const FText&, ETextCommit::Type How) { if (How == ETextCommit::OnEnter) SaveUrl(); })
+						.OnKeyDownHandler_Lambda(EscKeys)
+					]
+					+ SHorizontalBox::Slot().AutoWidth().Padding(FMargin(8.f, 0.f, 0.f, 0.f)) [ Btn(TEXT("保存地址"), SaveUrl) ]
 				]
 				// The key
 				+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 4.f))
@@ -236,7 +300,11 @@ void APlanetCharacter::OpenSettings()
 						SAssignNew(SettingsKey, SEditableTextBox)
 						.IsPassword(true)
 						.Font(FCoreStyle::GetDefaultFontStyle(TEXT("Regular"), 14))
-						.HintText(FText::FromString(TEXT("粘贴 API key（sk- 开头；sk-ant- 开头的是 Claude 的）")))
+						.HintText_Lambda([]()
+						{
+							return FText::FromString(PlanetGod::GetProvider() == EGodProvider::Custom ? TEXT("粘贴这家的 API key（本机的服务可以不填）")
+								: TEXT("粘贴 API key（sk- 开头；sk-ant- 开头的是 Claude 的）"));
+						})
 						.ClearKeyboardFocusOnCommit(false)
 						.OnTextCommitted_Lambda([SaveKey](const FText&, ETextCommit::Type How) { if (How == ETextCommit::OnEnter) SaveKey(); })
 						.OnKeyDownHandler_Lambda(EscKeys)
@@ -256,7 +324,11 @@ void APlanetCharacter::OpenSettings()
 						SAssignNew(SettingsModel, SEditableTextBox)
 						.Text(FText::FromString(PlanetGod::GetModel()))
 						.Font(FCoreStyle::GetDefaultFontStyle(TEXT("Regular"), 14))
-						.HintText_Lambda([]() { return FText::FromString(PlanetGod::DefaultModel(PlanetGod::GetProvider())); })
+						.HintText_Lambda([]()
+						{
+							const EGodProvider P = PlanetGod::GetProvider();
+							return FText::FromString(P == EGodProvider::Custom ? FString(TEXT("模型名（照那家的文档填）")) : PlanetGod::DefaultModel(P));
+						})
 						.ClearKeyboardFocusOnCommit(false)
 						.OnTextCommitted_Lambda([SaveModel](const FText&, ETextCommit::Type How) { if (How == ETextCommit::OnEnter) SaveModel(); })
 						.OnKeyDownHandler_Lambda(EscKeys)
@@ -292,7 +364,7 @@ void APlanetCharacter::OpenSettings()
 					.AutoWrapText(true)
 					.Font(FCoreStyle::GetDefaultFontStyle(TEXT("Regular"), 11))
 					.ColorAndOpacity(FLinearColor(0.6f, 0.66f, 0.75f))
-					.Text(FText::FromString(TEXT("钥匙和模型只存在这台设备上你自己的文件夹里（Saved/Users/<编号>/AiSettings.json），别的名字看不到；许愿时只发给你选的那家。")))
+					.Text(FText::FromString(TEXT("钥匙、地址和模型只存在这台设备上你自己的文件夹里（Saved/Users/<编号>/AiSettings.json），别的名字看不到；许愿时只发给你选的那家。「其他 AI」可以接任何支持 OpenAI 兼容接口的服务。")))
 				]
 				// The rest
 				+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 6.f)) [ Caption(TEXT("其他")) ]

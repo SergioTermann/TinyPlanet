@@ -290,13 +290,21 @@ private:
 	void TickGod();
 	void GodRun(const FString& Said, const PlanetGod::FAnswer& Answer);
 	/** Where an action points: a unit direction from the planet centre, and how to say it. */
+	/** Where an action means: its anchor (GodAnchor: look / here / offset / a named place / lat-lon), then moved
+	 *  north_m / east_m. OutDir = from the home planet's centre. */
 	bool GodResolve(const FGodAction& A, FVector& OutDir, FString& OutWhere) const;
+	bool GodAnchor(const FGodAction& A, FVector& OutDir, FString& OutWhere) const;
+	/** The wish agent's lookups: search (places and things by name) and look (what is at a spot), in words. */
+	FString GodTool(const FString& Tool, const TSharedPtr<class FJsonObject>& Args) const;
+	/** Names the keyword reader may match: the player's own places, the towers, 家门口, 码头, 火箭站. */
+	TArray<FString> GodPlaceNames() const;
 	FString GodContext() const;
 	void GodLine(const FString& Line);
 	// The user settings (PlanetSettingsPanel.cpp)
 	TSharedPtr<class SWidget> SettingsRoot;
 	TSharedPtr<class SEditableTextBox> SettingsKey;
 	TSharedPtr<class SEditableTextBox> SettingsModel;
+	TSharedPtr<class SEditableTextBox> SettingsUrl;   // 其他 AI's address
 	FString SettingsStatus;
 	bool bSettingsClose = false;
 	bool bSettingsTesting = false;

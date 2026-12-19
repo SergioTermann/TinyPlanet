@@ -179,6 +179,9 @@ public:
 	};
 	/** Carries out an edit and keeps it (saved by GodSave). OutDone = what happened, in a few words. */
 	bool GodApply(const FGodEdit& E, FString& OutDone);
+	/** What is within RadiusCm of a spot (Dir from the centre), for the wish agent's look. */
+	struct FGodCount { int32 Trees = 0, Bushes = 0, Rocks = 0, Flowers = 0, Made = 0, Lamps = 0; float Slope = 0.f; bool bNearHome = false, bNearDock = false; };
+	FGodCount GodCount(const FVector& Dir, float RadiusCm) const;
 	/** The number for the next batch (all the edits of one thing you said). */
 	int32 GodNewBatch() const;
 	/** Takes back the newest batch; returns how many edits went (0 = nothing to undo). */

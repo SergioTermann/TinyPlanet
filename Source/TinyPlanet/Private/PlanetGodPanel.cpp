@@ -11,6 +11,9 @@
 #include "PlanetPlayerController.h"
 #include "PlanetWaypoint.h"
 #include "PlanetWorld.h"
+#include "PlanetRocket.h"
+#include "PlanetSkyDeck.h"
+#include "Dom/JsonObject.h"
 #include "PlanetUser.h"
 #include "Components/CapsuleComponent.h"
 #include "Engine/GameViewportClient.h"
@@ -30,6 +33,47 @@
 namespace PlanetGodPanelDetail
 {
 	static FString Meters(float Cm) { return FString::Printf(TEXT("%.0f 米"), Cm / 100.f); }
+
+	// ---- Directions on the home planet (Dir = unit vector from its centre) ----
+	static FVector GodDirFromLatLon(const APlanetWorld* P, double LatDeg, double LonDeg)
+	{
+		const double La = FMath::DegreesToRadians(LatDeg), Lo = FMath::DegreesToRadians(LonDeg);
+		const FVector L(FMath::Cos(La) * FMath::Cos(Lo), FMath::Cos(La) * FMath::Sin(Lo), FMath::Sin(La));
+		return P->GetActorTransform().TransformVectorNoScale(L).GetSafeNormal();
+	}
+	static void GodLatLon(const APlanetWorld* P, const FVector& Dir, double& La, double& Lo)
+	{
+		const FVector L = P->GetActorTransform().InverseTransformVectorNoScale(Dir);
+		La = FMath::RadiansToDegrees(FMath::Asin(FMath::Clamp(L.Z, -1.0, 1.0)));
+		Lo = FMath::RadiansToDegrees(FMath::Atan2(L.Y, L.X));
+	}
+	/**
+	 * North and east along the ground at Dir, as the minimap shows them at RefUp (where the player stands), carried
+	 * over to Dir along the great circle. The home sits close to the planet's pole, where the pole's own "north"
+	 * swings round within a few metres; this keeps "往北" meaning the minimap's N wherever the spot is.
+	 */
+	static void GodNorthEast(const APlanetWorld* P, const FVector& Dir, FVector& North, FVector& East, const FVector& RefUp = FVector::ZeroVector)
+	{
+		const FVector Ref = RefUp.IsNearlyZero() ? Dir : RefUp;
+		FVector N0 = FVector::VectorPlaneProject(P->GetActorUpVector(), Ref).GetSafeNormal();   // as PlanetMiniMap.cpp
+		if (N0.IsNearlyZero()) N0 = FVector::VectorPlaneProject(P->GetActorForwardVector(), Ref).GetSafeNormal();
+		if (!Ref.Equals(Dir, 1e-5f)) N0 = FQuat::FindBetweenNormals(Ref, Dir).RotateVector(N0);
+		North = FVector::VectorPlaneProject(N0, Dir).GetSafeNormal();
+		East = FVector::CrossProduct(North, Dir);
+	}
+	/** 北 / 东北 / 东 ... for a way along the ground at Dir. */
+	static FString GodCompassWord(const APlanetWorld* P, const FVector& Dir, const FVector& Way)
+	{
+		FVector N, E;
+		GodNorthEast(P, Dir, N, E);
+		const float Deg = FMath::RadiansToDegrees(FMath::Atan2(float(FVector::DotProduct(Way, E)), float(FVector::DotProduct(Way, N))));
+		static const TCHAR* Words[] = { TEXT("北"), TEXT("东北"), TEXT("东"), TEXT("东南"), TEXT("南"), TEXT("西南"), TEXT("西"), TEXT("西北") };
+		return Words[(FMath::RoundToInt(FMath::Fmod(Deg + 360.f, 360.f) / 45.f)) % 8];
+	}
+	static float GodSurfM(const APlanetWorld* P, const FVector& A, const FVector& B)
+	{
+		return FMath::Acos(FMath::Clamp(float(FVector::DotProduct(A, B)), -1.f, 1.f)) * P->GetRadius() / 100.f;
+	}
 
 	static TSharedRef<SWidget> Button(const TCHAR* Label, TFunction<void()> OnClick, bool bAccent = false)
 	{
@@ -300,13 +344,45 @@ void APlanetCharacter::GodSay(const FString& InSay, bool bForceOffline)
 	GodLine(FString::Printf(TEXT("你：%s"), *Say));
 	bGodBusy = true;
 	TWeakObjectPtr<APlanetCharacter> WeakMe = this;
-	PlanetGod::Interpret(Say, GodContext(), GodHistory, bForceOffline, [WeakMe, Say](const PlanetGod::FAnswer& A)
-	{
-		if (APlanetCharacter* Me = WeakMe.Get()) Me->GodRun(Say, A);
-	});
+	PlanetGod::Interpret(Say, GodContext(), GodHistory, bForceOffline,
+		[WeakMe, Say](const PlanetGod::FAnswer& A)
+		{
+			if (APlanetCharacter* Me = WeakMe.Get()) Me->GodRun(Say, A);
+		},
+		[WeakMe](const FString& Tool, const TSharedPtr<FJsonObject>& Args)
+		{
+			const APlanetCharacter* Me = WeakMe.Get();
+			return Me ? Me->GodTool(Tool, Args) : FString(TEXT("（玩家已经离开）"));
+		},
+		[WeakMe](const FString& Step)
+		{
+			if (APlanetCharacter* Me = WeakMe.Get()) Me->GodLine(FString::Printf(TEXT("世界：（%s……）"), *Step));
+		},
+		GodPlaceNames());
 }
 
 bool APlanetCharacter::GodResolve(const FGodAction& A, FVector& OutDir, FString& OutWhere) const
+{
+	if (!GodAnchor(A, OutDir, OutWhere)) return false;
+	if (FMath::Abs(A.NorthM) < 0.5 && FMath::Abs(A.EastM) < 0.5) return true;
+	const UPlanetMovementComponent* Move = GetPlanetMovement();
+	const APlanetWorld* P = Move ? Move->GetHomePlanet() : nullptr;
+	if (!P) return true;
+	// Directions as on the minimap where you stand (away from home: at the door)
+	const bool bAway = IsOnRocket() || (Move->GetPlanet() && Move->GetPlanet() != P);
+	const FVector Ref = bAway && P->HasHome() ? (P->GetHomeDoorstep() - P->GetPlanetCenter()).GetSafeNormal() : (GetActorLocation() - P->GetPlanetCenter()).GetSafeNormal();
+	FVector N, E;
+	GodNorthEast(P, OutDir, N, E, Ref);
+	const double Nm = FMath::Clamp(A.NorthM, -400.0, 400.0), Em = FMath::Clamp(A.EastM, -400.0, 400.0);
+	OutDir = (OutDir * P->GetRadius() + N * float(Nm) * 100.f + E * float(Em) * 100.f).GetSafeNormal();
+	TArray<FString> Parts;
+	if (FMath::Abs(Nm) >= 0.5) Parts.Add(FString::Printf(TEXT("往%s %.0f 米"), Nm > 0 ? TEXT("北") : TEXT("南"), FMath::Abs(Nm)));
+	if (FMath::Abs(Em) >= 0.5) Parts.Add(FString::Printf(TEXT("往%s %.0f 米"), Em > 0 ? TEXT("东") : TEXT("西"), FMath::Abs(Em)));
+	OutWhere += FString::Join(Parts, TEXT("、"));
+	return true;
+}
+
+bool APlanetCharacter::GodAnchor(const FGodAction& A, FVector& OutDir, FString& OutWhere) const
 {
 	const UPlanetMovementComponent* Move = GetPlanetMovement();
 	const APlanetWorld* P = Move ? Move->GetHomePlanet() : nullptr;
@@ -362,15 +438,20 @@ bool APlanetCharacter::GodResolve(const FGodAction& A, FVector& OutDir, FString&
 	}
 	if (W == TEXT("latlon"))
 	{
-		const double La = FMath::DegreesToRadians(A.Lat), Lo = FMath::DegreesToRadians(A.Lon);
-		const FVector L(FMath::Cos(La) * FMath::Cos(Lo), FMath::Cos(La) * FMath::Sin(Lo), FMath::Sin(La));
-		OutDir = P->GetActorTransform().TransformVectorNoScale(L).GetSafeNormal();
+		OutDir = GodDirFromLatLon(P, A.Lat, A.Lon);
 		OutWhere = FString::Printf(TEXT("纬度 %.1f°、经度 %.1f°"), A.Lat, A.Lon);
 		return true;
 	}
 	if (W == TEXT("place") && !A.Place.IsEmpty())
 	{
 		const FString& N = A.Place;
+		// A place the player named comes first: "家后面的小花园" is theirs, not 家
+		if (const PlanetGod::FSavedPlace* Sp = PlanetGod::FindPlace(N))
+		{
+			OutDir = GodDirFromLatLon(P, Sp->Lat, Sp->Lon);
+			OutWhere = FString::Printf(TEXT("「%s」"), *Sp->Name);
+			return true;
+		}
 		if (N.Contains(TEXT("家")) || N.Contains(TEXT("别墅")) || N.Equals(TEXT("home"), ESearchCase::IgnoreCase))
 		{
 			// In front of the door, out where there is room
@@ -388,6 +469,27 @@ bool APlanetCharacter::GodResolve(const FGodAction& A, FVector& OutDir, FString&
 			OutWhere = TEXT("码头边");
 			return true;
 		}
+		if (N.Contains(TEXT("火箭")) && P->GetRocketStation())
+		{
+			// Beside the pad, on the side towards you
+			const FVector St = P->GetRocketStation()->GetActorLocation();
+			const FVector SUp = (St - Ctr).GetSafeNormal();
+			FVector Away = FVector::VectorPlaneProject(Me - St, SUp).GetSafeNormal();
+			if (Away.IsNearlyZero()) Away = FVector::VectorPlaneProject(FVector::ForwardVector, SUp).GetSafeNormal();
+			OutDir = (St + Away * 2400.f - Ctr).GetSafeNormal();
+			OutWhere = TEXT("火箭站旁边");
+			return true;
+		}
+		if ((N.Contains(TEXT("空中平台")) || N.Contains(TEXT("升降台")) || N.Contains(TEXT("光柱"))) && P->GetSkyDeck())
+		{
+			const FVector Pad = P->GetSkyDeck()->GetPadGround();
+			const FVector PUp = (Pad - Ctr).GetSafeNormal();
+			FVector Away = FVector::VectorPlaneProject(Me - Pad, PUp).GetSafeNormal();
+			if (Away.IsNearlyZero()) Away = FVector::VectorPlaneProject(FVector::ForwardVector, PUp).GetSafeNormal();
+			OutDir = (Pad + Away * 1400.f - Ctr).GetSafeNormal();
+			OutWhere = TEXT("空中平台的光圈旁边");
+			return true;
+		}
 		for (TActorIterator<APlanetWaypoint> It(GetWorld()); It; ++It)
 		{
 			const FString& Name = It->GetPlaceName();
@@ -400,11 +502,30 @@ bool APlanetCharacter::GodResolve(const FGodAction& A, FVector& OutDir, FString&
 			OutWhere = FString::Printf(TEXT("「%s」旁边"), *Name);
 			return true;
 		}
+		// A thing by its name: the nearest one of that name on this planet (an exact name beats a partial one)
+		const APlanetInteractable* Best = nullptr;
+		float BestScore = TNumericLimits<float>::Max();
 		for (TActorIterator<APlanetInteractable> It(GetWorld()); It; ++It)
 		{
-			if (It->DisplayName.IsEmpty() || !(N.Contains(It->DisplayName) || It->DisplayName.Contains(N))) continue;
-			OutDir = (It->GetActorLocation() - Ctr).GetSafeNormal();
-			OutWhere = FString::Printf(TEXT("%s旁边"), *It->DisplayName);
+			const FString& Name = It->DisplayName;
+			if (Name.IsEmpty() || !(N.Contains(Name) || Name.Contains(N))) continue;
+			if ((It->GetActorLocation() - Ctr).Size() > P->GetRadius() * 1.5f) continue;   // another planet's
+			const float Score = Dist((It->GetActorLocation() - Ctr).GetSafeNormal()) + (Name == N ? 0.f : 1e7f);
+			if (Score < BestScore) { BestScore = Score; Best = *It; }
+		}
+		if (Best)
+		{
+			OutDir = (Best->GetActorLocation() - Ctr).GetSafeNormal();
+			OutWhere = FString::Printf(TEXT("%s旁边"), *Best->DisplayName);
+			return true;
+		}
+		// Something wished for before ("之前种的松林"): where that wish went
+		const TArray<APlanetWorld::FGodEdit>& Edits = P->GetGodEdits();
+		for (int32 i = Edits.Num() - 1; i >= 0; --i)
+		{
+			if (Edits[i].Said.IsEmpty() || !(Edits[i].Said.Contains(N) || (N.Len() >= 2 && N.Contains(Edits[i].Said)))) continue;
+			OutDir = Edits[i].Dir;
+			OutWhere = FString::Printf(TEXT("之前「%s」的地方"), *Edits[i].Said.Left(16));
 			return true;
 		}
 		// A place I don't know: where you look
@@ -471,6 +592,31 @@ void APlanetCharacter::GodRun(const FString& Said, const PlanetGod::FAnswer& A)
 			Done.Add(bToon ? TEXT("画风：卡通") : TEXT("画风：写实"));
 			continue;
 		}
+		if (Act.Op == TEXT("unmark"))
+		{
+			bOther = true;
+			Done.Add(PlanetGod::RemovePlace(Act.Kind) ? FString::Printf(TEXT("忘掉了「%s」"), *Act.Kind) : FString::Printf(TEXT("没有叫「%s」的地方"), *Act.Kind));
+			continue;
+		}
+		if (Act.Op == TEXT("mark"))
+		{
+			const FString Name = Act.Kind.TrimStartAndEnd().Left(24);
+			if (Name.IsEmpty()) continue;
+			bOther = true;
+			if (bAway && Act.Where != TEXT("place") && Act.Where != TEXT("latlon"))
+			{
+				Done.Add(TEXT("名字只能起在你自己的星球上（回家再起）"));
+				continue;
+			}
+			FVector Dir;
+			FString Where;
+			if (!GodResolve(Act, Dir, Where)) continue;
+			double La = 0.0, Lo = 0.0;
+			GodLatLon(P, Dir, La, Lo);
+			PlanetGod::SetPlace(Name, La, Lo);
+			Done.Add(FString::Printf(TEXT("记住了：%s叫「%s」"), *Where, *Name));
+			continue;
+		}
 		if (Act.Op != TEXT("place") && Act.Op != TEXT("remove") && Act.Op != TEXT("terrain")) continue;
 
 		if (bAway && Act.Where != TEXT("place") && Act.Where != TEXT("latlon"))
@@ -529,6 +675,150 @@ void APlanetCharacter::GodRun(const FString& Said, const PlanetGod::FAnswer& A)
 	if (GodHistory.Num() > 6) GodHistory.RemoveAt(0);
 }
 
+TArray<FString> APlanetCharacter::GodPlaceNames() const
+{
+	TArray<FString> Names;
+	for (const PlanetGod::FSavedPlace& Sp : PlanetGod::GetPlaces()) Names.Add(Sp.Name);
+	for (TActorIterator<APlanetWaypoint> It(GetWorld()); It; ++It) if (!It->GetPlaceName().IsEmpty()) Names.AddUnique(It->GetPlaceName());
+	Names.Append({ TEXT("家门口"), TEXT("码头"), TEXT("火箭站"), TEXT("空中平台") });
+	return Names;
+}
+
+FString APlanetCharacter::GodTool(const FString& Tool, const TSharedPtr<FJsonObject>& Args) const
+{
+	const UPlanetMovementComponent* Move = GetPlanetMovement();
+	const APlanetWorld* P = Move ? Move->GetHomePlanet() : nullptr;
+	if (!P || !Args.IsValid()) return TEXT("（查不了：玩家的星球还没准备好）");
+	const FVector Ctr = P->GetPlanetCenter();
+	const FVector Up = (GetActorLocation() - Ctr).GetSafeNormal();
+	const bool bAway = IsOnRocket() || (Move->GetPlanet() && Move->GetPlanet() != P);
+	auto OnPlanet = [&](const FVector& W) { return (W - Ctr).Size() < P->GetRadius() * 1.5f; };
+	// "离你 23 米，在你东北方" (from the player; away from home, from the door instead)
+	const FVector From = bAway && P->HasHome() ? (P->GetHomeDoorstep() - Ctr).GetSafeNormal() : Up;
+	auto FromYou = [&](const FVector& D)
+	{
+		const float M = GodSurfM(P, From, D);
+		if (M < 3.f) return FString(bAway ? TEXT("就在家门口") : TEXT("就在你身边"));
+		return FString::Printf(TEXT("离%s %.0f 米，在%s%s方"), bAway ? TEXT("家门口") : TEXT("你"), M, bAway ? TEXT("家门口") : TEXT("你"),
+			*GodCompassWord(P, From, FVector::VectorPlaneProject(D - From, From).GetSafeNormal()));
+	};
+
+	if (Tool == TEXT("search") || Tool == TEXT("find"))
+	{
+		FString Q;
+		Args->TryGetStringField(TEXT("query"), Q);
+		if (Q.IsEmpty()) Args->TryGetStringField(TEXT("name"), Q);
+		Q.TrimStartAndEndInline();
+		auto Match = [&](const FString& Name) { return !Name.IsEmpty() && (Q.IsEmpty() || Name.Contains(Q) || (Name.Len() >= 2 && Q.Contains(Name))); };
+		struct FHit { FString Name, Type; FVector Dir; int32 Count = 1; };
+		TArray<FHit> Hits;
+		auto AddHit = [&](const FString& Name, const TCHAR* Type, const FVector& Dir)
+		{
+			// The same name many times (chairs, lamps): the nearest one, and how many there are
+			if (FHit* Old = Hits.FindByPredicate([&](const FHit& H) { return H.Name == Name && H.Type == Type; }))
+			{
+				++Old->Count;
+				if (GodSurfM(P, From, Dir) < GodSurfM(P, From, Old->Dir)) Old->Dir = Dir;
+				return;
+			}
+			Hits.Add({ Name, Type, Dir });
+		};
+		for (const PlanetGod::FSavedPlace& Sp : PlanetGod::GetPlaces()) if (Match(Sp.Name)) AddHit(Sp.Name, TEXT("玩家起的地名"), GodDirFromLatLon(P, Sp.Lat, Sp.Lon));
+		if (P->HasHome() && (Match(TEXT("家门口")) || Match(TEXT("别墅")))) AddHit(TEXT("家门口"), TEXT("地名"), (P->GetHomeDoorstep() - Ctr).GetSafeNormal());
+		FVector Dock, Facing;
+		if (Match(TEXT("码头")) && P->GetDockSpot(Dock, Facing)) AddHit(TEXT("码头"), TEXT("地名"), (Dock - Ctr).GetSafeNormal());
+		if (Match(TEXT("火箭站")) && P->GetRocketStation()) AddHit(TEXT("火箭站"), TEXT("地名"), (P->GetRocketStation()->GetActorLocation() - Ctr).GetSafeNormal());
+		if (Match(TEXT("空中平台")) && P->GetSkyDeck()) AddHit(TEXT("空中平台"), TEXT("地名"), (P->GetSkyDeck()->GetPadGround() - Ctr).GetSafeNormal());
+		for (TActorIterator<APlanetWaypoint> It(GetWorld()); It; ++It)
+		{
+			if (OnPlanet(It->GetActorLocation()) && Match(It->GetPlaceName())) AddHit(It->GetPlaceName(), TEXT("传送塔"), (It->GetActorLocation() - Ctr).GetSafeNormal());
+		}
+		if (!Q.IsEmpty())
+		{
+			for (TActorIterator<APlanetInteractable> It(GetWorld()); It; ++It)
+			{
+				if (!OnPlanet(It->GetActorLocation()) || !Match(It->DisplayName) || Cast<APlanetWaypoint>(*It)) continue;
+				AddHit(It->DisplayName, TEXT("东西"), (It->GetActorLocation() - Ctr).GetSafeNormal());
+			}
+			int32 LastBatch = -1;
+			const TArray<APlanetWorld::FGodEdit>& Edits = P->GetGodEdits();
+			for (int32 i = Edits.Num() - 1; i >= 0; --i)
+			{
+				if (Edits[i].Batch == LastBatch || !Edits[i].Said.Contains(Q)) continue;
+				LastBatch = Edits[i].Batch;
+				AddHit(Edits[i].Said.Left(30), TEXT("之前许的愿"), Edits[i].Dir);
+			}
+		}
+		if (Hits.Num() == 0) return FString::Printf(TEXT("玩家的星球上没找到叫「%s」的地方或东西。"), *Q);
+		Hits.Sort([&](const FHit& A, const FHit& B) { return GodSurfM(P, From, A.Dir) < GodSurfM(P, From, B.Dir); });
+		TArray<FString> Lines;
+		for (int32 i = 0; i < Hits.Num() && i < 8; ++i)
+		{
+			const FHit& H = Hits[i];
+			double La = 0.0, Lo = 0.0;
+			GodLatLon(P, H.Dir, La, Lo);
+			const FString Many = H.Count > 1 ? FString::Printf(TEXT("（共 %d 个，这是最近的）"), H.Count) : FString();
+			const FString Use = H.Type == FString(TEXT("之前许的愿"))
+				? FString::Printf(TEXT("用 where=latlon, lat=%.3f, lon=%.3f"), La, Lo)
+				: FString::Printf(TEXT("用 where=place, place=%s"), *H.Name);
+			Lines.Add(FString::Printf(TEXT("- %s（%s）%s：%s，纬度 %.3f°，经度 %.3f°。%s"), *H.Name, *H.Type, *Many, *FromYou(H.Dir), La, Lo, *Use));
+		}
+		if (Hits.Num() > 8) Lines.Add(FString::Printf(TEXT("……还有 %d 个更远的"), Hits.Num() - 8));
+		return FString::Join(Lines, TEXT("\n"));
+	}
+
+	if (Tool == TEXT("look"))
+	{
+		FGodAction A;
+		PlanetGod::ReadWhere(Args, A);
+		double RadiusM = 10.0;
+		Args->TryGetNumberField(TEXT("radius_m"), RadiusM);
+		RadiusM = FMath::Clamp(RadiusM, 2.0, 60.0);
+		if (bAway && A.Where != TEXT("place") && A.Where != TEXT("latlon")) return TEXT("玩家不在自己的星球上，只能看家里的地名或经纬度。");
+		FVector Dir;
+		FString Where;
+		if (!GodResolve(A, Dir, Where)) return TEXT("找不到这个地点。");
+		double La = 0.0, Lo = 0.0;
+		GodLatLon(P, Dir, La, Lo);
+		TArray<FString> Lines;
+		Lines.Add(FString::Printf(TEXT("地点：%s，%s，纬度 %.3f°，经度 %.3f°。"), *Where, *FromYou(Dir), La, Lo));
+		const float H = P->GetGroundHeight(Ctr + Dir * P->GetRadius());
+		const APlanetWorld::FGodCount N = P->GodCount(Dir, float(RadiusM) * 100.f);
+		if (H < 0.f) Lines.Add(FString::Printf(TEXT("地面：在水里，水深 %.1f 米（树、石头、东西放不下，会挪到附近岸上；可以堆山把它填起来）。"), -H / 100.f));
+		else Lines.Add(FString::Printf(TEXT("地面：陆地，海拔 %.1f 米，%s。"), H / 100.f, N.Slope > 0.45f ? TEXT("很陡") : N.Slope > 0.2f ? TEXT("有点坡") : TEXT("平地")));
+		TArray<FString> Has;
+		if (N.Trees) Has.Add(FString::Printf(TEXT("树 %d 棵"), N.Trees));
+		if (N.Bushes) Has.Add(FString::Printf(TEXT("灌木 %d 丛"), N.Bushes));
+		if (N.Rocks) Has.Add(FString::Printf(TEXT("石头 %d 块"), N.Rocks));
+		if (N.Flowers) Has.Add(FString::Printf(TEXT("花 %d 朵"), N.Flowers));
+		if (N.Made) Has.Add(FString::Printf(TEXT("之前造的东西 %d 个"), N.Made));
+		if (N.Lamps) Has.Add(FString::Printf(TEXT("路灯 %d 盏"), N.Lamps));
+		TMap<FString, int32> Named;
+		for (TActorIterator<APlanetInteractable> It(GetWorld()); It; ++It)
+		{
+			if (It->DisplayName.IsEmpty() || !OnPlanet(It->GetActorLocation())) continue;
+			if (GodSurfM(P, Dir, (It->GetActorLocation() - Ctr).GetSafeNormal()) < RadiusM) Named.FindOrAdd(It->DisplayName)++;
+		}
+		Named.ValueSort([](int32 A2, int32 B2) { return A2 > B2; });
+		int32 Shown = 0;
+		for (const TPair<FString, int32>& KV : Named)
+		{
+			if (++Shown > 8) break;
+			Has.Add(KV.Value > 1 ? FString::Printf(TEXT("%s %d 个"), *KV.Key, KV.Value) : KV.Key);
+		}
+		Lines.Add(FString::Printf(TEXT("%.0f 米内：%s。"), RadiusM, Has.Num() ? *FString::Join(Has, TEXT("、")) : TEXT("空地，什么也没有")));
+		if (N.bNearHome) Lines.Add(TEXT("挨着别墅：树和东西放不下，地形也不能改，会自动往外挪。"));
+		if (N.bNearDock) Lines.Add(TEXT("挨着码头：东西会自动往外挪。"));
+		for (const PlanetGod::FSavedPlace& Sp : PlanetGod::GetPlaces())
+		{
+			const float M = GodSurfM(P, Dir, GodDirFromLatLon(P, Sp.Lat, Sp.Lon));
+			if (M < RadiusM + 20.0) Lines.Add(FString::Printf(TEXT("离玩家起名的「%s」%.0f 米。"), *Sp.Name, M));
+		}
+		return FString::Join(Lines, TEXT("\n"));
+	}
+	return FString::Printf(TEXT("没有「%s」这个查询，只有 search 和 look。"), *Tool);
+}
+
 FString APlanetCharacter::GodContext() const
 {
 	const UPlanetMovementComponent* Move = GetPlanetMovement();
@@ -553,7 +843,13 @@ FString APlanetCharacter::GodContext() const
 	}
 	double La = 0, Lo = 0;
 	LatLon(Up, La, Lo);
-	L.Add(FString::Printf(TEXT("玩家：纬度 %.2f°，经度 %.2f°，%s%s。"), La, Lo, *Ground(Up), DrivenCar ? TEXT("，正在驾驶") : TEXT("")));
+	{
+		FVector O, D;
+		GetAim(O, D);
+		FVector Fwd = FVector::VectorPlaneProject(D, Up).GetSafeNormal();
+		if (Fwd.IsNearlyZero()) Fwd = FVector::VectorPlaneProject(GetActorForwardVector(), Up).GetSafeNormal();
+		L.Add(FString::Printf(TEXT("玩家：纬度 %.2f°，经度 %.2f°，%s，面朝%s%s。"), La, Lo, *Ground(Up), *GodCompassWord(P, Up, Fwd), DrivenCar ? TEXT("，正在驾驶") : TEXT("")));
+	}
 	{
 		FGodAction Look;
 		FVector Dir;
@@ -569,7 +865,19 @@ FString APlanetCharacter::GodContext() const
 		if ((It->GetActorLocation() - Ctr).Size() > P->GetRadius() * 1.5f || It->GetPlaceName().IsEmpty()) continue;
 		Places.Add(FString::Printf(TEXT("%s（%.0f 米）"), *It->GetPlaceName(), Dist(It->GetActorLocation())));
 	}
+	if (const APlanetRocketStation* St = P->GetRocketStation()) Places.Add(FString::Printf(TEXT("火箭站（%.0f 米）"), Dist(St->GetActorLocation())));
+	if (const APlanetSkyDeck* Deck = P->GetSkyDeck()) Places.Add(FString::Printf(TEXT("空中平台（%.0f 米）"), Dist(Deck->GetPadGround())));
 	L.Add(TEXT("地名（place 可以用）：") + FString::Join(Places, TEXT("；")));
+	{
+		TArray<FString> Mine;
+		for (const PlanetGod::FSavedPlace& Sp : PlanetGod::GetPlaces())
+		{
+			const FVector D = GodDirFromLatLon(P, Sp.Lat, Sp.Lon);
+			Mine.Add(FString::Printf(TEXT("%s（%.0f 米，在玩家%s方）"), *Sp.Name, GodSurfM(P, Up, D), *GodCompassWord(P, Up, FVector::VectorPlaneProject(D - Up, Up).GetSafeNormal())));
+		}
+		if (Mine.Num()) L.Add(TEXT("玩家起过名字的地方（place 可以用）：") + FString::Join(Mine, TEXT("；")));
+	}
+	L.Add(TEXT("星球上还有很多叫得出名字的东西（秋千、长椅、备忘屏、灯、车……），不在上面的名字用 search 找。"));
 	{
 		const FDateTime Local = FDateTime::UtcNow() + FTimespan::FromHours(P->GetClockUtcOffset());
 		L.Add(FString::Printf(TEXT("时间：%s %02d:%02d；画风：%s。"), *P->GetClockPlaceName(), Local.GetHour(), Local.GetMinute(), P->IsToonStyle() ? TEXT("卡通") : TEXT("写实")));
